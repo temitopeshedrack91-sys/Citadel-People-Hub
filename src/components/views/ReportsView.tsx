@@ -61,12 +61,12 @@ export const ReportsView: React.FC = () => {
   const isHrOrAdmin = isHrOrAdminUser(currentUser);
   const isBizHead = isBusinessHeadUser(currentUser);
   const isMgr = isManagerUser(currentUser);
-  const isViewer = currentRole === 'VIEWER';
-  const canViewReports = isHrOrAdmin || isBizHead || isMgr || isViewer;
+  const canViewReports = isHrOrAdmin || isBizHead || isMgr;
 
   const fetchData = React.useCallback(async () => {
     if (!isMountedRef.current) return;
     setReportError(null);
+    setLoading(true);
     if (!canViewReports) {
       setReportError('Forbidden: Elevated HR, Business Head, or Manager privileges are required to view reports.');
       setLoading(false);
@@ -74,14 +74,30 @@ export const ReportsView: React.FC = () => {
     }
 
     try {
-      const [empList, entList, deptList, leaveList, wfRep, lvRep] = await Promise.all([
+      const [empList, entList, deptList, leaveList, wfResult, lvResult] = await Promise.all([
         employeeRepository.getAll(),
         organizationRepository.getEntities(),
         organizationRepository.getDepartments(),
         leaveRepository.getAll(),
-        reportRepository.getWorkforceReport().catch(() => null),
-        reportRepository.getLeaveReport().catch(() => null),
+        reportRepository.getWorkforceReport().then(
+          (value) => ({ ok: true as const, value }),
+          (error) => ({ ok: false as const, error })
+        ),
+        reportRepository.getLeaveReport().then(
+          (value) => ({ ok: true as const, value }),
+          (error) => ({ ok: false as const, error })
+        ),
       ]);
+
+      const wfRep = wfResult.ok ? wfResult.value : null;
+      const lvRep = lvResult.ok ? lvResult.value : null;
+      const partialErrors: string[] = [];
+      if (!wfResult.ok) {
+        partialErrors.push(wfResult.error?.message || 'Workforce summary report failed to load.');
+      }
+      if (!lvResult.ok) {
+        partialErrors.push(lvResult.error?.message || 'Leave utilization report failed to load.');
+      }
 
       const scopedEmployees = filterEmployeesForUser(currentUser, empList).map((emp) =>
         maskSensitiveEmployeeData(currentUser, emp)
@@ -120,6 +136,9 @@ export const ReportsView: React.FC = () => {
       setLeaves(scopedLeaves);
       setWorkforceSummary(wfRep);
       setLeaveSummary(lvRep);
+      if (partialErrors.length > 0) {
+        setReportError(partialErrors.join(' '));
+      }
     } catch (err: any) {
       if (isMountedRef.current) {
         setReportError(err?.message || 'Unable to load reports.');
@@ -207,9 +226,20 @@ export const ReportsView: React.FC = () => {
   return (
     <div className="space-y-5">
       {reportError && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-          <span>{reportError}</span>
+        <div role="alert" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            <span>{reportError}</span>
+          </div>
+          {canViewReports && (
+            <button
+              type="button"
+              onClick={() => void fetchData()}
+              className="px-3 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-800 hover:bg-rose-100 transition text-xs font-semibold shrink-0 cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 

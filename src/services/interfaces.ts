@@ -244,67 +244,6 @@ export interface IPayrollRepository {
     employer_rate?: number;
     status?: 'active' | 'inactive';
   }): Promise<EmployeeProvidentFund>;
-
-  // Excel Payroll Templates
-  getExcelTemplates(params?: { active_only?: boolean; entity_id?: string }): Promise<{ data: PayrollExcelTemplate[] }>;
-  getImportBatches(): Promise<{ data: PayrollImportBatch[] }>;
-  createExcelTemplate(template: Omit<PayrollExcelTemplate, 'id' | 'created_at' | 'updated_at' | 'creator' | 'entity' | 'import_batches' | 'mappings'> & { mappings?: any[] }): Promise<PayrollExcelTemplate>;
-  getExcelTemplate(id: string): Promise<PayrollExcelTemplate>;
-  updateExcelTemplate(id: string, updates: Partial<PayrollExcelTemplate>): Promise<PayrollExcelTemplate>;
-  deleteExcelTemplate(id: string): Promise<void>;
-
-  // Excel Upload & Import
-  previewExcelUpload(file: File, templateId?: string): Promise<ExcelPreviewResponse>;
-  importExcelPayroll(data: {
-    file: File;
-    template_id?: string;
-    mappings: Array<{
-      excel_column: string;
-      payroll_field: string;
-      field_type: 'earning' | 'deduction' | 'identifier' | 'info';
-      calculation_type?: 'fixed' | 'percentage' | 'formula';
-      default_value?: number;
-      is_required?: boolean;
-      is_identifier?: boolean;
-      sort_order?: number;
-    }>;
-    save_as_template?: boolean;
-    template_name?: string;
-    import_options?: {
-      proration_method?: 'calendar_days' | 'working_days';
-      apply_attendance_penalties?: boolean;
-      create_payroll_run?: boolean;
-      period_start?: string;
-      period_end?: string;
-      pay_date?: string;
-      pay_frequency?: 'monthly' | 'weekly';
-    };
-  }): Promise<PayrollImportBatch>;
-  getImportBatch(id: string): Promise<PayrollImportBatch>;
-  updateImportRow(id: string, updates: { employee_id?: string | null; mapped_data?: Record<string, any>; status?: string }): Promise<PayrollImportRow>;
-  processImportBatch(id: string, options: {
-    payroll_run_id?: string;
-    create_payroll_run?: boolean;
-    period_start?: string;
-    period_end?: string;
-    pay_date?: string;
-    pay_frequency?: 'monthly' | 'weekly';
-    proration_method?: 'calendar_days' | 'working_days';
-    apply_attendance_penalties?: boolean;
-  }): Promise<{ batch: PayrollImportBatch; payroll_run?: PayrollRun; processed_count: number }>;
-
-  // Payroll Adjustments
-  getAdjustments(filter?: { payroll_run_id?: string; employee_id?: string }): Promise<{ data: PayrollAdjustment[] }>;
-  createAdjustment(adjustment: Omit<PayrollAdjustment, 'id' | 'created_at' | 'updated_at' | 'employee' | 'adjuster' | 'difference'>): Promise<PayrollAdjustment>;
-
-  // Attendance Penalty Rules
-  getPenaltyRules(params?: { entity_id?: string; active_only?: boolean }): Promise<AttendancePenaltyRule[]>;
-  createPenaltyRule(rule: Omit<AttendancePenaltyRule, 'id' | 'created_at' | 'updated_at' | 'entity'>): Promise<AttendancePenaltyRule>;
-  updatePenaltyRule(id: string, updates: Partial<AttendancePenaltyRule>): Promise<AttendancePenaltyRule>;
-  deletePenaltyRule(id: string): Promise<void>;
-
-  // Proration Records
-  getProrationRecords(filter?: { payroll_run_id?: string; employee_id?: string }): Promise<{ data: EmployeeProrationRecord[] }>;
 }
 
 export interface IClassificationRepository {

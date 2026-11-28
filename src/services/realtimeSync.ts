@@ -69,7 +69,7 @@ class RealtimeSyncManager {
   private channels = new Map<string, ChannelSubscriptionState>();
   private readonly maxReconnectAttempts = 5;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private eventSource: EventSource | null = null;
+  private sseAbortController: AbortController | null = null;
   private sseConnected = false;
   private sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private lastEventId: number | null = null;
@@ -212,7 +212,7 @@ class RealtimeSyncManager {
   }
 
   private connectSseStream(): void {
-    if (!this.isSseEnabled() || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    if (!this.isSseEnabled() || typeof window === 'undefined' || typeof fetch === 'undefined') {
       this.closeSseStream();
       return;
     }
@@ -222,85 +222,161 @@ class RealtimeSyncManager {
       this.closeSseStream();
       return;
     }
-    if (this.eventSource && this.eventSource.readyState !== EventSource.CLOSED) {
+    if (this.sseAbortController) {
       return;
     }
 
+    const controller = new AbortController();
+    this.sseAbortController = controller;
+
+    void this.runSseFetchLoop(controller, apiBase, token);
+  }
+
+  private async runSseFetchLoop(
+    controller: AbortController,
+    apiBase: string,
+    token: string
+  ): Promise<void> {
+    let shouldReconnect = true;
     try {
-      const sinceParam = this.lastEventId !== null ? `&since=${this.lastEventId}` : '';
-      const streamUrl = `${apiBase}/api/v1/realtime/stream?token=${encodeURIComponent(token)}${sinceParam}`;
-      const es = new EventSource(streamUrl);
-      this.eventSource = es;
+      const sinceParam = this.lastEventId !== null ? `?since=${this.lastEventId}` : '';
+      const streamUrl = `${apiBase}/api/v1/realtime/stream${sinceParam}`;
+      const headers: Record<string, string> = {
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${token}`,
+      };
+      if (this.lastEventId !== null) {
+        headers['Last-Event-ID'] = String(this.lastEventId);
+      }
 
-      es.addEventListener('connected', (event: MessageEvent) => {
-        this.sseConnected = true;
-        try {
-          const parsed = JSON.parse(event.data || '{}');
-          if (typeof parsed.latestId === 'number' && this.lastEventId === null) {
-            this.lastEventId = parsed.latestId;
-          }
-        } catch {}
+      const response = await fetch(streamUrl, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+        cache: 'no-store',
       });
 
-      es.addEventListener('change', (event: MessageEvent) => {
-        this.sseConnected = true;
-        try {
-          const ev = JSON.parse(event.data || '{}') as RealtimeEventItem;
-          const numericId =
-            typeof ev.id === 'number'
-              ? ev.id
-              : event.lastEventId && /^\d+$/.test(event.lastEventId)
-              ? Number(event.lastEventId)
-              : null;
+      if (response.status === 401 || response.status === 403) {
+        shouldReconnect = false;
+        throw new Error(`Realtime SSE unauthorized (${response.status})`);
+      }
 
-          if (numericId !== null) {
-            if (this.lastEventId !== null && numericId <= this.lastEventId) {
-              return;
-            }
-            this.lastEventId = numericId;
-          }
+      if (!response.ok || !response.body) {
+        throw new Error(`Realtime SSE connection failed (${response.status})`);
+      }
 
-          if (ev.table) {
-            this.emitToTable(ev.table, {
-              eventType: ev.eventType || 'UPDATE',
-              new: { id: ev.recordId, ...(ev.payload || {}) },
-              old: {},
-            } as any);
-          }
-        } catch {}
-      });
+      this.sseConnected = true;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
 
-      es.addEventListener('ping', (event: MessageEvent) => {
-        this.sseConnected = true;
-        try {
-          const parsed = JSON.parse(event.data || '{}');
-          if (typeof parsed.latestId === 'number') {
-            this.lastEventId = Math.max(this.lastEventId ?? 0, parsed.latestId);
-          }
-        } catch {}
-      });
+      while (!controller.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        buffer = this.consumeSseBuffer(buffer);
+      }
+    } catch {
+      // Handled below via reconnect / polling fallback
+    } finally {
+      this.sseConnected = false;
+      if (this.sseAbortController === controller) {
+        this.sseAbortController = null;
 
-      es.onerror = () => {
-        this.sseConnected = false;
-        if (this.eventSource === es) {
-          try {
-            es.close();
-          } catch {}
-          this.eventSource = null;
-
+        if (!controller.signal.aborted && shouldReconnect && this.channels.size > 0 && getLaravelAccessToken()) {
           // Immediately fall back to incremental polling so events during the drop are not delayed
           void this.pollLaravelEventsNow(true);
 
-          if (!this.sseReconnectTimer && this.channels.size > 0 && getLaravelAccessToken()) {
+          if (!this.sseReconnectTimer) {
             this.sseReconnectTimer = setTimeout(() => {
               this.sseReconnectTimer = null;
               this.connectSseStream();
             }, 3000);
           }
         }
-      };
-    } catch {
-      this.sseConnected = false;
+      }
+    }
+  }
+
+  private consumeSseBuffer(rawBuffer: string): string {
+    const normalized = rawBuffer.replace(/\r\n/g, '\n');
+    const frames = normalized.split('\n\n');
+    const remainder = frames.pop() ?? '';
+
+    for (const frame of frames) {
+      if (!frame.trim()) continue;
+      let eventName = 'message';
+      let frameId: string | null = null;
+      const dataLines: string[] = [];
+
+      for (const line of frame.split('\n')) {
+        if (line.startsWith(':')) continue;
+        const sepIndex = line.indexOf(':');
+        const field = sepIndex === -1 ? line : line.slice(0, sepIndex);
+        let value = sepIndex === -1 ? '' : line.slice(sepIndex + 1);
+        if (value.startsWith(' ')) value = value.slice(1);
+
+        if (field === 'event') eventName = value || 'message';
+        else if (field === 'id') frameId = value;
+        else if (field === 'data') dataLines.push(value);
+      }
+
+      this.handleSseFrame(eventName, dataLines.join('\n'), frameId);
+    }
+
+    return remainder;
+  }
+
+  private handleSseFrame(eventName: string, data: string, lastEventId: string | null): void {
+    this.sseConnected = true;
+
+    if (eventName === 'connected') {
+      try {
+        const parsed = JSON.parse(data || '{}');
+        if (typeof parsed.latestId === 'number' && this.lastEventId === null) {
+          this.lastEventId = parsed.latestId;
+        }
+      } catch {}
+      return;
+    }
+
+    if (eventName === 'change') {
+      try {
+        const ev = JSON.parse(data || '{}') as RealtimeEventItem;
+        const numericId =
+          typeof ev.id === 'number'
+            ? ev.id
+            : lastEventId && /^\d+$/.test(lastEventId)
+            ? Number(lastEventId)
+            : null;
+
+        if (numericId !== null) {
+          if (this.lastEventId !== null && numericId <= this.lastEventId) {
+            return;
+          }
+          this.lastEventId = numericId;
+        }
+
+        if (ev.table) {
+          this.emitToTable(ev.table, {
+            eventType: ev.eventType || 'UPDATE',
+            new: { id: ev.recordId, ...(ev.payload || {}) },
+            old: {},
+          } as any);
+        }
+      } catch {}
+      return;
+    }
+
+    if (eventName === 'ping') {
+      try {
+        const parsed = JSON.parse(data || '{}');
+        if (typeof parsed.latestId === 'number') {
+          this.lastEventId = Math.max(this.lastEventId ?? 0, parsed.latestId);
+        }
+      } catch {}
     }
   }
 
@@ -310,11 +386,11 @@ class RealtimeSyncManager {
       clearTimeout(this.sseReconnectTimer);
       this.sseReconnectTimer = null;
     }
-    if (this.eventSource) {
+    if (this.sseAbortController) {
       try {
-        this.eventSource.close();
+        this.sseAbortController.abort();
       } catch {}
-      this.eventSource = null;
+      this.sseAbortController = null;
     }
   }
 
@@ -386,9 +462,12 @@ class RealtimeSyncManager {
     try {
       const previousLastId = this.lastEventId;
       const query = previousLastId !== null ? `?since=${previousLastId}` : '';
-      const res = await requestLaravelData<{ latestId: number; events: RealtimeEventItem[] }>(
-        `/realtime/events${query}`
-      );
+      const res = await requestLaravelData<{
+        latestId: number;
+        cursor?: number;
+        hasMore?: boolean;
+        events: RealtimeEventItem[];
+      }>(`/realtime/events${query}`);
       const events = Array.isArray(res?.events) ? res.events : [];
       for (const ev of events) {
         if (typeof ev.id === 'number') {
@@ -405,8 +484,10 @@ class RealtimeSyncManager {
           } as any);
         }
       }
-      // Advance cursor to latestId when initializing or caught up (avoid skipping unread pages when limit=100 is hit)
-      if (typeof res?.latestId === 'number' && (events.length === 0 || events.length < 100)) {
+      // Advance cursor strictly to server cursor or latestId only when caught up (never skip unread pages)
+      if (typeof res?.cursor === 'number') {
+        this.lastEventId = Math.max(this.lastEventId ?? 0, res.cursor);
+      } else if (typeof res?.latestId === 'number' && !res.hasMore && events.length < 100) {
         this.lastEventId = Math.max(this.lastEventId ?? 0, res.latestId);
       }
     } catch {

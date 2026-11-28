@@ -22,6 +22,8 @@ class PerformanceController extends Controller
 {
     public function kpis(Request $request): JsonResponse
     {
+        abort_if(RoleAuthorization::canonical($request->user()->role) === 'VIEWER', 403, 'Read-only users cannot access performance KPIs.');
+
         $query = Kpi::query()->with('jobTitle');
         if ($request->filled('jobTitleId')) {
             $query->where('job_title_id', $request->input('jobTitleId'));
@@ -234,13 +236,25 @@ class PerformanceController extends Controller
             $reviewerId = Employee::query()->where('staff_id', $request->user()->staff_id)->value('id');
         }
         abort_unless($reviewerId !== null && Employee::query()->whereKey($reviewerId)->exists(), 422, 'Select a valid reviewer/supervisor employee.');
+        abort_if((int) $reviewerId === (int) $employee->id, 422, 'An employee cannot be assigned as their own performance reviewer.');
 
         $preparedKpis = [];
         if (! empty($data['kpis'])) {
+            $kpiIds = collect($data['kpis'])
+                ->pluck('kpiId')
+                ->filter()
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+            $kpisById = $kpiIds !== []
+                ? Kpi::query()->whereIn('id', $kpiIds)->get()->keyBy('id')
+                : collect();
+
             $totalWeight = 0.0;
             $seenKeys = [];
             foreach ($data['kpis'] as $kpiItem) {
-                $kpiModel = ! empty($kpiItem['kpiId']) ? Kpi::query()->find($kpiItem['kpiId']) : null;
+                $kpiModel = ! empty($kpiItem['kpiId']) ? $kpisById->get((int) $kpiItem['kpiId']) : null;
                 if ($kpiModel && ! $kpiModel->is_active) {
                     abort(422, "KPI '{$kpiModel->indicator}' is inactive and cannot be assigned.");
                 }
@@ -339,6 +353,18 @@ class PerformanceController extends Controller
                 $assignedByTitle[strtolower(trim($existing->kpi_title))] = $existing;
             }
 
+            $submittedKpiIds = collect($data['ratings'])
+                ->pluck('kpiId')
+                ->filter()
+                ->map(fn ($id) => (int) $id)
+                ->merge($assignedRatings->pluck('kpi_id')->filter()->map(fn ($id) => (int) $id))
+                ->unique()
+                ->values()
+                ->all();
+            $kpisById = $submittedKpiIds !== []
+                ? Kpi::query()->whereIn('id', $submittedKpiIds)->get()->keyBy('id')
+                : collect();
+
             $submittedKeys = [];
             $rowsToInsert = [];
             $totalWeightedScore = 0.0;
@@ -362,7 +388,7 @@ class PerformanceController extends Controller
                 }
                 $submittedKeys[$dedupeKey] = true;
 
-                $kpi = $kpiId !== null ? Kpi::query()->find($kpiId) : null;
+                $kpi = $kpiId !== null ? $kpisById->get($kpiId) : null;
                 $weight = isset($item['weight'])
                     ? (float) $item['weight']
                     : ($assignedRow ? (float) $assignedRow->weight : ($kpi ? (float) $kpi->weight : 100.0));
@@ -438,6 +464,12 @@ class PerformanceController extends Controller
     public function approveReview(Request $request, PerformanceReview $performanceReview): JsonResponse
     {
         $this->authorizeAdminOrHr($request);
+        $actorEmployee = RoleAuthorization::resolveEmployee($request->user());
+        abort_if(
+            $actorEmployee !== null && (int) $actorEmployee->id === (int) $performanceReview->employee_id,
+            403,
+            'You cannot approve your own performance review.'
+        );
 
         $data = $request->validate([
             'version' => ['sometimes', 'integer', 'min:1'],
@@ -504,12 +536,19 @@ class PerformanceController extends Controller
     private function ensureCanEvaluateReview(Request $request, PerformanceReview $review): void
     {
         $user = $request->user();
+        $employee = RoleAuthorization::resolveEmployee($user);
+
+        abort_if(
+            $employee !== null && (int) $employee->id === (int) $review->employee_id,
+            403,
+            'You cannot evaluate your own performance review.'
+        );
+
         if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
             return;
         }
 
-        $employee = RoleAuthorization::resolveEmployee($user);
-        if ($employee && $employee->id === $review->reviewer_id) {
+        if ($employee && (int) $employee->id === (int) $review->reviewer_id) {
             return;
         }
 

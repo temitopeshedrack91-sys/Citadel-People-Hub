@@ -81,7 +81,10 @@ class ReportController extends Controller
     public function leaveUtilization(Request $request): JsonResponse
     {
         $user = $this->authorizeReportsAccess($request);
-        $year = (int) $request->input('year', date('Y'));
+        $filters = $request->validate([
+            'year' => ['sometimes', 'integer', 'min:2000', 'max:2100'],
+        ]);
+        $year = (int) ($filters['year'] ?? date('Y'));
         $scopedIds = $this->scopedEmployeeIds($user);
 
         // Totals across leave balances
@@ -149,17 +152,21 @@ class ReportController extends Controller
     public function attendanceSummary(Request $request): JsonResponse
     {
         $user = $this->authorizeReportsAccess($request);
+        $filters = $request->validate([
+            'startDate' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'endDate' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:startDate'],
+        ]);
         $scopedIds = $this->scopedEmployeeIds($user);
 
         $query = AttendanceRecord::query();
         if ($scopedIds !== null) {
             $query->whereIn('employee_id', $scopedIds);
         }
-        if ($request->filled('startDate')) {
-            $query->whereDate('date', '>=', $request->input('startDate'));
+        if (! empty($filters['startDate'])) {
+            $query->whereDate('date', '>=', $filters['startDate']);
         }
-        if ($request->filled('endDate')) {
-            $query->whereDate('date', '<=', $request->input('endDate'));
+        if (! empty($filters['endDate'])) {
+            $query->whereDate('date', '<=', $filters['endDate']);
         }
 
         $totalRecords = (clone $query)->count();

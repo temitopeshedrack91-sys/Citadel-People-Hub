@@ -112,28 +112,12 @@ class LeaveWorkflowService
             $directHrLeaveTypes = ['Exam Leave', 'Compassionate Leave'];
             $requiresDirectHrApproval = in_array($data['leaveType'], $directHrLeaveTypes, true);
 
-            $requestedManagerId = $data['managerId'] ?? null;
-            if ($requestedManagerId !== null && $requestedManagerId !== '') {
-                if ((string) $requestedManagerId === (string) $employee->id) {
-                    throw ValidationException::withMessages([
-                        'managerId' => ['You cannot select yourself as your own reviewing manager.'],
-                    ]);
-                }
-                $supervisor = $this->employees->findById((int) $requestedManagerId);
-                if ($supervisor === null) {
-                    throw ValidationException::withMessages([
-                        'managerId' => ['The selected reviewing manager could not be found.'],
-                    ]);
-                }
-                if (! $this->isEligibleSupervisor($supervisor, $employee)) {
-                    throw ValidationException::withMessages([
-                        'managerId' => ['The selected staff member does not hold supervisory or management approval authority.'],
-                    ]);
-                }
-            } else {
-                $supervisor = $employee->manager_id !== null && is_numeric($employee->manager_id)
-                    ? $this->employees->findById((int) $employee->manager_id)
-                    : null;
+            // Stage 1 routing must always be derived server-side from the employee's assigned supervisor
+            $supervisor = $employee->manager_id !== null && is_numeric($employee->manager_id)
+                ? $this->employees->findById((int) $employee->manager_id)
+                : null;
+            if ($supervisor !== null && (int) $supervisor->id === (int) $employee->id) {
+                $supervisor = null;
             }
 
             $routeToManagerFirst = ! $requiresDirectHrApproval && $supervisor !== null;
@@ -241,6 +225,12 @@ class LeaveWorkflowService
 
                 return $this->applyCancellation($request, $record, $employee, $user, $comments);
             }
+
+            abort_if(
+                $isRequester,
+                403,
+                'You cannot approve, reject, or review your own leave request.'
+            );
 
             if ($currentStage === 'MANAGER') {
                 if (! $isDirectSupervisor) {
@@ -471,34 +461,37 @@ class LeaveWorkflowService
     }
 
     /**
-     * Verify that an explicitly chosen Stage 1 reviewing manager holds supervisory/management authority
-     * (assigned supervisor, linked Manager/Head/HR/Admin account, supervises staff, or leadership title).
+     * Verify that a supervisor candidate holds real supervisory/management authority
+     * based on reporting hierarchy or assigned role (never job-title substring heuristics).
      */
     private function isEligibleSupervisor(Employee $candidate, Employee $requester): bool
     {
+        if ((int) $candidate->id === (int) $requester->id) {
+            return false;
+        }
+
         if ((string) $requester->manager_id !== '' && (string) $requester->manager_id === (string) $candidate->id) {
             return true;
         }
 
+        $linkedUser = null;
         if (! empty($candidate->staff_id)) {
             $linkedUser = User::query()->where('staff_id', $candidate->staff_id)->first();
-            if ($linkedUser !== null) {
-                $canonical = RoleAuthorization::canonical($linkedUser->role);
-                if (in_array($canonical, ['ADMIN', 'HR_STAFF', 'MANAGER'], true)) {
-                    return true;
-                }
+        }
+        if ($linkedUser === null && ! empty($candidate->email)) {
+            $linkedUser = User::query()
+                ->whereRaw('LOWER(email) = ?', [strtolower(trim((string) $candidate->email))])
+                ->first();
+        }
+        if ($linkedUser !== null) {
+            $canonical = RoleAuthorization::canonical($linkedUser->role);
+            if (in_array($canonical, ['ADMIN', 'HR_STAFF', 'MANAGER'], true)) {
+                return true;
             }
         }
 
         if (Employee::query()->where('manager_id', (string) $candidate->id)->exists()) {
             return true;
-        }
-
-        $title = strtolower((string) ($candidate->job_title ?? ''));
-        foreach (['head', 'manager', 'director', 'lead', 'supervisor', 'pastor', 'coordinator', 'chief', 'vp', 'executive', 'hr', 'pccm'] as $keyword) {
-            if (str_contains($title, $keyword)) {
-                return true;
-            }
         }
 
         return false;

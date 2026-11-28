@@ -24,7 +24,7 @@ class EmployeeHierarchyService
      *
      * @throws ValidationException
      */
-    public function assertNoCycle(?int $employeeId, ?int $managerId): void
+    public function assertNoCycle(?int $employeeId, ?int $managerId, bool $lockForUpdate = false): void
     {
         if ($managerId === null) {
             return;
@@ -36,7 +36,18 @@ class EmployeeHierarchyService
             ]);
         }
 
-        $supervisor = $this->employees->findById($managerId);
+        if ($lockForUpdate) {
+            // Lock both endpoints in deterministic ascending ID order to avoid deadlocks
+            $idsToLock = $employeeId !== null ? [$employeeId, $managerId] : [$managerId];
+            sort($idsToLock, SORT_NUMERIC);
+            foreach ($idsToLock as $lockId) {
+                Employee::query()->whereKey($lockId)->lockForUpdate()->first();
+            }
+        }
+
+        $supervisor = $lockForUpdate
+            ? Employee::query()->whereKey($managerId)->lockForUpdate()->first()
+            : $this->employees->findById($managerId);
         if ($supervisor === null) {
             throw ValidationException::withMessages([
                 'managerId' => ['The selected supervisor does not exist.'],
@@ -64,7 +75,9 @@ class EmployeeHierarchyService
             }
             $visited[$ancestorId] = true;
 
-            $ancestor = $this->employees->findById($ancestorId);
+            $ancestor = $lockForUpdate
+                ? Employee::query()->whereKey($ancestorId)->lockForUpdate()->first()
+                : $this->employees->findById($ancestorId);
             if ($ancestor === null) {
                 break;
             }

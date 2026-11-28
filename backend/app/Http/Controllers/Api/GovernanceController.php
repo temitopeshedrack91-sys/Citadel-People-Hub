@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\EmployeeLifecycleEvent;
 use App\Models\ProfileChangeRequest;
+use App\Services\EmployeeHierarchyService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -56,11 +57,24 @@ class GovernanceController extends Controller
     public function indexProfileChanges(Request $request): JsonResponse
     {
         $user = $request->user();
+        abort_if(
+            RoleAuthorization::canonical($user->role) === 'VIEWER',
+            403,
+            'Read-only users cannot view profile change requests.'
+        );
+
         $query = ProfileChangeRequest::query()->latest('created_at');
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id');
-            $query->whereIn('employee_id', $visibleIds);
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            if (RoleAuthorization::isSupervisor($user)) {
+                $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id');
+                $query->whereIn('employee_id', $visibleIds);
+            } elseif ($selfEmployee !== null) {
+                $query->where('employee_id', $selfEmployee->id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
         }
 
         return response()->json([
@@ -203,6 +217,12 @@ class GovernanceController extends Controller
     public function indexLifecycleEvents(Request $request): JsonResponse
     {
         $user = $request->user();
+        abort_if(
+            RoleAuthorization::canonical($user->role) === 'VIEWER',
+            403,
+            'Read-only users cannot view employee lifecycle events.'
+        );
+
         $query = EmployeeLifecycleEvent::query()->latest('created_at');
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
@@ -236,8 +256,23 @@ class GovernanceController extends Controller
 
         $employee = Employee::query()->findOrFail($data['employeeId']);
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id')->all();
-            abort_unless(in_array($employee->id, $visibleIds, true), 403, 'Employee is outside your supervisory scope.');
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            if ($selfEmployee !== null) {
+                abort_if(
+                    (int) $employee->id === (int) $selfEmployee->id,
+                    403,
+                    'You cannot initiate a lifecycle transition for yourself.'
+                );
+                $ancestorIds = app(EmployeeHierarchyService::class)->getAncestorEmployeeIds((int) $selfEmployee->id);
+                abort_if(
+                    in_array((int) $employee->id, $ancestorIds, true),
+                    403,
+                    'You cannot initiate a lifecycle transition for your supervisor or an upward manager.'
+                );
+            }
+
+            $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            abort_unless(in_array((int) $employee->id, $visibleIds, true), 403, 'Employee is outside your supervisory scope.');
         }
 
         $record = DB::transaction(function () use ($request, $user, $employee, $data): EmployeeLifecycleEvent {

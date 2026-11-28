@@ -56,15 +56,21 @@ class ClaimService
                 'currency' => $payload['currency'] ?? 'NGN',
                 'description' => $payload['description'] ?? null,
                 'remarks' => $payload['remarks'] ?? null,
-                'status' => $initialStatus,
-                'submitted_at' => $initialStatus === ClaimRequest::STATUS_SUBMITTED ? now() : null,
+                'status' => ClaimRequest::STATUS_INITIATED,
+                'submitted_at' => null,
                 'total_amount' => 0,
             ]);
 
             if (! empty($payload['expenses']) && is_array($payload['expenses'])) {
                 foreach ($payload['expenses'] as $expData) {
-                    $this->addExpenseItem($claim, $expData);
+                    $this->createExpenseLineItem($claim, $expData);
                 }
+            }
+
+            if ($initialStatus === ClaimRequest::STATUS_SUBMITTED) {
+                $claim->status = ClaimRequest::STATUS_SUBMITTED;
+                $claim->submitted_at = now();
+                $claim->save();
             }
 
             return $claim->fresh(['employee', 'claimEvent', 'expenses.expenseType']);
@@ -76,25 +82,14 @@ class ClaimService
      */
     public function addExpenseItem(ClaimRequest $claim, array $payload): ClaimExpense
     {
-        if (in_array($claim->status, [ClaimRequest::STATUS_APPROVED, ClaimRequest::STATUS_PAID, ClaimRequest::STATUS_CANCELLED], true)) {
-            throw new RuntimeException("Cannot add expenses to a claim in '{$claim->status}' status.");
-        }
+        return DB::transaction(function () use ($claim, $payload) {
+            $lockedClaim = ClaimRequest::query()->lockForUpdate()->findOrFail($claim->id);
+            if ($lockedClaim->status !== ClaimRequest::STATUS_INITIATED) {
+                throw new RuntimeException("Cannot add expenses to a claim in '{$lockedClaim->status}' status. Only INITIATED claims can be modified.");
+            }
 
-        $expenseType = ExpenseType::findOrFail($payload['expense_type_id']);
-
-        $expense = ClaimExpense::create([
-            'claim_request_id' => $claim->id,
-            'expense_type_id' => $expenseType->id,
-            'expense_date' => $payload['expense_date'] ?? now()->format('Y-m-d'),
-            'amount' => $payload['amount'],
-            'currency' => $payload['currency'] ?? $claim->currency,
-            'note' => $payload['note'] ?? null,
-            'receipt_url' => $payload['receipt_url'] ?? null,
-        ]);
-
-        $claim->recalculateTotal();
-
-        return $expense;
+            return $this->createExpenseLineItem($lockedClaim, $payload);
+        });
     }
 
     /**
@@ -102,13 +97,21 @@ class ClaimService
      */
     public function removeExpenseItem(ClaimExpense $expense): void
     {
-        $claim = $expense->claimRequest;
-        if (in_array($claim->status, [ClaimRequest::STATUS_APPROVED, ClaimRequest::STATUS_PAID, ClaimRequest::STATUS_CANCELLED], true)) {
-            throw new RuntimeException("Cannot modify expenses for a claim in '{$claim->status}' status.");
-        }
+        DB::transaction(function () use ($expense): void {
+            $lockedClaim = ClaimRequest::query()->lockForUpdate()->findOrFail($expense->claim_request_id);
+            if ($lockedClaim->status !== ClaimRequest::STATUS_INITIATED) {
+                throw new RuntimeException("Cannot modify expenses for a claim in '{$lockedClaim->status}' status. Only INITIATED claims can be modified.");
+            }
 
-        $expense->delete();
-        $claim->recalculateTotal();
+            $lockedExpense = ClaimExpense::query()
+                ->where('id', $expense->id)
+                ->where('claim_request_id', $lockedClaim->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $lockedExpense->delete();
+            $lockedClaim->recalculateTotal();
+        });
     }
 
     /**
@@ -124,57 +127,80 @@ class ClaimService
     {
         $normalizedAction = strtoupper(trim($action));
 
-        switch ($normalizedAction) {
-            case 'SUBMIT':
-                if ($claim->status !== ClaimRequest::STATUS_INITIATED) {
-                    throw new RuntimeException("Cannot submit a claim in '{$claim->status}' status. Only INITIATED claims can be submitted.");
-                }
-                $claim->status = ClaimRequest::STATUS_SUBMITTED;
-                $claim->submitted_at = now();
-                break;
+        return DB::transaction(function () use ($claim, $normalizedAction, $action, $actor, $reason) {
+            $lockedClaim = ClaimRequest::query()->lockForUpdate()->findOrFail($claim->id);
 
-            case 'APPROVE':
-                if ($claim->status !== ClaimRequest::STATUS_SUBMITTED) {
-                    throw new RuntimeException("Cannot approve a claim in '{$claim->status}' status. Only SUBMITTED claims can be approved.");
-                }
-                $claim->status = ClaimRequest::STATUS_APPROVED;
-                $claim->approved_at = now();
-                $claim->approved_by = $actor?->id;
-                break;
+            switch ($normalizedAction) {
+                case 'SUBMIT':
+                    if ($lockedClaim->status !== ClaimRequest::STATUS_INITIATED) {
+                        throw new RuntimeException("Cannot submit a claim in '{$lockedClaim->status}' status. Only INITIATED claims can be submitted.");
+                    }
+                    $lockedClaim->status = ClaimRequest::STATUS_SUBMITTED;
+                    $lockedClaim->submitted_at = now();
+                    break;
 
-            case 'REJECT':
-                if ($claim->status !== ClaimRequest::STATUS_SUBMITTED) {
-                    throw new RuntimeException("Cannot reject a claim in '{$claim->status}' status. Only SUBMITTED claims can be rejected.");
-                }
-                if (empty($reason)) {
-                    throw new InvalidArgumentException("A rejection reason is required when rejecting a claim request.");
-                }
-                $claim->status = ClaimRequest::STATUS_REJECTED;
-                $claim->rejection_reason = $reason;
-                break;
+                case 'APPROVE':
+                    if ($lockedClaim->status !== ClaimRequest::STATUS_SUBMITTED) {
+                        throw new RuntimeException("Cannot approve a claim in '{$lockedClaim->status}' status. Only SUBMITTED claims can be approved.");
+                    }
+                    $lockedClaim->status = ClaimRequest::STATUS_APPROVED;
+                    $lockedClaim->approved_at = now();
+                    $lockedClaim->approved_by = $actor?->id;
+                    break;
 
-            case 'CANCEL':
-                if (! in_array($claim->status, [ClaimRequest::STATUS_INITIATED, ClaimRequest::STATUS_SUBMITTED], true)) {
-                    throw new RuntimeException("Cannot cancel a claim in '{$claim->status}' status.");
-                }
-                $claim->status = ClaimRequest::STATUS_CANCELLED;
-                break;
+                case 'REJECT':
+                    if ($lockedClaim->status !== ClaimRequest::STATUS_SUBMITTED) {
+                        throw new RuntimeException("Cannot reject a claim in '{$lockedClaim->status}' status. Only SUBMITTED claims can be rejected.");
+                    }
+                    if (empty($reason)) {
+                        throw new InvalidArgumentException("A rejection reason is required when rejecting a claim request.");
+                    }
+                    $lockedClaim->status = ClaimRequest::STATUS_REJECTED;
+                    $lockedClaim->rejection_reason = $reason;
+                    break;
 
-            case 'PAY':
-                if ($claim->status !== ClaimRequest::STATUS_APPROVED) {
-                    throw new RuntimeException("Cannot mark claim as paid in '{$claim->status}' status. Claim must be APPROVED first.");
-                }
-                $claim->status = ClaimRequest::STATUS_PAID;
-                $claim->paid_at = now();
-                $claim->paid_by = $actor?->id;
-                break;
+                case 'CANCEL':
+                    if (! in_array($lockedClaim->status, [ClaimRequest::STATUS_INITIATED, ClaimRequest::STATUS_SUBMITTED], true)) {
+                        throw new RuntimeException("Cannot cancel a claim in '{$lockedClaim->status}' status.");
+                    }
+                    $lockedClaim->status = ClaimRequest::STATUS_CANCELLED;
+                    break;
 
-            default:
-                throw new InvalidArgumentException("Unrecognized claim action '{$action}'. Valid actions are SUBMIT, APPROVE, REJECT, CANCEL, PAY.");
-        }
+                case 'PAY':
+                    if ($lockedClaim->status !== ClaimRequest::STATUS_APPROVED) {
+                        throw new RuntimeException("Cannot mark claim as paid in '{$lockedClaim->status}' status. Claim must be APPROVED first.");
+                    }
+                    $lockedClaim->status = ClaimRequest::STATUS_PAID;
+                    $lockedClaim->paid_at = now();
+                    $lockedClaim->paid_by = $actor?->id;
+                    break;
 
-        $claim->save();
+                default:
+                    throw new InvalidArgumentException("Unrecognized claim action '{$action}'. Valid actions are SUBMIT, APPROVE, REJECT, CANCEL, PAY.");
+            }
 
-        return $claim->fresh(['employee', 'claimEvent', 'expenses.expenseType', 'approver', 'payer']);
+            $lockedClaim->save();
+
+            return $lockedClaim->fresh(['employee', 'claimEvent', 'expenses.expenseType', 'approver', 'payer']);
+        });
+    }
+
+    private function createExpenseLineItem(ClaimRequest $claim, array $payload): ClaimExpense
+    {
+        $expenseType = ExpenseType::findOrFail($payload['expense_type_id']);
+
+        $expense = ClaimExpense::create([
+            'claim_request_id' => $claim->id,
+            'expense_type_id' => $expenseType->id,
+            'expense_date' => $payload['expense_date'] ?? now()->format('Y-m-d'),
+            'amount' => $payload['amount'],
+            'currency' => $payload['currency'] ?? $claim->currency,
+            'note' => $payload['note'] ?? null,
+            'receipt_url' => $payload['receipt_url'] ?? null,
+        ]);
+
+        $claim->recalculateTotal();
+
+        return $expense;
     }
 }

@@ -964,133 +964,6 @@ export class LaravelPayrollRepository implements IPayrollRepository {
       body: JSON.stringify(data),
     });
   }
-
-  // Excel Payroll Templates
-  getExcelTemplates(params?: { active_only?: boolean; entity_id?: string }): Promise<{ data: PayrollExcelTemplate[] }> {
-    const queryParams = new URLSearchParams();
-    if (params?.active_only !== undefined) queryParams.set('active_only', String(params.active_only));
-    if (params?.entity_id) queryParams.set('entity_id', params.entity_id);
-    return requestLaravelData(`/payroll/excel-templates${queryParams.size ? `?${queryParams}` : ''}`);
-  }
-
-  async createExcelTemplate(template: any): Promise<PayrollExcelTemplate> {
-    const { mappings, ...templateData } = template;
-    return requestLaravelData('/payroll/excel-templates', {
-      method: 'POST',
-      body: JSON.stringify(templateData),
-    });
-  }
-
-  getExcelTemplate(id: string): Promise<PayrollExcelTemplate> {
-    return requestLaravelData(`/payroll/excel-templates/${encodeURIComponent(id)}`);
-  }
-
-  async updateExcelTemplate(id: string, updates: Partial<PayrollExcelTemplate>): Promise<PayrollExcelTemplate> {
-    return requestLaravelData(`/payroll/excel-templates/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(updates),
-    });
-  }
-
-  async deleteExcelTemplate(id: string): Promise<void> {
-    await requestLaravel(`/payroll/excel-templates/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-
-  async getImportBatches(): Promise<{ data: PayrollImportBatch[] }> {
-    return requestLaravelData('/payroll/import-batches');
-  }
-
-  // Excel Upload & Import
-  async previewExcelUpload(file: File, templateId?: string): Promise<ExcelPreviewResponse> {
-    const form = new FormData();
-    form.set('file', file);
-    if (templateId) form.set('template_id', String(templateId));
-    return requestLaravelData('/payroll/excel-preview', {
-      method: 'POST',
-      body: form,
-    });
-  }
-
-  async importExcelPayroll(data: any): Promise<PayrollImportBatch> {
-    const form = new FormData();
-    form.set('file', data.file);
-    form.set('mappings', JSON.stringify(data.mappings));
-    if (data.template_id) form.set('template_id', String(data.template_id));
-    if (data.save_as_template) form.set('save_as_template', 'true');
-    if (data.template_name) form.set('template_name', data.template_name);
-    if (data.import_options) form.set('import_options', JSON.stringify(data.import_options));
-    return requestLaravelData('/payroll/excel-import', {
-      method: 'POST',
-      body: form,
-    });
-  }
-
-  getImportBatch(id: string): Promise<PayrollImportBatch> {
-    return requestLaravelData(`/payroll/import-batches/${encodeURIComponent(id)}`);
-  }
-
-  async updateImportRow(id: string, updates: any): Promise<PayrollImportRow> {
-    return requestLaravelData(`/payroll/import-rows/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(updates),
-    });
-  }
-
-  async processImportBatch(id: string, options: any): Promise<any> {
-    return requestLaravelData(`/payroll/import-batches/${encodeURIComponent(id)}/process`, {
-      method: 'POST',
-      body: JSON.stringify(options),
-    });
-  }
-
-  // Payroll Adjustments
-  getAdjustments(filter?: { payroll_run_id?: string; employee_id?: string }): Promise<{ data: PayrollAdjustment[] }> {
-    const params = new URLSearchParams();
-    if (filter?.payroll_run_id) params.set('payroll_run_id', filter.payroll_run_id);
-    if (filter?.employee_id) params.set('employee_id', filter.employee_id);
-    return requestLaravelData(`/payroll/adjustments${params.size ? `?${params}` : ''}`);
-  }
-
-  async createAdjustment(adjustment: Omit<PayrollAdjustment, 'id' | 'created_at' | 'updated_at' | 'employee' | 'adjuster' | 'difference'>): Promise<PayrollAdjustment> {
-    return requestLaravelData('/payroll/adjustments', {
-      method: 'POST',
-      body: JSON.stringify(adjustment),
-    });
-  }
-
-  // Attendance Penalty Rules
-  getPenaltyRules(params?: { entity_id?: string; active_only?: boolean }): Promise<AttendancePenaltyRule[]> {
-    const queryParams = new URLSearchParams();
-    if (params?.entity_id) queryParams.set('entity_id', params.entity_id);
-    if (params?.active_only !== undefined) queryParams.set('active_only', String(params.active_only));
-    return requestLaravelData(`/payroll/penalty-rules${queryParams.size ? `?${queryParams}` : ''}`);
-  }
-
-  async createPenaltyRule(rule: Omit<AttendancePenaltyRule, 'id' | 'created_at' | 'updated_at' | 'entity'>): Promise<AttendancePenaltyRule> {
-    return requestLaravelData('/payroll/penalty-rules', {
-      method: 'POST',
-      body: JSON.stringify(rule),
-    });
-  }
-
-  async updatePenaltyRule(id: string, updates: Partial<AttendancePenaltyRule>): Promise<AttendancePenaltyRule> {
-    return requestLaravelData(`/payroll/penalty-rules/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(updates),
-    });
-  }
-
-  async deletePenaltyRule(id: string): Promise<void> {
-    await requestLaravel(`/payroll/penalty-rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-
-  // Proration Records
-  getProrationRecords(filter?: { payroll_run_id?: string; employee_id?: string }): Promise<{ data: EmployeeProrationRecord[] }> {
-    const params = new URLSearchParams();
-    if (filter?.payroll_run_id) params.set('payroll_run_id', filter.payroll_run_id);
-    if (filter?.employee_id) params.set('employee_id', filter.employee_id);
-    return requestLaravelData(`/payroll/proration-records${params.size ? `?${params}` : ''}`);
-  }
 }
 
 export class LaravelClassificationRepository implements IClassificationRepository {
@@ -1208,7 +1081,7 @@ export class LaravelPerformanceRepository implements IPerformanceRepository {
   }
 
   async deleteKpi(id: number): Promise<void> {
-    await requestLaravelData(`/performance/kpis/${id}`, {
+    await requestLaravel(`/performance/kpis/${id}`, {
       method: 'DELETE',
     });
   }

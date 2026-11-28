@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
+use App\Models\Entity;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -43,9 +44,15 @@ class AttendanceController extends Controller
         $query = DB::table('biometric_attendance_punches');
         $role = strtoupper($request->user()->role);
         if ($role === 'BUSINESS_HEAD') {
-            $query->where('scope_entity_id', $request->user()->entity_id ?? '');
+            $matches = Entity::matchingEntityIds($request->user()->entity_id ?? RoleAuthorization::resolveEmployee($request->user())?->entity_id);
+            if ($matches === []) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('scope_entity_id', $matches);
+            }
         } elseif ($role === 'DEPARTMENT_HEAD') {
-            $query->where('scope_department_id', $request->user()->department_id ?? 0);
+            $deptId = $request->user()->department_id ?? RoleAuthorization::resolveEmployee($request->user())?->department_id;
+            $query->where('scope_department_id', $deptId ?? 0);
         }
 
         $punchCount = (clone $query)->count();
@@ -279,10 +286,12 @@ class AttendanceController extends Controller
                 $graceCutoff = $clockIn->copy()->setTime($shiftHour, $shiftMinute, 0)->addMinutes(10);
                 $status = $clockIn->gt($graceCutoff) ? 'Late' : 'Present';
 
+                Employee::query()->lockForUpdate()->find($emp->id);
+
                 $existingRecord = AttendanceRecord::query()
                     ->where('employee_id', $emp->id)
                     ->whereDate('date', $punchDate)
-                    ->where('verification_source', 'Biometric_ZKTeco')
+                    ->lockForUpdate()
                     ->first();
 
                 $attributes = [
@@ -456,7 +465,6 @@ class AttendanceController extends Controller
             'staffId' => ['required', 'string', 'max:50'],
             'entity' => ['required', 'string', 'max:180'],
             'department' => ['required', 'string', 'max:180'],
-            'shiftStart' => ['sometimes', 'nullable', 'regex:/^\d{2}:\d{2}$/'],
         ]);
         $record = DB::transaction(function () use ($request, $data) {
             $employee = Employee::query()->lockForUpdate()->findOrFail($data['employeeId']);
@@ -474,11 +482,10 @@ class AttendanceController extends Controller
             );
 
             $clockInTime = now();
-            $deptLower = strtolower((string) ($employee->department()->value('name') ?? $data['department'] ?? ''));
-            $defaultShiftStart = (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance'))
+            $deptLower = strtolower((string) ($employee->department()->value('name') ?? ''));
+            $shiftStart = (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance'))
                 ? '07:00'
                 : '09:00';
-            $shiftStart = $data['shiftStart'] ?? $defaultShiftStart;
             [$shiftHour, $shiftMinute] = array_map('intval', explode(':', $shiftStart));
             $graceCutoff = $clockInTime->copy()->setTime($shiftHour, $shiftMinute, 0)->addMinutes(10);
             $isLate = $clockInTime->gt($graceCutoff);
@@ -565,9 +572,15 @@ class AttendanceController extends Controller
         $query = DB::table('biometric_attendance_punches');
         $role = strtoupper($request->user()->role);
         if ($role === 'BUSINESS_HEAD') {
-            $query->where('scope_entity_id', $request->user()->entity_id ?? '');
+            $matches = Entity::matchingEntityIds($request->user()->entity_id ?? RoleAuthorization::resolveEmployee($request->user())?->entity_id);
+            if ($matches === []) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('scope_entity_id', $matches);
+            }
         } elseif ($role === 'DEPARTMENT_HEAD') {
-            $query->where('scope_department_id', $request->user()->department_id ?? 0);
+            $deptId = $request->user()->department_id ?? RoleAuthorization::resolveEmployee($request->user())?->department_id;
+            $query->where('scope_department_id', $deptId ?? 0);
         }
 
         return $query->count();

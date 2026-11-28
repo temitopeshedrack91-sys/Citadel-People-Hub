@@ -66,6 +66,14 @@ class TalentController extends Controller
         $template = OnboardingChecklistTemplate::query()->findOrFail($data['checklistId']);
 
         $journey = DB::transaction(function () use ($request, $employee, $template, $data): OnboardingJourney {
+            $employee = Employee::query()->with(['entity', 'department', 'supervisor'])->lockForUpdate()->findOrFail($employee->id);
+            $hasActiveJourney = OnboardingJourney::query()
+                ->where('employee_record_id', $employee->id)
+                ->lockForUpdate()
+                ->get()
+                ->contains(fn (OnboardingJourney $existing): bool => ($existing->journey_data['status'] ?? 'In Progress') !== 'Completed');
+            abort_if($hasActiveJourney, 409, 'This employee already has an active onboarding journey in progress.');
+
             $rawTasks = array_values($template->task_data ?? []);
             $idMap = [];
             foreach ($rawTasks as $index => $task) {
@@ -396,10 +404,12 @@ class TalentController extends Controller
             $sentAt = now()->toISOString();
             $remindedCount = 0;
 
+            $recipients = $this->resolveReminderRecipients($lockedJourney);
+
             foreach ($journeyData['tasks'] ?? [] as $idx => $task) {
                 if (empty($task['isCompleted'])) {
                     $journeyData['tasks'][$idx]['reminderSentAt'] = $sentAt;
-                    $this->dispatchTaskReminderNotification($lockedJourney, $task, $request->user());
+                    $this->dispatchTaskReminderNotification($lockedJourney, $task, $request->user(), $recipients);
                     $remindedCount++;
                 }
             }
@@ -799,19 +809,48 @@ class TalentController extends Controller
         return $journeyData;
     }
 
-    private function dispatchTaskReminderNotification(OnboardingJourney $journey, array $task, User $sender): void
+    /**
+     * @return array{employeeUser: ?User, managerUser: ?User}
+     */
+    private function resolveReminderRecipients(OnboardingJourney $journey): array
     {
         $employeeId = $journey->employee_record_id ?? ($journey->journey_data['employeeId'] ?? null);
-        $employee = $employeeId ? Employee::query()->find($employeeId) : null;
+        $employee = $employeeId ? Employee::query()->with('supervisor:id,staff_id')->find($employeeId) : null;
+
+        $staffIds = [];
+        if ($employee && $employee->staff_id) {
+            $staffIds[] = $employee->staff_id;
+        }
+        if ($employee?->supervisor?->staff_id) {
+            $staffIds[] = $employee->supervisor->staff_id;
+        }
+
+        $usersByStaffId = $staffIds !== []
+            ? User::query()->whereIn('staff_id', array_values(array_unique($staffIds)))->get()->keyBy('staff_id')
+            : collect();
+
+        return [
+            'employeeUser' => ($employee && $employee->staff_id) ? $usersByStaffId->get($employee->staff_id) : null,
+            'managerUser' => $employee?->supervisor?->staff_id ? $usersByStaffId->get($employee->supervisor->staff_id) : null,
+        ];
+    }
+
+    /**
+     * @param  array{employeeUser: ?User, managerUser: ?User}|null  $recipients
+     */
+    private function dispatchTaskReminderNotification(
+        OnboardingJourney $journey,
+        array $task,
+        User $sender,
+        ?array $recipients = null,
+    ): void {
+        $resolved = $recipients ?? $this->resolveReminderRecipients($journey);
         $targetUser = null;
 
-        if ($employee && ($task['assignedRole'] ?? '') === 'Employee') {
-            $targetUser = User::query()->where('staff_id', $employee->staff_id)->first();
-        } elseif ($employee && in_array($task['department'] ?? '', ['Manager'], true) && $employee->manager_id) {
-            $mgr = Employee::query()->find($employee->manager_id);
-            if ($mgr) {
-                $targetUser = User::query()->where('staff_id', $mgr->staff_id)->first();
-            }
+        if (($task['assignedRole'] ?? '') === 'Employee') {
+            $targetUser = $resolved['employeeUser'];
+        } elseif (in_array($task['department'] ?? '', ['Manager'], true)) {
+            $targetUser = $resolved['managerUser'];
         }
 
         SystemNotification::create([
@@ -949,15 +988,18 @@ class TalentController extends Controller
 
     private function authorizeRequisitionScope(Request $request, string $entityId, int $departmentId): void
     {
-        $role = strtoupper(trim($request->user()->role));
-        if ($role === 'BUSINESS_HEAD' && $request->user()->entity_id !== null) {
-            abort_unless((string) $entityId === (string) $request->user()->entity_id, 403, 'You can only manage requisitions in your entity.');
-        }
-        if ($role === 'BUSINESS_HEAD' && $request->user()->entity_id === null) {
-            abort(403, 'Your account is not assigned to an entity.');
+        $user = $request->user();
+        $role = strtoupper(trim($user->role));
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+
+        if ($role === 'BUSINESS_HEAD') {
+            $userEntityId = $user->entity_id ?? $selfEmployee?->entity_id;
+            abort_if($userEntityId === null, 403, 'Your account is not assigned to an entity.');
+            abort_unless(Entity::sameEntity($entityId, $userEntityId), 403, 'You can only manage requisitions in your entity.');
         }
         if ($role === 'DEPARTMENT_HEAD') {
-            abort_unless($request->user()->department_id !== null && $departmentId === (int) $request->user()->department_id, 403, 'You can only manage requisitions in your department.');
+            $userDepartmentId = $user->department_id ?? $selfEmployee?->department_id;
+            abort_unless($userDepartmentId !== null && $departmentId === (int) $userDepartmentId, 403, 'You can only manage requisitions in your department.');
         }
     }
 
@@ -965,18 +1007,25 @@ class TalentController extends Controller
     {
         $this->authorizeTalentManagement($request);
         $query = OnboardingJourney::query();
-        $role = strtoupper(trim($request->user()->role));
+        $user = $request->user();
+        $role = strtoupper(trim($user->role));
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
 
         if ($role === 'BUSINESS_HEAD') {
-            return $request->user()->entity_id === null
+            $userEntityId = $user->entity_id ?? $selfEmployee?->entity_id;
+            $matchingEntities = Entity::matchingEntityIds($userEntityId);
+
+            return $matchingEntities === []
                 ? $query->whereRaw('1 = 0')
-                : $query->whereHas('employeeRecord', fn ($employees) => $employees->where('entity_id', $request->user()->entity_id));
+                : $query->whereHas('employeeRecord', fn ($employees) => $employees->whereIn('entity_id', $matchingEntities));
         }
 
         if ($role === 'DEPARTMENT_HEAD') {
-            return $request->user()->department_id === null
+            $userDepartmentId = $user->department_id ?? $selfEmployee?->department_id;
+
+            return $userDepartmentId === null
                 ? $query->whereRaw('1 = 0')
-                : $query->whereHas('employeeRecord', fn ($employees) => $employees->where('department_id', $request->user()->department_id));
+                : $query->whereHas('employeeRecord', fn ($employees) => $employees->where('department_id', $userDepartmentId));
         }
 
         return $query;
@@ -986,20 +1035,25 @@ class TalentController extends Controller
     {
         $this->authorizeTalentManagement($request);
         $query = RecruitmentRequisition::query();
-        $role = strtoupper(trim($request->user()->role));
-
-        if ($role === 'BUSINESS_HEAD' && $request->user()->entity_id !== null) {
-            return $query->where('entity_id', $request->user()->entity_id);
-        }
+        $user = $request->user();
+        $role = strtoupper(trim($user->role));
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
 
         if ($role === 'BUSINESS_HEAD') {
-            return $query->whereRaw('1 = 0');
+            $userEntityId = $user->entity_id ?? $selfEmployee?->entity_id;
+            $matchingEntities = Entity::matchingEntityIds($userEntityId);
+
+            return $matchingEntities === []
+                ? $query->whereRaw('1 = 0')
+                : $query->whereIn('entity_id', $matchingEntities);
         }
 
         if ($role === 'DEPARTMENT_HEAD') {
-            return $request->user()->department_id === null
+            $userDepartmentId = $user->department_id ?? $selfEmployee?->department_id;
+
+            return $userDepartmentId === null
                 ? $query->whereRaw('1 = 0')
-                : $query->where('department_id', $request->user()->department_id);
+                : $query->where('department_id', $userDepartmentId);
         }
 
         return $query;

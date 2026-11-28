@@ -132,12 +132,17 @@ class RoleAuthorization
         $query = Employee::query();
         $rawRole = strtoupper(trim($user->role ?? ''));
 
-        if (self::isGlobalHrOrAdmin($user)
-            || in_array($rawRole, ['VIEWER', 'AUDITOR', 'READONLY', 'GUEST'], true)) {
+        if (self::isGlobalHrOrAdmin($user)) {
             return $query;
         }
 
         $selfEmployee = self::resolveEmployee($user);
+
+        if (self::canonical($rawRole) === 'VIEWER') {
+            return $selfEmployee !== null
+                ? $query->whereKey($selfEmployee->id)
+                : $query->whereRaw('1 = 0');
+        }
 
         if ($rawRole === 'MANAGER') {
             if ($selfEmployee === null) {
@@ -146,50 +151,44 @@ class RoleAuthorization
             $hierarchy = app(EmployeeHierarchyService::class);
             $allowedIds = array_values(array_unique(array_merge(
                 [(int) $selfEmployee->id],
-                $hierarchy->getAncestorEmployeeIds((int) $selfEmployee->id),
                 $hierarchy->getSubtreeEmployeeIds((int) $selfEmployee->id)
             )));
 
             return $query->whereIn('id', $allowedIds);
         }
 
-        if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-            $entityMatches = \App\Models\Entity::matchingEntityIds($user->entity_id);
+        if ($rawRole === 'BUSINESS_HEAD') {
+            $entityId = $user->entity_id ?? $selfEmployee?->entity_id;
+            if ($entityId === null) {
+                return $query->whereRaw('1 = 0');
+            }
+            $entityMatches = \App\Models\Entity::matchingEntityIds($entityId);
 
             return $entityMatches === []
                 ? $query->whereRaw('1 = 0')
                 : $query->whereIn('entity_id', $entityMatches);
         }
 
-        if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-            return $query->where('department_id', $user->department_id);
+        if ($rawRole === 'DEPARTMENT_HEAD') {
+            $departmentId = $user->department_id ?? $selfEmployee?->department_id;
+            if ($departmentId === null) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            return $query->where('department_id', $departmentId);
         }
 
         if (self::canonical($rawRole) === 'EMPLOYEE') {
-            $allowedIds = [];
-            if ($selfEmployee !== null) {
-                $hierarchy = app(EmployeeHierarchyService::class);
-                $allowedIds = array_merge(
-                    [(int) $selfEmployee->id],
-                    $hierarchy->getAncestorEmployeeIds((int) $selfEmployee->id),
-                    $hierarchy->getSubtreeEmployeeIds((int) $selfEmployee->id)
-                );
+            if ($selfEmployee === null) {
+                return $query->whereRaw('1 = 0');
             }
+            $hierarchy = app(EmployeeHierarchyService::class);
+            $allowedIds = array_values(array_unique(array_merge(
+                [(int) $selfEmployee->id],
+                $hierarchy->getSubtreeEmployeeIds((int) $selfEmployee->id)
+            )));
 
-            if ($user->department_id !== null) {
-                $deptIds = Employee::query()
-                    ->where('department_id', $user->department_id)
-                    ->pluck('id')
-                    ->map(fn ($id) => (int) $id)
-                    ->all();
-                $allowedIds = array_merge($allowedIds, $deptIds);
-            }
-
-            $allowedIds = array_values(array_unique($allowedIds));
-
-            return $allowedIds === []
-                ? $query->whereRaw('1 = 0')
-                : $query->whereIn('id', $allowedIds);
+            return $query->whereIn('id', $allowedIds);
         }
 
         return $query->whereRaw('1 = 0');

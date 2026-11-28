@@ -195,11 +195,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   initialTab = 'signin',
 }) => {
   const { currentPersona, switchPersona, isAuthenticated, login, register, logout, backendEnabled } = useAuth();
-  const localDemoAuthenticationEnabled = canUseLocalPersonaAuthentication(
-    import.meta.env.DEV,
-    backendEnabled,
-    import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true'
-  );
+  const localDemoAuthenticationEnabled =
+    import.meta.env.DEV &&
+    canUseLocalPersonaAuthentication(
+      import.meta.env.DEV,
+      backendEnabled,
+      import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true'
+    );
   const initialVisibleTab = (
     (backendEnabled && initialTab === 'register')
     || (!localDemoAuthenticationEnabled && initialTab === 'personas')
@@ -437,7 +439,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-semibold text-slate-700">Password</label>
-                      {localDemoAuthenticationEnabled && <span className="text-[11px] text-slate-400">Default: Password123!</span>}
+                      {import.meta.env.DEV && localDemoAuthenticationEnabled && (
+                        <span className="text-[11px] text-slate-400">Default: Password123!</span>
+                      )}
                     </div>
                     <div className="relative">
                       <input
@@ -577,7 +581,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           {/* ======================================================== */}
           {/* TAB 3: DEMO USERS (7+ ACCOUNTS WITH ROLE PERMISSIONS)    */}
           {/* ======================================================== */}
-          {tab === 'personas' && localDemoAuthenticationEnabled && (
+          {import.meta.env.DEV && tab === 'personas' && localDemoAuthenticationEnabled && (
             <div className="space-y-3">
               <div className="flex items-center justify-between pb-1">
                 <div>

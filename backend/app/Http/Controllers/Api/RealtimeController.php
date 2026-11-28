@@ -3,13 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Employee;
 use App\Models\RealtimeEvent;
 use App\Models\User;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -37,7 +35,8 @@ class RealtimeController extends Controller
     public function events(Request $request): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user !== null, 401, 'Unauthenticated.');
+        abort_unless($user instanceof User, 401, 'Unauthenticated.');
+        abort_unless((bool) $user->is_active, 403, 'User account is inactive.');
 
         $latestId = (int) (RealtimeEvent::query()->max('id') ?? 0);
 
@@ -45,6 +44,8 @@ class RealtimeController extends Controller
             return response()->json([
                 'data' => [
                     'latestId' => $latestId,
+                    'cursor' => $latestId,
+                    'hasMore' => false,
                     'events' => [],
                 ],
             ]);
@@ -53,39 +54,74 @@ class RealtimeController extends Controller
         $since = max(0, (int) $request->input('since', 0));
         $scope = $this->resolveUserScope($user);
 
-        $events = RealtimeEvent::query()
-            ->where('id', '>', $since)
-            ->orderBy('id')
-            ->limit(100)
-            ->get()
-            ->filter(fn (RealtimeEvent $ev) => $this->canReceiveEvent($user, $ev, $scope))
-            ->values()
-            ->map(fn (RealtimeEvent $ev) => $this->formatEventForUser($ev, $scope['isHr']));
+        $limit = 100;
+        $batchSize = 200;
+        $maxBatches = 10;
+        $scanCursor = $since;
+        $authorized = [];
+        $hasMore = false;
+
+        for ($batch = 0; $batch < $maxBatches; $batch++) {
+            $query = RealtimeEvent::query()
+                ->where('id', '>', $scanCursor)
+                ->orderBy('id')
+                ->limit($batchSize);
+
+            if (! $scope['isHr']) {
+                $query->whereNotIn('table_name', self::HR_ONLY_TABLES);
+                if ($scope['isViewer']) {
+                    $query->whereIn('table_name', ['entities', 'departments', 'team_notes']);
+                }
+            }
+
+            $rows = $query->get();
+            if ($rows->isEmpty()) {
+                break;
+            }
+
+            foreach ($rows as $ev) {
+                $evId = (int) $ev->id;
+                if ($this->canReceiveEvent($user, $ev, $scope)) {
+                    if (count($authorized) >= $limit) {
+                        $hasMore = true;
+                        break 2;
+                    }
+                    $authorized[] = $this->formatEventForUser($ev, $scope['isHr']);
+                }
+                $scanCursor = $evId;
+            }
+
+            if ($rows->count() < $batchSize) {
+                break;
+            }
+
+            if ($batch === $maxBatches - 1) {
+                $hasMore = RealtimeEvent::query()->where('id', '>', $scanCursor)->exists();
+            }
+        }
+
+        $effectiveCursor = $hasMore ? $scanCursor : max($scanCursor, $latestId);
 
         return response()->json([
             'data' => [
-                'latestId' => $latestId,
-                'events' => $events,
+                'latestId' => $effectiveCursor,
+                'cursor' => $effectiveCursor,
+                'hasMore' => $hasMore,
+                'events' => $authorized,
             ],
         ]);
     }
 
     /**
-     * Server-Sent Events stream for real-time updates.
+     * Server-Sent Events stream for real-time updates (Bearer header authentication only).
      *
      * GET /api/v1/realtime/stream?since={id}
      */
     public function stream(Request $request): StreamedResponse
     {
-        $user = $request->user() ?? auth('sanctum')->user();
-        if (! $user) {
-            $token = $request->bearerToken() ?: (string) $request->query('token', '');
-            $accessToken = $token !== '' ? PersonalAccessToken::findToken($token) : null;
-            if ($accessToken && (! $accessToken->expires_at || $accessToken->expires_at->isFuture())) {
-                $user = $accessToken->tokenable;
-            }
-        }
+        $user = $request->user();
         abort_unless($user instanceof User, 401, 'Unauthenticated.');
+        abort_unless((bool) $user->is_active, 403, 'User account is inactive.');
 
         $scope = $this->resolveUserScope($user);
         $lastEventHeader = $request->header('Last-Event-ID');

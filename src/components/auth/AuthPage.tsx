@@ -35,94 +35,105 @@ interface DemoAccount {
   password: string;
 }
 
-const DEMO_ACCOUNTS: DemoAccount[] = [
-  {
-    label: 'System Admin',
-    name: 'Engr. Tunde Afolabi',
-    email: 'sysadmin@citadel.ng',
-    role: 'System Admin (Settings & Org)',
-    password: 'Password123!',
-  },
-  {
-    label: 'HR Admin',
-    name: 'Dr. Bukola Adeleke',
-    email: 'dr.adeleke@citadel.ng',
-    role: 'HR Admin (PCCM)',
-    password: 'Password123!',
-  },
-  {
-    label: 'HR Staff',
-    name: 'Mrs. Sussan Afuwape',
-    email: 's.afuwape@thecitadelglobal.org',
-    role: 'HR Staff (Stage 2)',
-    password: 'Password123!',
-  },
-  {
-    label: 'Business Head',
-    name: 'Pastor Tunde Bakare',
-    email: 'pastor.bakare@citadel.ng',
-    role: 'Business Head (CGCC)',
-    password: 'Password123!',
-  },
-  {
-    label: 'Manager (ICT)',
-    name: 'Engr. Femi Olatunji',
-    email: 'femi.olatunji@citadel.ng',
-    role: 'Manager (Stage 1)',
-    password: 'Password123!',
-  },
-  {
-    label: 'Supervisor',
-    name: 'Nadia Safitri',
-    email: 'nadia@citadel.ng',
-    role: 'Team Lead / Employee',
-    password: 'Password123!',
-  },
-  {
-    label: 'Employee (ICT)',
-    name: 'Bayu Wirawan',
-    email: 'bayu@citadel.ng',
-    role: 'Employee',
-    password: 'Password123!',
-  },
-  {
-    label: 'Junior Staff',
-    name: 'Jonathan Tan',
-    email: 'jonathan@citadel.ng',
-    role: 'Employee (2-Level)',
-    password: 'Password123!',
-  },
-  {
-    label: 'Viewer',
-    name: 'Grace Okafor',
-    email: 'grace.okafor@citadel.ng',
-    role: 'Read-Only Viewer',
-    password: 'Password123!',
-  },
-];
+const DEMO_ACCOUNTS: DemoAccount[] = import.meta.env.DEV
+  ? [
+      {
+        label: 'System Admin',
+        name: 'Engr. Tunde Afolabi',
+        email: 'sysadmin@citadel.ng',
+        role: 'System Admin (Settings & Org)',
+        password: 'Password123!',
+      },
+      {
+        label: 'HR Admin',
+        name: 'Dr. Bukola Adeleke',
+        email: 'dr.adeleke@citadel.ng',
+        role: 'HR Admin (PCCM)',
+        password: 'Password123!',
+      },
+      {
+        label: 'HR Staff',
+        name: 'Mrs. Sussan Afuwape',
+        email: 's.afuwape@thecitadelglobal.org',
+        role: 'HR Staff (Stage 2)',
+        password: 'Password123!',
+      },
+      {
+        label: 'Business Head',
+        name: 'Pastor Tunde Bakare',
+        email: 'pastor.bakare@citadel.ng',
+        role: 'Business Head (CGCC)',
+        password: 'Password123!',
+      },
+      {
+        label: 'Manager (ICT)',
+        name: 'Engr. Femi Olatunji',
+        email: 'femi.olatunji@citadel.ng',
+        role: 'Manager (Stage 1)',
+        password: 'Password123!',
+      },
+      {
+        label: 'Supervisor',
+        name: 'Nadia Safitri',
+        email: 'nadia@citadel.ng',
+        role: 'Team Lead / Employee',
+        password: 'Password123!',
+      },
+      {
+        label: 'Employee (ICT)',
+        name: 'Bayu Wirawan',
+        email: 'bayu@citadel.ng',
+        role: 'Employee',
+        password: 'Password123!',
+      },
+      {
+        label: 'Junior Staff',
+        name: 'Jonathan Tan',
+        email: 'jonathan@citadel.ng',
+        role: 'Employee (2-Level)',
+        password: 'Password123!',
+      },
+      {
+        label: 'Viewer',
+        name: 'Grace Okafor',
+        email: 'grace.okafor@citadel.ng',
+        role: 'Read-Only Viewer',
+        password: 'Password123!',
+      },
+    ]
+  : [];
 
-const KELVORA_ALIASES: Record<string, string> = {
-  'admin@kelvora.com': 'dr.adeleke@citadel.ng',
-  'requester@kelvora.com': 'femi.olatunji@citadel.ng',
-  'approver@kelvora.com': 'pastor.bakare@citadel.ng',
-  'procurement@kelvora.com': 'nadia@citadel.ng',
-  'finance@kelvora.com': 'bayu@citadel.ng',
-  'executive@kelvora.com': 'jonathan@citadel.ng',
-};
+const KELVORA_ALIASES: Record<string, string> = import.meta.env.DEV
+  ? {
+      'admin@kelvora.com': 'dr.adeleke@citadel.ng',
+      'requester@kelvora.com': 'femi.olatunji@citadel.ng',
+      'approver@kelvora.com': 'pastor.bakare@citadel.ng',
+      'procurement@kelvora.com': 'nadia@citadel.ng',
+      'finance@kelvora.com': 'bayu@citadel.ng',
+      'executive@kelvora.com': 'jonathan@citadel.ng',
+    }
+  : {};
 
 export const AuthPage: React.FC = () => {
   const { login, register, switchPersona, backendEnabled } = useAuth();
-  const localDemoAuthenticationEnabled = canUseLocalPersonaAuthentication(
-    import.meta.env.DEV,
-    backendEnabled,
-    import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true'
-  );
+  const localDemoAuthenticationEnabled =
+    import.meta.env.DEV &&
+    canUseLocalPersonaAuthentication(
+      import.meta.env.DEV,
+      backendEnabled,
+      import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true'
+    );
 
-  const showDevSeededAccounts = DEMO_ACCOUNTS.length > 0;
+  const showDevSeededAccounts = import.meta.env.DEV && DEMO_ACCOUNTS.length > 0;
+  const defaultDemoAccount = import.meta.env.DEV ? DEMO_ACCOUNTS[1] : undefined;
 
   const [activeTab, setActiveTab] = useState<'signin' | 'register'>('signin');
-  const [email, setEmail] = useState(localDemoAuthenticationEnabled ? 'dr.adeleke@citadel.ng' : '');
-  const [password, setPassword] = useState(localDemoAuthenticationEnabled ? 'Password123!' : '');
+  const [email, setEmail] = useState(
+    localDemoAuthenticationEnabled && defaultDemoAccount ? defaultDemoAccount.email : ''
+  );
+  const [password, setPassword] = useState(
+    localDemoAuthenticationEnabled && defaultDemoAccount ? defaultDemoAccount.password : ''
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
 
@@ -131,7 +142,9 @@ export const AuthPage: React.FC = () => {
 
   // UI state
   const [isDemoAccordionOpen, setIsDemoAccordionOpen] = useState(showDevSeededAccounts);
-  const [selectedDemoEmail, setSelectedDemoEmail] = useState<string>(localDemoAuthenticationEnabled ? 'dr.adeleke@citadel.ng' : '');
+  const [selectedDemoEmail, setSelectedDemoEmail] = useState<string>(
+    localDemoAuthenticationEnabled && defaultDemoAccount ? defaultDemoAccount.email : ''
+  );
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -218,17 +231,17 @@ export const AuthPage: React.FC = () => {
   };
 
   const handleGoogleSignIn = () => {
-    if (!localDemoAuthenticationEnabled) {
+    if (!import.meta.env.DEV || !localDemoAuthenticationEnabled || !defaultDemoAccount) {
       setErrorMessage('Google sign-in is not configured for this deployment. Use your work email and password.');
       return;
     }
 
-    setEmail('dr.adeleke@citadel.ng');
-    setPassword('Password123!');
-    setSelectedDemoEmail('dr.adeleke@citadel.ng');
+    setEmail(defaultDemoAccount.email);
+    setPassword(defaultDemoAccount.password);
+    setSelectedDemoEmail(defaultDemoAccount.email);
     setSuccessMessage('Google Workspace token verified for Citadel Community domain.');
     setTimeout(() => {
-      login('dr.adeleke@citadel.ng', 'Password123!').catch(() => switchPersona('emp-1'));
+      login(defaultDemoAccount.email, defaultDemoAccount.password).catch(() => switchPersona('emp-1'));
     }, 600);
   };
 

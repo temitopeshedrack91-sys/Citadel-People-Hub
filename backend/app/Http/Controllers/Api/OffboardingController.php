@@ -337,6 +337,32 @@ class OffboardingController extends Controller
         $updated = DB::transaction(function () use ($request, $user, $offboardingRequest, $data): OffboardingRequest {
             $locked = OffboardingRequest::query()->with(['employee.entity', 'employee.department', 'employee.supervisor'])->lockForUpdate()->findOrFail($offboardingRequest->id);
 
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            abort_if(
+                $selfEmployee !== null && (int) $selfEmployee->id === (int) $locked->employee_id,
+                403,
+                'You cannot sign off departmental clearances for your own offboarding request.'
+            );
+
+            if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+                $isAssignedManager = $selfEmployee !== null
+                    && $locked->manager_id !== null
+                    && (int) $locked->manager_id === (int) $selfEmployee->id;
+                $inSubtree = $selfEmployee !== null
+                    && in_array(
+                        (int) $locked->employee_id,
+                        app(EmployeeHierarchyService::class)->getSubtreeEmployeeIds((int) $selfEmployee->id),
+                        true
+                    );
+                $canManageScope = $locked->employee !== null && RoleAuthorization::canManageEmployee($user, $locked->employee);
+
+                abort_unless(
+                    $isAssignedManager || $inSubtree || $canManageScope,
+                    403,
+                    'Only a supervisor within the employee\'s reporting hierarchy or HR/Admin can sign off IT or Facilities clearance.'
+                );
+            }
+
             $this->assertVersion($locked, $data['version'] ?? null);
             abort_unless(
                 $locked->manager_endorsed
@@ -504,25 +530,25 @@ class OffboardingController extends Controller
             return true;
         }
 
-        $candidateUser = $candidate->staff_id
-            ? User::query()->where('staff_id', $candidate->staff_id)->first()
-            : null;
+        $candidateUser = null;
+        if (! empty($candidate->staff_id)) {
+            $candidateUser = User::query()->where('staff_id', $candidate->staff_id)->first();
+        }
+        if ($candidateUser === null && ! empty($candidate->email)) {
+            $candidateUser = User::query()
+                ->whereRaw('LOWER(email) = ?', [strtolower(trim((string) $candidate->email))])
+                ->first();
+        }
+
         if ($candidateUser !== null) {
             $role = RoleAuthorization::canonical($candidateUser->role);
-            if (in_array($role, ['PCCM_SUPER_ADMIN', 'HR_STAFF', 'BUSINESS_HEAD', 'DEPARTMENT_HEAD', 'MANAGER'], true)) {
+            if (in_array($role, ['ADMIN', 'HR_STAFF', 'MANAGER'], true)) {
                 return true;
             }
         }
 
-        if (Employee::query()->where('manager_id', $candidate->id)->exists()) {
+        if (Employee::query()->where('manager_id', (string) $candidate->id)->exists()) {
             return true;
-        }
-
-        $title = strtolower((string) $candidate->job_title);
-        foreach (['manager', 'director', 'head', 'lead', 'chief', 'vp', 'president', 'principal', 'supervisor', 'coordinator', 'controller', 'admin', 'hr'] as $keyword) {
-            if (str_contains($title, $keyword)) {
-                return true;
-            }
         }
 
         return false;
