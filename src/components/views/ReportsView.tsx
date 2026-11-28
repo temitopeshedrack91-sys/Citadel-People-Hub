@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   BarChart3,
   PieChart,
@@ -50,6 +50,14 @@ export const ReportsView: React.FC = () => {
   const [showPrintModal, setShowPrintModal] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const isHrOrAdmin = isHrOrAdminUser(currentUser);
   const isBizHead = isBusinessHeadUser(currentUser);
   const isMgr = isManagerUser(currentUser);
@@ -57,6 +65,7 @@ export const ReportsView: React.FC = () => {
   const canViewReports = isHrOrAdmin || isBizHead || isMgr || isViewer;
 
   const fetchData = React.useCallback(async () => {
+    if (!isMountedRef.current) return;
     setReportError(null);
     if (!canViewReports) {
       setReportError('Forbidden: Elevated HR, Business Head, or Manager privileges are required to view reports.');
@@ -104,6 +113,7 @@ export const ReportsView: React.FC = () => {
           )
         : deptList;
 
+      if (!isMountedRef.current) return;
       setEmployees(scopedEmployees);
       setEntities(scopedEntities);
       setDepartments(scopedDepartments);
@@ -111,9 +121,13 @@ export const ReportsView: React.FC = () => {
       setWorkforceSummary(wfRep);
       setLeaveSummary(lvRep);
     } catch (err: any) {
-      setReportError(err?.message || 'Unable to load reports.');
+      if (isMountedRef.current) {
+        setReportError(err?.message || 'Unable to load reports.');
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }, [canViewReports, currentUser, isBizHead, isHrOrAdmin, isMgr]);
 

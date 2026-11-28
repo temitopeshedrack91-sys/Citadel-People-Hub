@@ -154,28 +154,26 @@ class RealtimeController extends Controller
     }
 
     /**
-     * @return array{isHr: bool, isViewer: bool, selfEmployeeId: int|null, allowedEmployeeIds: array<int, int>|null}
+     * @return array{isHr: bool, isViewer: bool, canManageTalent: bool, selfEmployeeId: int|null, allowedEmployeeIds: array<int, int>|null}
      */
     private function resolveUserScope(User $user): array
     {
         $isHr = RoleAuthorization::isGlobalHrOrAdmin($user);
         $isViewer = RoleAuthorization::canonical($user->role) === 'VIEWER';
-        $selfEmployee = null;
-        if (! empty($user->staff_id)) {
-            $selfEmployee = Employee::query()->where('staff_id', $user->staff_id)->first();
-        }
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
         $allowedEmployeeIds = $isHr ? null : RoleAuthorization::visibleLeaveEmployeeIds($user);
 
         return [
             'isHr' => $isHr,
             'isViewer' => $isViewer,
+            'canManageTalent' => $isHr || RoleAuthorization::isSupervisor($user),
             'selfEmployeeId' => $selfEmployee ? (int) $selfEmployee->id : null,
             'allowedEmployeeIds' => $allowedEmployeeIds,
         ];
     }
 
     /**
-     * @param  array{isHr: bool, isViewer: bool, selfEmployeeId: int|null, allowedEmployeeIds: array<int, int>|null}  $scope
+     * @param  array{isHr: bool, isViewer: bool, canManageTalent: bool, selfEmployeeId: int|null, allowedEmployeeIds: array<int, int>|null}  $scope
      */
     private function canReceiveEvent(User $user, RealtimeEvent $ev, array $scope): bool
     {
@@ -198,26 +196,68 @@ class RealtimeController extends Controller
             return (string) $ev->record_id === (string) $user->id;
         }
 
-        if ($scope['isViewer'] && in_array($table, ['leave_requests', 'leave_balances', 'claim_requests', 'offboarding_requests', 'payroll_items', 'employee_loans'], true)) {
+        if ($table === 'recruitment_requisitions') {
+            return $scope['canManageTalent'];
+        }
+
+        $employeeScopedTables = [
+            'leave_requests',
+            'leave_balances',
+            'claim_requests',
+            'offboarding_requests',
+            'payroll_items',
+            'employee_loans',
+            'timesheets',
+            'performance_reviews',
+            'profile_change_requests',
+            'employee_lifecycle_events',
+            'attendance_records',
+            'onboarding_journeys',
+        ];
+
+        if ($scope['isViewer'] && in_array($table, [...$employeeScopedTables, 'documents'], true)) {
             return false;
         }
 
         $targetEmployeeId = $payload['employeeId'] ?? $payload['employee_id'] ?? null;
-        if ($targetEmployeeId !== null && $targetEmployeeId !== '') {
+        if ($targetEmployeeId === null && $table === 'leave_balances' && $ev->record_id !== null && is_numeric($ev->record_id)) {
+            $targetEmployeeId = $ev->record_id;
+        }
+
+        if ($table === 'documents') {
+            if ($targetEmployeeId !== null && $targetEmployeeId !== '') {
+                return $scope['allowedEmployeeIds'] !== null
+                    && in_array((int) $targetEmployeeId, $scope['allowedEmployeeIds'], true);
+            }
+
+            return true;
+        }
+
+        if (in_array($table, $employeeScopedTables, true)) {
+            // Fail closed whenever an employee-scoped table event omits target employee identity
+            if ($targetEmployeeId === null || $targetEmployeeId === '') {
+                return false;
+            }
+
             if ($table === 'payroll_items' || $table === 'employee_loans') {
                 return $scope['selfEmployeeId'] !== null && (int) $targetEmployeeId === $scope['selfEmployeeId'];
             }
-            if ($scope['allowedEmployeeIds'] !== null) {
-                return in_array((int) $targetEmployeeId, $scope['allowedEmployeeIds'], true);
-            }
-        }
 
-        if ($table === 'leave_balances' && $ev->record_id !== null && is_numeric($ev->record_id)) {
             return $scope['allowedEmployeeIds'] !== null
-                && in_array((int) $ev->record_id, $scope['allowedEmployeeIds'], true);
+                && in_array((int) $targetEmployeeId, $scope['allowedEmployeeIds'], true);
         }
 
-        return true;
+        $sharedOrgTables = [
+            'employees',
+            'entities',
+            'departments',
+            'tasks',
+            'kpis',
+            'onboarding_checklist_templates',
+            'team_notes',
+        ];
+
+        return in_array($table, $sharedOrgTables, true);
     }
 
     /**

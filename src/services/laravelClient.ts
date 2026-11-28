@@ -67,6 +67,10 @@ function inferRealtimeTablesFromPath(path: string): string[] {
   if (path.startsWith('/offboarding')) return ['offboarding_requests', 'employees', 'notifications'];
   if (path.startsWith('/tasks') || path.startsWith('/projects')) return ['tasks'];
   if (path.startsWith('/documents')) return ['documents'];
+  if (path.startsWith('/timesheets')) return ['timesheets'];
+  if (path.startsWith('/claims')) return ['claim_requests'];
+  if (path.startsWith('/team-notes')) return ['team_notes'];
+  if (path.startsWith('/governance')) return ['profile_change_requests', 'employee_lifecycle_events', 'employees'];
   return [];
 }
 

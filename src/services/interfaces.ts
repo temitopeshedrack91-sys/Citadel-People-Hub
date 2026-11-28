@@ -48,6 +48,15 @@ import {
 } from '../types';
 import { AttendanceImportSnapshot, BiometricPunch, UnmatchedDeviceRecord } from '../features/attendance-import';
 
+export interface CursorPage<T> {
+  data: T[];
+  hasMore: boolean;
+  nextCursor: number | null;
+  limit?: number;
+  counts?: Record<string, number>;
+  availableDates?: string[];
+}
+
 export interface BiometricImportBatchResult {
   totalRecords: number;
   matchedRecords: number;
@@ -79,6 +88,12 @@ export interface IOrganizationRepository {
 
 export interface ILeaveRepository {
   getAll(): Promise<LeaveRequest[]>;
+  getPage?(filter?: {
+    limit?: number;
+    cursor?: number | null;
+    status?: string;
+    search?: string;
+  }): Promise<CursorPage<LeaveRequest>>;
   getByEmployee(employeeId: string): Promise<LeaveRequest[]>;
   getCategories(): Promise<LeaveCategoryRecord[]>;
   getBalances(employeeId?: string): Promise<LeaveBalanceRecord[]>;
@@ -90,9 +105,20 @@ export interface ILeaveRepository {
 export interface IAttendanceRepository {
   getTodaySummary(): Promise<any>;
   getRecentLogs(limit?: number): Promise<AttendanceRecord[]>;
+  getRecentLogsPage?(filter?: {
+    limit?: number;
+    cursor?: number | null;
+    date?: string;
+    search?: string;
+  }): Promise<CursorPage<AttendanceRecord>>;
   recordClockIn(employeeId: string, employeeName: string, staffId: string, entity: string, dept: string): Promise<AttendanceRecord>;
   recordClockOut(recordId: string): Promise<AttendanceRecord>;
   getBiometricPunchSnapshot?(employees: Employee[]): Promise<AttendanceImportSnapshot>;
+  getBiometricImportStats?(): Promise<{
+    punchCount: number;
+    lastFileName: string | null;
+    lastImportedAt: string | null;
+  }>;
   importBiometricPunches?(fileName: string, punches: BiometricPunch[]): Promise<BiometricImportBatchResult>;
 }
 
@@ -110,6 +136,7 @@ export interface IWorkflowRepository {
 
 export interface IAuditRepository {
   getLogs(filter?: { module?: string; userId?: string; limit?: number }): Promise<AuditLogEntry[]>;
+  getLogsPage?(filter?: { module?: string; userId?: string; limit?: number; cursor?: number | null }): Promise<CursorPage<AuditLogEntry>>;
   logAction(entry: Omit<AuditLogEntry, 'id' | 'timestamp'>): Promise<void | AuditLogEntry>;
 }
 
@@ -289,6 +316,12 @@ export interface IClassificationRepository {
 
 export interface ITimesheetRepository {
   getTimesheets(filter?: { employeeId?: number; status?: string }): Promise<import('../types').Timesheet[]>;
+  getTimesheetsPage?(filter?: {
+    employeeId?: number;
+    status?: string;
+    limit?: number;
+    cursor?: number | null;
+  }): Promise<CursorPage<import('../types').Timesheet>>;
   getTimesheet(id: number): Promise<import('../types').Timesheet>;
   saveDraftTimesheet(data: {
     employeeId: number;

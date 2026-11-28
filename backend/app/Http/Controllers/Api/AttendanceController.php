@@ -37,6 +37,8 @@ class AttendanceController extends Controller
         $filters = $request->validate([
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:1000'],
             'page' => ['sometimes', 'integer', 'min:1'],
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:1000'],
+            'cursor' => ['sometimes', 'integer', 'min:1'],
         ]);
         $query = DB::table('biometric_attendance_punches');
         $role = strtoupper($request->user()->role);
@@ -48,9 +50,76 @@ class AttendanceController extends Controller
 
         $punchCount = (clone $query)->count();
         $latest = (clone $query)->orderByDesc('imported_at')->first(['file_name', 'imported_at']);
+
+        // Cursor-based mode (preferred for high-volume exports & stats reads)
+        if ($request->has('cursor') || $request->has('limit')) {
+            $limit = (int) ($filters['limit'] ?? $filters['per_page'] ?? 100);
+            $cursorQuery = (clone $query);
+            if (isset($filters['cursor'])) {
+                $cursorId = (int) $filters['cursor'];
+                $cursorRow = DB::table('biometric_attendance_punches')
+                    ->where('id', $cursorId)
+                    ->first(['id', 'punch_date', 'local_timestamp']);
+                if ($cursorRow !== null) {
+                    $cursorDate = (string) $cursorRow->punch_date;
+                    $cursorTs = (string) $cursorRow->local_timestamp;
+                    $cursorQuery->where(function ($sub) use ($cursorDate, $cursorTs, $cursorId) {
+                        $sub->where('punch_date', '<', $cursorDate)
+                            ->orWhere(function ($tie) use ($cursorDate, $cursorTs, $cursorId) {
+                                $tie->where('punch_date', '=', $cursorDate)
+                                    ->where(function ($tsTie) use ($cursorTs, $cursorId) {
+                                        $tsTie->where('local_timestamp', '<', $cursorTs)
+                                            ->orWhere(function ($idTie) use ($cursorTs, $cursorId) {
+                                                $idTie->where('local_timestamp', '=', $cursorTs)
+                                                    ->where('id', '<', $cursorId);
+                                            });
+                                    });
+                            });
+                    });
+                } else {
+                    $cursorQuery->where('id', '<', $cursorId);
+                }
+            }
+
+            $rows = $cursorQuery
+                ->orderByDesc('punch_date')
+                ->orderByDesc('local_timestamp')
+                ->orderByDesc('id')
+                ->limit($limit + 1)
+                ->get();
+
+            $hasMore = $rows->count() > $limit;
+            $slice = $hasMore ? $rows->slice(0, $limit)->values() : $rows;
+            $nextCursor = $hasMore && $slice->isNotEmpty() ? (int) $slice->last()->id : null;
+
+            return response()->json([
+                'data' => [
+                    'punches' => $slice->map(fn (object $punch): array => [
+                        'id' => $punch->id,
+                        'deviceId' => $punch->device_id,
+                        'timestamp' => $punch->local_timestamp,
+                        'date' => $punch->punch_date,
+                        'time' => $punch->punch_time,
+                        'direction' => $punch->direction,
+                        'rawDirection' => $punch->raw_direction,
+                        'sourceLine' => $punch->source_line,
+                    ]),
+                    'punchCount' => $punchCount,
+                    'lastFileName' => $latest?->file_name,
+                    'lastImportedAt' => $latest?->imported_at,
+                ],
+                'meta' => [
+                    'limit' => $limit,
+                    'has_more' => $hasMore,
+                    'next_cursor' => $nextCursor,
+                ],
+            ]);
+        }
+
         $page = (clone $query)
             ->orderByDesc('punch_date')
             ->orderByDesc('local_timestamp')
+            ->orderByDesc('id')
             ->paginate($filters['per_page'] ?? 1000);
 
         return response()->json(['data' => [
@@ -107,14 +176,17 @@ class AttendanceController extends Controller
             'punches.*.sourceLine' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $visibleEmployees = RoleAuthorization::visibleEmployees($request->user())->get([
-            'id', 'staff_id', 'biometric_device_id', 'entity_id', 'department_id',
-        ]);
+        $visibleEmployees = RoleAuthorization::visibleEmployees($request->user())
+            ->with(['entity:id,name', 'department:id,name'])
+            ->get([
+                'id', 'staff_id', 'full_name', 'biometric_device_id', 'entity_id', 'department_id',
+            ]);
         $batchId = (string) Str::uuid();
         $importedAt = now();
         $matchedRecords = 0;
         $duplicateRecords = 0;
         $unmatchedByDevice = [];
+        $touchedEmployeeDates = [];
 
         $storedPunchCount = DB::transaction(function () use (
             $request,
@@ -125,15 +197,22 @@ class AttendanceController extends Controller
             &$matchedRecords,
             &$duplicateRecords,
             &$unmatchedByDevice,
+            &$touchedEmployeeDates,
         ): int {
             $stored = 0;
             foreach ($data['punches'] as $punch) {
                 $deviceId = trim(str_replace("\u{00A0}", ' ', $punch['deviceId']));
                 $timestamp = $punch['timestamp'];
+                $punchDate = substr($timestamp, 0, 10);
                 $match = $this->matchBiometricDevice($deviceId, $visibleEmployees);
                 if ($match['employee']) {
                     $matchedRecords++;
                     $identity = 'staff:'.trim($match['employee']->staff_id).'|'.$timestamp;
+                    $touchedEmployeeDates[$match['employee']->id.'|'.$punchDate] = [
+                        'employee' => $match['employee'],
+                        'date' => $punchDate,
+                        'deviceId' => $deviceId,
+                    ];
                 } else {
                     $identity = 'device:'.$deviceId.'|'.$timestamp;
                     $this->recordUnmatchedDevice($unmatchedByDevice, $deviceId, $timestamp, $punch['sourceLine'] ?? null, $match['candidateStaffIds']);
@@ -146,7 +225,7 @@ class AttendanceController extends Controller
                     'scope_department_id' => $match['employee']?->department_id ?? $request->user()->department_id,
                     'device_id' => $deviceId,
                     'local_timestamp' => $timestamp,
-                    'punch_date' => substr($timestamp, 0, 10),
+                    'punch_date' => $punchDate,
                     'punch_time' => substr($timestamp, 11, 8),
                     'direction' => $punch['direction'],
                     'raw_direction' => $punch['rawDirection'] ?? null,
@@ -164,6 +243,67 @@ class AttendanceController extends Controller
                     $stored++;
                 } else {
                     $duplicateRecords++;
+                }
+            }
+
+            // Keep paginated daily attendance_records synchronized with imported biometric punches
+            foreach ($touchedEmployeeDates as $entry) {
+                /** @var Employee $emp */
+                $emp = $entry['employee'];
+                $punchDate = $entry['date'];
+                $agg = DB::table('biometric_attendance_punches')
+                    ->where('employee_id', $emp->id)
+                    ->where('punch_date', $punchDate)
+                    ->selectRaw('MIN(local_timestamp) as first_ts, MAX(local_timestamp) as last_ts, COUNT(*) as punch_total')
+                    ->first();
+
+                if ($agg === null || $agg->first_ts === null) {
+                    continue;
+                }
+
+                $clockIn = \Illuminate\Support\Carbon::createFromFormat('Y-m-d\TH:i:s', (string) $agg->first_ts);
+                $clockOut = ((string) $agg->last_ts !== (string) $agg->first_ts)
+                    ? \Illuminate\Support\Carbon::createFromFormat('Y-m-d\TH:i:s', (string) $agg->last_ts)
+                    : null;
+                $durationHours = $clockOut !== null
+                    ? round($clockIn->diffInSeconds($clockOut) / 3600, 2)
+                    : null;
+
+                $deptName = $emp->department?->name ?? '';
+                $entityName = $emp->entity?->name ?? '';
+                $deptLower = strtolower($deptName);
+                $shiftStart = (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance'))
+                    ? '07:00'
+                    : '09:00';
+                [$shiftHour, $shiftMinute] = array_map('intval', explode(':', $shiftStart));
+                $graceCutoff = $clockIn->copy()->setTime($shiftHour, $shiftMinute, 0)->addMinutes(10);
+                $status = $clockIn->gt($graceCutoff) ? 'Late' : 'Present';
+
+                $existingRecord = AttendanceRecord::query()
+                    ->where('employee_id', $emp->id)
+                    ->whereDate('date', $punchDate)
+                    ->where('verification_source', 'Biometric_ZKTeco')
+                    ->first();
+
+                $attributes = [
+                    'employee_staff_id' => $emp->staff_id,
+                    'employee_name' => $emp->full_name,
+                    'entity_name' => $entityName,
+                    'department_name' => $deptName,
+                    'date' => $punchDate,
+                    'clock_in_time' => $clockIn,
+                    'clock_out_time' => $clockOut,
+                    'duration_hours' => $durationHours,
+                    'status' => $status,
+                    'verification_source' => 'Biometric_ZKTeco',
+                    'device_id' => $entry['deviceId'],
+                    'notes' => "Biometric sync ({$agg->punch_total} punch" . (((int) $agg->punch_total) === 1 ? '' : 'es') . ')',
+                ];
+
+                if ($existingRecord !== null) {
+                    $existingRecord->update($attributes);
+                } else {
+                    AttendanceRecord::create(array_merge(['employee_id' => $emp->id], $attributes));
                 }
             }
 
@@ -207,17 +347,58 @@ class AttendanceController extends Controller
         $filters = $request->validate([
             'limit' => ['sometimes', 'integer', 'min:1', 'max:200'],
             'cursor' => ['sometimes', 'integer', 'min:1'],
-            'date' => ['sometimes', 'date_format:Y-m-d'],
+            'date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'search' => ['sometimes', 'nullable', 'string', 'max:120'],
         ]);
         $limit = (int) ($filters['limit'] ?? 50);
 
         $query = AttendanceRecord::query();
         $this->applyScope($query, $request->user());
-        if (isset($filters['date'])) {
+
+        $term = trim((string) ($filters['search'] ?? ''));
+        if ($term !== '') {
+            $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_strtolower($term));
+            $like = "%{$escaped}%";
+            $query->where(function ($sub) use ($like) {
+                $sub->whereRaw('LOWER(employee_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(employee_staff_id) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(department_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(entity_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(status) LIKE ?', [$like]);
+            });
+        }
+
+        $availableDates = (clone $query)
+            ->select('date')
+            ->distinct()
+            ->orderByDesc('date')
+            ->limit(60)
+            ->pluck('date')
+            ->map(fn ($d) => $d instanceof \DateTimeInterface ? $d->format('Y-m-d') : substr((string) $d, 0, 10))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if (! empty($filters['date'])) {
             $query->whereDate('date', $filters['date']);
         }
+
         if (isset($filters['cursor'])) {
-            $query->where('id', '<', (int) $filters['cursor']);
+            $cursorId = (int) $filters['cursor'];
+            $cursorRecord = AttendanceRecord::query()->select(['id', 'date'])->find($cursorId);
+            if ($cursorRecord !== null && $cursorRecord->date !== null) {
+                $cursorDate = $cursorRecord->date->format('Y-m-d');
+                $query->where(function ($sub) use ($cursorDate, $cursorId) {
+                    $sub->whereDate('date', '<', $cursorDate)
+                        ->orWhere(function ($tie) use ($cursorDate, $cursorId) {
+                            $tie->whereDate('date', '=', $cursorDate)
+                                ->where('id', '<', $cursorId);
+                        });
+                });
+            } else {
+                $query->where('id', '<', $cursorId);
+            }
         }
 
         $rows = $query->orderByDesc('date')->orderByDesc('id')->limit($limit + 1)->get();
@@ -231,6 +412,7 @@ class AttendanceController extends Controller
                 'limit' => $limit,
                 'has_more' => $hasMore,
                 'next_cursor' => $nextCursor,
+                'available_dates' => $availableDates,
             ],
         ]);
     }

@@ -36,9 +36,7 @@ class OffboardingController extends Controller
         $query = OffboardingRequest::query()->with(['employee.entity', 'employee.department', 'employee.supervisor']);
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $selfEmployee = $user->staff_id
-                ? Employee::query()->where('staff_id', $user->staff_id)->first()
-                : null;
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
 
             if (! $selfEmployee) {
                 return response()->json(['data' => []]);
@@ -69,9 +67,7 @@ class OffboardingController extends Controller
         abort_unless(RoleAuthorization::canonical($user->role) !== 'VIEWER', 403, 'Read-only users cannot initiate offboarding.');
 
         $empInput = $request->input('employeeId');
-        $selfEmployee = $user->staff_id
-            ? Employee::query()->where('staff_id', $user->staff_id)->first()
-            : null;
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
         if (! $empInput && $selfEmployee) {
             $request->merge(['employeeId' => $selfEmployee->id]);
         }
@@ -150,7 +146,10 @@ class OffboardingController extends Controller
 
             $this->notifyManagersAndHr($targetEmployee, 'Resignation Submitted', "{$targetEmployee->full_name} submitted an exit request (Last Day: {$data['proposedLastDay']}).");
             AuditLogger::record($request, 'Offboarding', 'Submitted Resignation', $exit->id, $targetEmployee->full_name, 'Active', 'SUBMITTED');
-            RealtimeEventService::publish('offboarding_requests', 'INSERT', $exit->id, ['status' => 'SUBMITTED'], (int) $user->id);
+            RealtimeEventService::publish('offboarding_requests', 'INSERT', $exit->id, [
+                'employeeId' => $exit->employee_id,
+                'status' => 'SUBMITTED',
+            ], (int) $user->id);
 
             return $exit->load(['employee.entity', 'employee.department', 'employee.supervisor']);
         });
@@ -197,7 +196,10 @@ class OffboardingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Offboarding', 'Manager Endorsed Resignation', $locked->id, $locked->employee->full_name, 'SUBMITTED', 'MANAGER_REVIEWED');
-            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, ['status' => 'MANAGER_REVIEWED'], (int) $user->id);
+            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'status' => 'MANAGER_REVIEWED',
+            ], (int) $user->id);
 
             return $locked->fresh(['employee.entity', 'employee.department', 'employee.supervisor']);
         });
@@ -237,7 +239,10 @@ class OffboardingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Offboarding', 'HR Verified Contract & Notice', $locked->id, $locked->employee->full_name, 'MANAGER_REVIEWED', 'NOTICE_VERIFIED');
-            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, ['status' => 'NOTICE_VERIFIED'], (int) $user->id);
+            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'status' => 'NOTICE_VERIFIED',
+            ], (int) $user->id);
 
             return $locked->fresh(['employee.entity', 'employee.department', 'employee.supervisor']);
         });
@@ -295,8 +300,13 @@ class OffboardingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Offboarding', 'Scheduled Exit Interview', $locked->id, $locked->employee->full_name, $previousStatus, 'INTERVIEW_SCHEDULED');
-            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, ['status' => 'INTERVIEW_SCHEDULED'], (int) $user->id);
-            RealtimeEventService::publish('notifications', 'INSERT', $locked->id, [], (int) $user->id);
+            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'status' => 'INTERVIEW_SCHEDULED',
+            ], (int) $user->id);
+            if ($targetUser) {
+                RealtimeEventService::publish('notifications', 'INSERT', $targetUser->id, [], (int) $user->id);
+            }
 
             return $locked->fresh(['employee.entity', 'employee.department', 'employee.supervisor']);
         });
@@ -369,7 +379,10 @@ class OffboardingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Offboarding', 'Updated Departmental Clearance', $locked->id, "{$locked->employee->full_name} ({$data['department']})", null, $data['cleared'] ? 'Cleared' : 'Pending');
-            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, ['department' => $data['department']], (int) $user->id);
+            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'department' => $data['department'],
+            ], (int) $user->id);
 
             return $locked->fresh(['employee.entity', 'employee.department', 'employee.supervisor']);
         });
@@ -437,7 +450,10 @@ class OffboardingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Offboarding', 'Finalized Offboarding & Settlement', $locked->id, $locked->employee->full_name, 'CLEARANCE_IN_PROGRESS', 'OFFBOARDED');
-            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, ['status' => 'OFFBOARDED'], (int) $user->id);
+            RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'status' => 'OFFBOARDED',
+            ], (int) $user->id);
             RealtimeEventService::publish('employees', 'UPDATE', $locked->employee_id, ['status' => 'Resigned'], (int) $user->id);
 
             return $locked->fresh(['employee.entity', 'employee.department', 'employee.supervisor']);
@@ -455,9 +471,7 @@ class OffboardingController extends Controller
 
     private function authorizeManagerStage(User $user, OffboardingRequest $exit): void
     {
-        $selfEmployee = $user->staff_id
-            ? Employee::query()->where('staff_id', $user->staff_id)->first()
-            : null;
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
 
         abort_if(
             $selfEmployee && (int) $selfEmployee->id === (int) $exit->employee_id,

@@ -242,4 +242,14 @@ describe('ClaimManagementView Component (OrangeHRM Parity)', () => {
     expect(alertSpy).not.toHaveBeenCalled();
     alertSpy.mockRestore();
   });
+
+  it('displays an error banner when fetching claims fails', async () => {
+    vi.mocked(claimRepository.getClaims).mockRejectedValueOnce(new Error('Network error loading claims'));
+    render(<ClaimManagementView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('claim-error-banner')).toHaveTextContent(/Network error loading claims/i);
+    });
+  });
 });
+

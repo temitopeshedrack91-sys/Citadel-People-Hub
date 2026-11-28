@@ -128,6 +128,10 @@ class GovernanceController extends Controller
                 null,
                 $status
             );
+            RealtimeEventService::publish('profile_change_requests', 'INSERT', $record->id, [
+                'employeeId' => $employee->id,
+                'status' => $status,
+            ], (int) $user->id);
             RealtimeEventService::publish('employees', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $user->id);
 
             return $record;
@@ -181,6 +185,10 @@ class GovernanceController extends Controller
                 'PENDING_HR_APPROVAL',
                 $data['decision']
             );
+            RealtimeEventService::publish('profile_change_requests', 'UPDATE', $record->id, [
+                'employeeId' => $employee->id,
+                'status' => $data['decision'],
+            ], (int) $request->user()->id);
             RealtimeEventService::publish('employees', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $request->user()->id);
 
             return $record->refresh();
@@ -253,6 +261,10 @@ class GovernanceController extends Controller
                 null,
                 'PENDING_HR_APPROVAL'
             );
+            RealtimeEventService::publish('employee_lifecycle_events', 'INSERT', $record->id, [
+                'employeeId' => $employee->id,
+                'status' => 'PENDING_HR_APPROVAL',
+            ], (int) $user->id);
 
             return $record;
         });
@@ -317,6 +329,10 @@ class GovernanceController extends Controller
                 'PENDING_HR_APPROVAL',
                 'APPROVED'
             );
+            RealtimeEventService::publish('employee_lifecycle_events', 'UPDATE', $event->id, [
+                'employeeId' => $employee->id,
+                'status' => 'APPROVED',
+            ], (int) $request->user()->id);
             RealtimeEventService::publish('employees', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $request->user()->id);
 
             return $event->refresh();

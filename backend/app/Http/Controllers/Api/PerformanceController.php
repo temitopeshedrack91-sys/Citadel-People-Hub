@@ -146,9 +146,7 @@ class PerformanceController extends Controller
         ]);
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $employee = $user->staff_id
-                ? Employee::query()->where('staff_id', $user->staff_id)->first()
-                : null;
+            $employee = RoleAuthorization::resolveEmployee($user);
 
             if (RoleAuthorization::isSupervisor($user)) {
                 $teamIds = $employee
@@ -217,9 +215,7 @@ class PerformanceController extends Controller
         $employee = Employee::query()->findOrFail($data['employeeId']);
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $actorEmployee = $user->staff_id
-                ? Employee::query()->where('staff_id', $user->staff_id)->first()
-                : null;
+            $actorEmployee = RoleAuthorization::resolveEmployee($user);
             $canManageTarget = $actorEmployee !== null
                 && RoleAuthorization::isSupervisor($user)
                 && (
@@ -428,7 +424,10 @@ class PerformanceController extends Controller
             ]);
 
             AuditLogger::record($request, 'Performance', 'Evaluated Performance Review', (string) $locked->id, "Review #{$locked->id}", 'IN_PROGRESS', 'EVALUATED');
-            RealtimeEventService::publish('performance_reviews', 'UPDATE', $locked->id, ['status' => 'EVALUATED'], (int) $request->user()->id);
+            RealtimeEventService::publish('performance_reviews', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'status' => 'EVALUATED',
+            ], (int) $request->user()->id);
 
             return $locked->fresh();
         });
@@ -469,7 +468,10 @@ class PerformanceController extends Controller
             ]);
 
             AuditLogger::record($request, 'Performance', 'Approved Performance Review', (string) $locked->id, "Review #{$locked->id}", 'EVALUATED', 'APPROVED');
-            RealtimeEventService::publish('performance_reviews', 'UPDATE', $locked->id, ['status' => 'APPROVED'], (int) $request->user()->id);
+            RealtimeEventService::publish('performance_reviews', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'status' => 'APPROVED',
+            ], (int) $request->user()->id);
 
             return $locked->fresh();
         });
@@ -484,9 +486,7 @@ class PerformanceController extends Controller
             return;
         }
 
-        $employee = $user->staff_id
-            ? Employee::query()->where('staff_id', $user->staff_id)->first()
-            : null;
+        $employee = RoleAuthorization::resolveEmployee($user);
         if ($employee && ($employee->id === $review->employee_id || $employee->id === $review->reviewer_id)) {
             return;
         }
@@ -508,9 +508,7 @@ class PerformanceController extends Controller
             return;
         }
 
-        $employee = $user->staff_id
-            ? Employee::query()->where('staff_id', $user->staff_id)->first()
-            : null;
+        $employee = RoleAuthorization::resolveEmployee($user);
         if ($employee && $employee->id === $review->reviewer_id) {
             return;
         }

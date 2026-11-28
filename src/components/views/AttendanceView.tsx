@@ -17,9 +17,11 @@ import {
   Plus,
   Trash2,
   X,
+  Search,
 } from 'lucide-react';
-import { Employee, Timesheet } from '../../types';
+import { AttendanceRecord, Employee, Timesheet } from '../../types';
 import { attendanceRepository, employeeRepository, timesheetRepository } from '../../services';
+import { useLaravelApi } from '../../services/dataService';
 import { useAuth } from '../../context/AuthContext';
 import {
   normalizeRole,
@@ -79,6 +81,49 @@ function unmatchedReasonLabel(reason: UnmatchedDeviceRecord['reason']): string {
   }
 }
 
+const ATTENDANCE_PAGE_SIZE = 25;
+const TIMESHEETS_PAGE_SIZE = 25;
+
+function attendanceRecordToSummary(
+  log: AttendanceRecord,
+  scopedStaff: Employee[]
+): DailyAttendanceSummary {
+  const empMatch = scopedStaff.find(
+    (e) =>
+      String(e.id) === String(log.employeeId) ||
+      (e.staffId && log.employeeStaffId && e.staffId === log.employeeStaffId)
+  );
+  const clockIn = log.clockInTime || '—';
+  const clockOut = log.clockOutTime || clockIn;
+  const punchNoteMatch = log.notes?.match(/(\d+)\s+punch/i);
+  const parsedPunches = punchNoteMatch ? Number(punchNoteMatch[1]) : null;
+  const punchCount =
+    parsedPunches && parsedPunches > 0
+      ? parsedPunches
+      : log.clockInTime
+      ? log.clockOutTime && log.clockOutTime !== log.clockInTime
+        ? 2
+        : 1
+      : 0;
+
+  return {
+    id: String(log.id),
+    employeeId: String(log.employeeId),
+    employeeStaffId: log.employeeStaffId || empMatch?.staffId || '',
+    employeeName: log.employeeName || empMatch?.fullName || 'Staff Member',
+    entityName: log.entityName || empMatch?.entityName || '',
+    departmentName: log.departmentName || empMatch?.departmentName || '',
+    date: log.date,
+    clockInTime: clockIn,
+    clockOutTime: clockOut,
+    firstPunchAt: `${log.date}T${clockIn}`,
+    lastPunchAt: `${log.date}T${clockOut}`,
+    punchCount,
+    punchDirections: { in: log.clockInTime ? 1 : 0, out: log.clockOutTime ? 1 : 0, unknown: 0 },
+    punches: [],
+  };
+}
+
 export const AttendanceView: React.FC = () => {
   const { currentUser, currentRole } = useAuth();
   const [activeTab, setActiveTab] = useState<'daily_summary' | 'schedules' | 'timesheets'>('daily_summary');
@@ -95,6 +140,19 @@ export const AttendanceView: React.FC = () => {
   const [isImporting, setIsImporting] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [dateFilter, setDateFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [attLoading, setAttLoading] = useState(true);
+  const [attLoadingMore, setAttLoadingMore] = useState(false);
+  const [attError, setAttError] = useState<string | null>(null);
+  const [attHasMore, setAttHasMore] = useState(false);
+  const [attNextCursor, setAttNextCursor] = useState<number | null>(null);
+  const [serverAvailableDates, setServerAvailableDates] = useState<string[]>([]);
+  const [tsLoading, setTsLoading] = useState(true);
+  const [tsLoadingMore, setTsLoadingMore] = useState(false);
+  const [tsError, setTsError] = useState<string | null>(null);
+  const [tsHasMore, setTsHasMore] = useState(false);
+  const [tsNextCursor, setTsNextCursor] = useState<number | null>(null);
   const [evalUnit, setEvalUnit] = useState('CGCC');
   const [evalClockIn, setEvalClockIn] = useState('09:08');
   const [evalClockOut, setEvalClockOut] = useState('16:05');
@@ -104,6 +162,16 @@ export const AttendanceView: React.FC = () => {
   const [evalEventEnd, setEvalEventEnd] = useState('18:00');
   const [isTimesheetModalOpen, setIsTimesheetModalOpen] = useState(false);
   const [tsSubmitting, setTsSubmitting] = useState(false);
+  const isMountedRef = useRef(true);
+  const scopedStaffRef = useRef<Employee[]>([]);
+  const attEpochRef = useRef(0);
+  const tsEpochRef = useRef(0);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const [tsPeriodStart, setTsPeriodStart] = useState(() => {
     const today = new Date();
     const dayOfWeek = today.getDay() || 7;
@@ -176,12 +244,189 @@ export const AttendanceView: React.FC = () => {
   };
 
   useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const loadAttendancePage = React.useCallback(
+    async (cursor: number | null = null, append = false) => {
+      const epoch = ++attEpochRef.current;
+      if (append) {
+        setAttLoadingMore(true);
+      } else {
+        setAttLoading(true);
+      }
+      setAttError(null);
+
+      try {
+        const page = attendanceRepository.getRecentLogsPage
+          ? await attendanceRepository.getRecentLogsPage({
+              limit: ATTENDANCE_PAGE_SIZE,
+              cursor,
+              date: dateFilter !== 'all' ? dateFilter : undefined,
+              search: debouncedSearch || undefined,
+            })
+          : {
+              data: await attendanceRepository.getRecentLogs(60),
+              hasMore: false,
+              nextCursor: null,
+            };
+
+        if (!isMountedRef.current || epoch !== attEpochRef.current) return;
+
+        const scopedRecords = useLaravelApi
+          ? page.data
+          : filterAttendanceForUser(currentUser, page.data);
+        const mapped = scopedRecords.map((log) =>
+          attendanceRecordToSummary(log, scopedStaffRef.current)
+        );
+
+        let combinedPage = mapped;
+        if (!useLaravelApi && !append) {
+          const localSnapshot = attendanceImportService.getSnapshot(scopedStaffRef.current);
+          if (localSnapshot.punchCount > 0) {
+            const term = debouncedSearch.toLowerCase();
+            const filteredLocal = localSnapshot.summaries.filter((s) => {
+              if (dateFilter !== 'all' && s.date !== dateFilter) return false;
+              if (term) {
+                return (
+                  s.employeeName.toLowerCase().includes(term) ||
+                  s.employeeStaffId.toLowerCase().includes(term) ||
+                  s.departmentName.toLowerCase().includes(term) ||
+                  s.entityName.toLowerCase().includes(term)
+                );
+              }
+              return true;
+            });
+            const seenKeys = new Set(
+              filteredLocal.map((s) => `${s.employeeId}|${s.date}`)
+            );
+            combinedPage = [
+              ...filteredLocal,
+              ...mapped.filter((s) => !seenKeys.has(`${s.employeeId}|${s.date}`)),
+            ];
+            setUnmatched(canImport ? localSnapshot.unmatchedDeviceIds : []);
+            setStoredPunchCount(localSnapshot.punchCount);
+            setLastImportedAt(localSnapshot.lastImportedAt || null);
+            setLastFileName(localSnapshot.lastFileName || null);
+          }
+        }
+
+        setSummaries((prev) => {
+          if (!append) return combinedPage;
+          const existingIds = new Set(prev.map((item) => String(item.id)));
+          const additions = combinedPage.filter((item) => !existingIds.has(String(item.id)));
+          return [...prev, ...additions];
+        });
+        setAttHasMore(Boolean(page.hasMore));
+        setAttNextCursor(page.nextCursor ?? null);
+        if (page.availableDates) {
+          setServerAvailableDates(page.availableDates);
+        }
+      } catch (error) {
+        if (!isMountedRef.current || epoch !== attEpochRef.current) return;
+        setAttError(
+          error instanceof Error ? error.message : 'Unable to load daily attendance records.'
+        );
+      } finally {
+        if (isMountedRef.current && epoch === attEpochRef.current) {
+          setAttLoading(false);
+          setAttLoadingMore(false);
+        }
+      }
+    },
+    [dateFilter, debouncedSearch, canImport, currentUser]
+  );
+
+  const loadTimesheetsPage = React.useCallback(
+    async (cursor: number | null = null, append = false, staffOverride?: Employee[]) => {
+      const epoch = ++tsEpochRef.current;
+      if (append) {
+        setTsLoadingMore(true);
+      } else {
+        setTsLoading(true);
+      }
+      setTsError(null);
+
+      try {
+        const page = timesheetRepository.getTimesheetsPage
+          ? await timesheetRepository.getTimesheetsPage({
+              limit: TIMESHEETS_PAGE_SIZE,
+              cursor,
+            })
+          : {
+              data: await timesheetRepository.getTimesheets(),
+              hasMore: false,
+              nextCursor: null,
+            };
+
+        if (!isMountedRef.current || epoch !== tsEpochRef.current) return;
+
+        const staffScope = staffOverride ?? scopedStaffRef.current;
+        const visibleEmpIds = new Set(staffScope.map((e) => String(e.id)));
+        const visibleStaffIds = new Set(
+          staffScope.map((e) => e.staffId?.toLowerCase()).filter(Boolean)
+        );
+        const actorRawId = String(currentUser.employeeId || currentUser.id || '');
+        const actorNumericId = String(resolvedTimesheetEmployeeId);
+
+        const scopedTimesheets =
+          useLaravelApi || isHrOrAdmin
+            ? page.data
+            : page.data.filter(
+                (ts) =>
+                  visibleEmpIds.has(String(ts.employeeId)) ||
+                  String(ts.employeeId) === actorRawId ||
+                  String(ts.employeeId) === actorNumericId ||
+                  Boolean(
+                    ts.employeeStaffId &&
+                      visibleStaffIds.has(ts.employeeStaffId.toLowerCase())
+                  ) ||
+                  Boolean(
+                    currentUser.staffId &&
+                      ts.employeeStaffId &&
+                      ts.employeeStaffId.toLowerCase() === currentUser.staffId.toLowerCase()
+                  )
+              );
+
+        setTimesheets((prev) => {
+          if (!append) return scopedTimesheets;
+          const existingIds = new Set(prev.map((item) => String(item.id)));
+          const additions = scopedTimesheets.filter((item) => !existingIds.has(String(item.id)));
+          return [...prev, ...additions];
+        });
+        setTsHasMore(Boolean(page.hasMore));
+        setTsNextCursor(page.nextCursor ?? null);
+      } catch (error) {
+        if (!isMountedRef.current || epoch !== tsEpochRef.current) return;
+        setTsError(
+          error instanceof Error ? error.message : 'Unable to load weekly timesheets.'
+        );
+      } finally {
+        if (isMountedRef.current && epoch === tsEpochRef.current) {
+          setTsLoading(false);
+          setTsLoadingMore(false);
+        }
+      }
+    },
+    [isHrOrAdmin, currentUser.employeeId, currentUser.id, currentUser.staffId, resolvedTimesheetEmployeeId]
+  );
+
+  useEffect(() => {
     let cancelled = false;
 
-    const loadAttendance = async () => {
+    const loadStaffAndStats = async () => {
       try {
         const allStaff = await employeeRepository.getAll();
-        if (cancelled) return;
+        if (cancelled || !isMountedRef.current) return;
+
         const isEmployeeSelfOnly = normalizeRole(currentRole) === 'EMPLOYEE';
         const scopedStaff = isHrOrAdmin
           ? allStaff
@@ -192,93 +437,32 @@ export const AttendanceView: React.FC = () => {
                 (currentUser.staffId && e.staffId === currentUser.staffId)
             )
           : filterEmployeesForUser(currentUser, allStaff);
+
+        scopedStaffRef.current = scopedStaff;
         setEmployees(scopedStaff);
 
-        const visibleEmpIds = new Set(scopedStaff.map((e) => String(e.id)));
-        const visibleStaffIds = new Set(
-          scopedStaff.map((e) => e.staffId?.toLowerCase()).filter(Boolean)
-        );
-
-        try {
-          const tsList = await timesheetRepository.getTimesheets();
-          if (!cancelled) {
-            setTimesheets(
-              isHrOrAdmin
-                ? tsList
-                : tsList.filter(
-                    (ts) =>
-                      visibleEmpIds.has(String(ts.employeeId)) ||
-                      (ts.employeeStaffId &&
-                        visibleStaffIds.has(ts.employeeStaffId.toLowerCase()))
-                  )
-            );
-          }
-        } catch {
-          // Non-critical if timesheets empty
-        }
-        if (scopedStaff.length === 0) {
-          setSummaries([]);
-          return;
-        }
-
-        if (import.meta.env.PROD) {
-          if (attendanceRepository.getBiometricPunchSnapshot) {
-            try {
-              const snapshot = await attendanceRepository.getBiometricPunchSnapshot(scopedStaff);
-              if (cancelled) return;
-              setSummaries(snapshot.summaries);
-              setUnmatched(canImport ? snapshot.unmatchedDeviceIds : []);
-              setStoredPunchCount(snapshot.punchCount);
-              setLastImportedAt(snapshot.lastImportedAt || null);
-              setLastFileName(snapshot.lastFileName || null);
-              return;
-            } catch {
-              // Fall back to recent attendance logs scoped to user if full biometric snapshot is HR-only
+        if (useLaravelApi && canImport && attendanceRepository.getBiometricImportStats) {
+          try {
+            const stats = await attendanceRepository.getBiometricImportStats();
+            if (!cancelled && isMountedRef.current) {
+              setStoredPunchCount(stats.punchCount);
+              setLastFileName(stats.lastFileName);
+              setLastImportedAt(stats.lastImportedAt);
             }
+          } catch {
+            // Non-critical if biometric stats unavailable
           }
-          const recentLogs = await attendanceRepository.getRecentLogs(60).catch(() => []);
-          if (cancelled) return;
-          const scopedLogs = filterAttendanceForUser(currentUser, recentLogs);
-          setSummaries(
-            scopedLogs.map((log) => {
-              const empMatch = scopedStaff.find(
-                (e) =>
-                  String(e.id) === String(log.employeeId) ||
-                  (e.staffId && log.employeeStaffId && e.staffId === log.employeeStaffId)
-              );
-              const clockIn = log.clockInTime || '—';
-              const clockOut = log.clockOutTime || clockIn;
-              return {
-                id: String(log.id),
-                employeeId: String(log.employeeId),
-                employeeStaffId: log.employeeStaffId || empMatch?.staffId || '',
-                employeeName: log.employeeName || empMatch?.fullName || 'Staff Member',
-                entityName: log.entityName || empMatch?.entityName || '',
-                departmentName: log.departmentName || empMatch?.departmentName || '',
-                date: log.date,
-                clockInTime: clockIn,
-                clockOutTime: clockOut,
-                firstPunchAt: `${log.date}T${clockIn}`,
-                lastPunchAt: `${log.date}T${clockOut}`,
-                punchCount: log.clockOutTime && log.clockOutTime !== log.clockInTime ? 2 : 1,
-                punchDirections: { in: 1, out: log.clockOutTime ? 1 : 0, unknown: 0 },
-                punches: [],
-              };
-            })
-          );
-          return;
+        } else if (!useLaravelApi) {
+          const localSnapshot = attendanceImportService.getSnapshot(scopedStaff);
+          if (!cancelled && isMountedRef.current && localSnapshot.punchCount > 0) {
+            setUnmatched(canImport ? localSnapshot.unmatchedDeviceIds : []);
+            setStoredPunchCount(localSnapshot.punchCount);
+            setLastImportedAt(localSnapshot.lastImportedAt || null);
+            setLastFileName(localSnapshot.lastFileName || null);
+          }
         }
-
-        const snapshot = attendanceImportService.getSnapshot(scopedStaff);
-        if (cancelled) return;
-
-        setSummaries(snapshot.summaries);
-        setUnmatched(canImport ? snapshot.unmatchedDeviceIds : []);
-        setStoredPunchCount(snapshot.punchCount);
-        setLastImportedAt(snapshot.lastImportedAt || null);
-        setLastFileName(snapshot.lastFileName || null);
       } catch (error) {
-        if (!cancelled) {
+        if (!cancelled && isMountedRef.current) {
           setImportError(
             error instanceof Error ? error.message : 'Unable to load staff records.'
           );
@@ -286,11 +470,19 @@ export const AttendanceView: React.FC = () => {
       }
     };
 
-    loadAttendance();
+    void loadStaffAndStats();
     return () => {
       cancelled = true;
     };
   }, [currentUser?.id, currentUser?.employeeId, currentUser?.staffId, currentUser?.role, currentUser?.entityId, currentUser?.departmentName, isHrOrAdmin, canImport, currentRole]);
+
+  useEffect(() => {
+    void loadAttendancePage(null, false);
+  }, [loadAttendancePage]);
+
+  useEffect(() => {
+    void loadTimesheetsPage(null, false);
+  }, [loadTimesheetsPage]);
 
   const handleImportFile = async (file: File) => {
     if (!canImport || isImporting) return;
@@ -300,14 +492,13 @@ export const AttendanceView: React.FC = () => {
 
     try {
       if (employees.length === 0) throw new Error('Employee records must load before attendance punches can be reconciled.');
-      if (import.meta.env.PROD) {
-        if (!attendanceRepository.importBiometricPunches || !attendanceRepository.getBiometricPunchSnapshot) {
+      if (useLaravelApi) {
+        if (!attendanceRepository.importBiometricPunches) {
           throw new Error('The authenticated API does not provide biometric attendance import persistence.');
         }
         const parsed = parseBiometricExport(await file.text());
         if (parsed.punches.length === 0) throw new Error('No valid biometric punch rows were found in this file.');
         const batch = await attendanceRepository.importBiometricPunches(file.name, parsed.punches);
-        const snapshot = await attendanceRepository.getBiometricPunchSnapshot(employees);
         setImportResult({
           totalRecords: batch.totalRecords,
           matchedRecords: batch.matchedRecords,
@@ -316,12 +507,15 @@ export const AttendanceView: React.FC = () => {
           unmatchedDeviceIds: batch.unmatchedDeviceIds,
           skippedRows: parsed.skippedRows,
         });
-        setSummaries(snapshot.summaries);
-        setUnmatched(snapshot.unmatchedDeviceIds);
-        setStoredPunchCount(snapshot.punchCount);
-        setLastImportedAt(snapshot.lastImportedAt || batch.importedAt);
-        setLastFileName(snapshot.lastFileName || batch.fileName);
-        setDateFilter('all');
+        setUnmatched(batch.unmatchedDeviceIds);
+        setStoredPunchCount(batch.storedPunchCount);
+        setLastImportedAt(batch.importedAt);
+        setLastFileName(batch.fileName);
+        if (dateFilter !== 'all') {
+          setDateFilter('all');
+        } else {
+          await loadAttendancePage(null, false);
+        }
         showToast(`Processed "${file.name}": ${batch.matchedRecords} punches matched (${batch.duplicateRecords} duplicates skipped).`);
         return;
       }
@@ -373,12 +567,12 @@ export const AttendanceView: React.FC = () => {
 
   const handleClearData = () => {
     attendanceImportService.clear();
-    setSummaries([]);
     setUnmatched([]);
     setStoredPunchCount(0);
     setLastImportedAt(null);
     setLastFileName(null);
     setImportResult(null);
+    void loadAttendancePage(null, false);
     showToast('Stored biometric punches cleared.');
   };
 
@@ -394,18 +588,29 @@ export const AttendanceView: React.FC = () => {
     if (file) handleImportFile(file);
   };
 
-  const availableDates = useMemo(
-    () => Array.from(new Set(summaries.map((summary) => summary.date))).sort().reverse(),
-    [summaries]
-  );
+  const availableDates = useMemo(() => {
+    const combined = new Set<string>([
+      ...serverAvailableDates,
+      ...summaries.map((summary) => summary.date),
+    ]);
+    return Array.from(combined).filter(Boolean).sort().reverse();
+  }, [serverAvailableDates, summaries]);
 
-  const visibleSummaries = useMemo(
-    () =>
-      dateFilter === 'all'
-        ? summaries
-        : summaries.filter((summary) => summary.date === dateFilter),
-    [summaries, dateFilter]
-  );
+  const visibleSummaries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return summaries.filter((summary) => {
+      if (dateFilter !== 'all' && summary.date !== dateFilter) return false;
+      if (q) {
+        return (
+          summary.employeeName.toLowerCase().includes(q) ||
+          summary.employeeStaffId.toLowerCase().includes(q) ||
+          summary.departmentName.toLowerCase().includes(q) ||
+          summary.entityName.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [summaries, dateFilter, searchQuery]);
 
   return (
     <div className="space-y-6 font-sans animate-fade-in text-slate-900">
@@ -718,7 +923,19 @@ export const AttendanceView: React.FC = () => {
                   First punch of each date is the clock-in; last punch is the clock-out.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Search staff, ID, or department..."
+                    aria-label="Search attendance logs"
+                    data-testid="attendance-search-input"
+                    className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#174EA6] w-52 sm:w-60"
+                  />
+                </div>
                 <label htmlFor="attendance-date-filter" className="text-[11px] font-bold text-slate-500">
                   Date
                 </label>
@@ -738,7 +955,31 @@ export const AttendanceView: React.FC = () => {
               </div>
             </div>
 
-            {visibleSummaries.length === 0 ? (
+            {attError && (
+              <div
+                data-testid="attendance-load-error"
+                className="m-4 p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs flex items-center justify-between gap-3"
+              >
+                <span className="flex items-center gap-2 font-medium">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span>{attError}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void loadAttendancePage(attNextCursor && visibleSummaries.length > 0 ? attNextCursor : null, attNextCursor !== null && visibleSummaries.length > 0)}
+                  className="px-3 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 font-semibold hover:bg-rose-100 cursor-pointer shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {attLoading && visibleSummaries.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-[#174EA6]" />
+                <span>Loading daily attendance records...</span>
+              </div>
+            ) : visibleSummaries.length === 0 ? (
               <div className="p-8 text-center">
                 <Fingerprint className="w-8 h-8 mx-auto text-slate-300" />
                 <p className="text-xs font-bold text-slate-700 mt-2">
@@ -751,74 +992,94 @@ export const AttendanceView: React.FC = () => {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto custom-scrollbar">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50/90 border-b border-slate-200/80 text-slate-500 font-black uppercase tracking-wider text-[11px]">
-                    <tr>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Staff Member</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Date</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Clock In</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Clock Out</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Punches</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
-                      <th className="py-3.5 px-4 whitespace-nowrap">Entity &amp; Department</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {visibleSummaries.map((summary) => (
-                      <tr key={summary.id} className="hover:bg-slate-50/80 transition">
-                        <td className="py-3 px-4">
-                          <p className="font-bold text-slate-900">{summary.employeeName}</p>
-                          <span className="text-[11px] text-slate-500 font-mono font-medium">
-                            {summary.employeeStaffId}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
-                          {formatDateLabel(summary.date)}
-                        </td>
-                        <td className="py-3 px-4 font-mono font-semibold text-emerald-700 whitespace-nowrap">
-                          {summary.clockInTime}
-                        </td>
-                        <td className="py-3 px-4 font-mono font-semibold text-slate-800 whitespace-nowrap">
-                          {summary.clockOutTime}
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          <Badge variant={summary.punchCount > 1 ? 'success' : 'warning'}>
-                            {summary.punchCount} punch{summary.punchCount === 1 ? '' : 'es'}
-                          </Badge>
-                        </td>
-                        <td className="py-3 px-4 whitespace-nowrap">
-                          {(() => {
-                            const statusMeta = classifyDailySummaryStatus(summary);
-                            const badgeClasses =
-                              statusMeta.badgeTone === 'emerald'
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : statusMeta.badgeTone === 'amber'
-                                ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                : statusMeta.badgeTone === 'rose'
-                                ? 'bg-rose-50 text-rose-800 border-rose-200'
-                                : 'bg-slate-100 text-slate-700 border-slate-200';
-                            return (
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${badgeClasses}`}
-                                title={`Shift ${statusMeta.evaluation.effectiveShiftStart}–${statusMeta.evaluation.effectiveShiftEnd} (Grace cutoff ${statusMeta.evaluation.graceCutoffTime})`}
-                              >
-                                {statusMeta.label}
-                              </span>
-                            );
-                          })()}
-                        </td>
-                        <td className="py-3 px-4">
-                          <p className="text-slate-800 font-semibold">{summary.entityName || '—'}</p>
-                          <p className="text-[11px] text-slate-500 font-medium">
-                            {summary.departmentName || '—'}
-                          </p>
-                        </td>
+              <>
+                <div className="overflow-x-auto custom-scrollbar">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50/90 border-b border-slate-200/80 text-slate-500 font-black uppercase tracking-wider text-[11px]">
+                      <tr>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Staff Member</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Date</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Clock In</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Clock Out</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Punches</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Entity &amp; Department</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {visibleSummaries.map((summary) => (
+                        <tr key={summary.id} className="hover:bg-slate-50/80 transition">
+                          <td className="py-3 px-4">
+                            <p className="font-bold text-slate-900">{summary.employeeName}</p>
+                            <span className="text-[11px] text-slate-500 font-mono font-medium">
+                              {summary.employeeStaffId}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
+                            {formatDateLabel(summary.date)}
+                          </td>
+                          <td className="py-3 px-4 font-mono font-semibold text-emerald-700 whitespace-nowrap">
+                            {summary.clockInTime}
+                          </td>
+                          <td className="py-3 px-4 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                            {summary.clockOutTime}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <Badge variant={summary.punchCount > 1 ? 'success' : 'warning'}>
+                              {summary.punchCount} punch{summary.punchCount === 1 ? '' : 'es'}
+                            </Badge>
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            {(() => {
+                              const statusMeta = classifyDailySummaryStatus(summary);
+                              const badgeClasses =
+                                statusMeta.badgeTone === 'emerald'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : statusMeta.badgeTone === 'amber'
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : statusMeta.badgeTone === 'rose'
+                                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                  : 'bg-slate-100 text-slate-700 border-slate-200';
+                              return (
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${badgeClasses}`}
+                                  title={`Shift ${statusMeta.evaluation.effectiveShiftStart}–${statusMeta.evaluation.effectiveShiftEnd} (Grace cutoff ${statusMeta.evaluation.graceCutoffTime})`}
+                                >
+                                  {statusMeta.label}
+                                </span>
+                              );
+                            })()}
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="text-slate-800 font-semibold">{summary.entityName || '—'}</p>
+                            <p className="text-[11px] text-slate-500 font-medium">
+                              {summary.departmentName || '—'}
+                            </p>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="border-t border-slate-200 bg-slate-50/70 px-4 py-3 flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-slate-500 font-medium tabular-nums">
+                    Showing {visibleSummaries.length} loaded attendance record{visibleSummaries.length === 1 ? '' : 's'}
+                  </span>
+                  {attHasMore && attNextCursor !== null && (
+                    <button
+                      type="button"
+                      disabled={attLoadingMore}
+                      onClick={() => void loadAttendancePage(attNextCursor, true)}
+                      data-testid="attendance-load-more-btn"
+                      className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                    >
+                      {attLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      {attLoadingMore ? 'Loading...' : 'Load Older Attendance Records'}
+                    </button>
+                  )}
+                </div>
+              </>
             )}
           </div>
 
@@ -1226,8 +1487,32 @@ export const AttendanceView: React.FC = () => {
             </div>
           </div>
 
+          {tsError && (
+            <div
+              data-testid="timesheets-load-error"
+              className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs flex items-center justify-between gap-3"
+            >
+              <span className="flex items-center gap-2 font-medium">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                <span>{tsError}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadTimesheetsPage(null, false)}
+                className="px-3 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 font-semibold hover:bg-rose-100 cursor-pointer shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           <div className="space-y-3">
-            {timesheets.length === 0 ? (
+            {tsLoading && timesheets.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 text-xs flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-[#174EA6]" />
+                <span>Loading weekly timesheets...</span>
+              </div>
+            ) : timesheets.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-500 text-xs">
                 No timesheets recorded yet. Weekly timesheets submitted by staff will appear here for review.
               </div>
@@ -1236,6 +1521,7 @@ export const AttendanceView: React.FC = () => {
                 const actorId = String(currentUser.employeeId || currentUser.id || '');
                 const isOwnTimesheet =
                   (actorId && String(ts.employeeId) === actorId) ||
+                  String(ts.employeeId) === String(resolvedTimesheetEmployeeId) ||
                   Boolean(currentUser.staffId && ts.employeeStaffId === currentUser.staffId);
                 return (
                 <div key={ts.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
@@ -1264,8 +1550,7 @@ export const AttendanceView: React.FC = () => {
                             try {
                               await timesheetRepository.submitTimesheet(ts.id);
                               showToast(`Timesheet #${ts.id} submitted for review.`);
-                              const updated = await timesheetRepository.getTimesheets();
-                              setTimesheets(updated);
+                              await loadTimesheetsPage(null, false);
                             } catch (e: any) {
                               showToast(e.message || 'Submission failed');
                             }
@@ -1282,8 +1567,7 @@ export const AttendanceView: React.FC = () => {
                               try {
                                 await timesheetRepository.approveTimesheet(ts.id);
                                 showToast(`Timesheet #${ts.id} approved successfully.`);
-                                const updated = await timesheetRepository.getTimesheets();
-                                setTimesheets(updated);
+                                await loadTimesheetsPage(null, false);
                               } catch (e: any) {
                                 showToast(e.message || 'Approval failed');
                               }
@@ -1297,8 +1581,7 @@ export const AttendanceView: React.FC = () => {
                               try {
                                 await timesheetRepository.rejectTimesheet(ts.id, 'Hours require revision');
                                 showToast(`Timesheet #${ts.id} rejected.`);
-                                const updated = await timesheetRepository.getTimesheets();
-                                setTimesheets(updated);
+                                await loadTimesheetsPage(null, false);
                               } catch (e: any) {
                                 showToast(e.message || 'Rejection failed');
                               }
@@ -1337,6 +1620,24 @@ export const AttendanceView: React.FC = () => {
                 </div>
                 );
               })
+            )}
+
+            {tsHasMore && tsNextCursor !== null && (
+              <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
+                <span className="text-[11px] text-slate-500 font-medium tabular-nums">
+                  Showing {timesheets.length} loaded timesheet{timesheets.length === 1 ? '' : 's'}
+                </span>
+                <button
+                  type="button"
+                  disabled={tsLoadingMore}
+                  onClick={() => void loadTimesheetsPage(tsNextCursor, true)}
+                  data-testid="timesheets-load-more-btn"
+                  className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                >
+                  {tsLoadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {tsLoadingMore ? 'Loading...' : 'Load More Timesheets'}
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1522,14 +1823,18 @@ export const AttendanceView: React.FC = () => {
                       periodEnd: tsPeriodEnd,
                       items: validItems,
                     });
-                    const updated = await timesheetRepository.getTimesheets();
-                    setTimesheets(updated);
+                    await loadTimesheetsPage(null, false);
+                    if (!isMountedRef.current) return;
                     setIsTimesheetModalOpen(false);
                     showToast(`Saved draft timesheet (${tsPeriodStart} to ${tsPeriodEnd}).`);
                   } catch (e: any) {
-                    showToast(e?.message || 'Unable to save draft timesheet.');
+                    if (isMountedRef.current) {
+                      showToast(e?.message || 'Unable to save draft timesheet.');
+                    }
                   } finally {
-                    setTsSubmitting(false);
+                    if (isMountedRef.current) {
+                      setTsSubmitting(false);
+                    }
                   }
                 }}
                 className="px-4 py-2 rounded-xl border border-[#174EA6] bg-white hover:bg-blue-50 text-[#174EA6] text-xs font-bold cursor-pointer disabled:opacity-50"
@@ -1561,14 +1866,18 @@ export const AttendanceView: React.FC = () => {
                       items: validItems,
                     });
                     await timesheetRepository.submitTimesheet(created.id);
-                    const updated = await timesheetRepository.getTimesheets();
-                    setTimesheets(updated);
+                    await loadTimesheetsPage(null, false);
+                    if (!isMountedRef.current) return;
                     setIsTimesheetModalOpen(false);
                     showToast(`Submitted weekly timesheet (${tsPeriodStart} to ${tsPeriodEnd}) for approval.`);
                   } catch (e: any) {
-                    showToast(e?.message || 'Unable to submit weekly timesheet.');
+                    if (isMountedRef.current) {
+                      showToast(e?.message || 'Unable to submit weekly timesheet.');
+                    }
                   } finally {
-                    setTsSubmitting(false);
+                    if (isMountedRef.current) {
+                      setTsSubmitting(false);
+                    }
                   }
                 }}
                 className="px-4 py-2 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"

@@ -1,4 +1,5 @@
 import {
+  CursorPage,
   IAttendanceRepository,
   IAuditRepository,
   IDocumentRepository,
@@ -190,6 +191,35 @@ export class LaravelLeaveRepository implements ILeaveRepository {
     return requestLaravelData('/leave-requests');
   }
 
+  async getPage(filter?: {
+    limit?: number;
+    cursor?: number | null;
+    status?: string;
+    search?: string;
+  }): Promise<CursorPage<LeaveRequest>> {
+    const params = new URLSearchParams();
+    if (filter?.limit) params.set('limit', String(filter.limit));
+    if (filter?.cursor) params.set('cursor', String(filter.cursor));
+    if (filter?.status && filter.status !== 'all') params.set('status', filter.status);
+    if (filter?.search && filter.search.trim()) params.set('search', filter.search.trim());
+    const res = await requestLaravel<{
+      data: LeaveRequest[];
+      meta?: {
+        has_more?: boolean;
+        next_cursor?: number | null;
+        limit?: number;
+        counts?: Record<string, number>;
+      };
+    }>(`/leave-requests${params.size ? `?${params}` : ''}`);
+    return {
+      data: Array.isArray(res?.data) ? res.data : [],
+      hasMore: Boolean(res?.meta?.has_more),
+      nextCursor: res?.meta?.next_cursor ?? null,
+      limit: res?.meta?.limit ?? filter?.limit,
+      counts: res?.meta?.counts,
+    };
+  }
+
   getByEmployee(employeeId: string): Promise<LeaveRequest[]> {
     return requestLaravelData(`/employees/${encodeURIComponent(employeeId)}/leave-requests`);
   }
@@ -239,6 +269,35 @@ export class LaravelAttendanceRepository implements IAttendanceRepository {
 
   getRecentLogs(limit = 20): Promise<AttendanceRecord[]> {
     return requestLaravelData(`/attendance?limit=${encodeURIComponent(String(limit))}`);
+  }
+
+  async getRecentLogsPage(filter?: {
+    limit?: number;
+    cursor?: number | null;
+    date?: string;
+    search?: string;
+  }): Promise<CursorPage<AttendanceRecord>> {
+    const params = new URLSearchParams();
+    if (filter?.limit) params.set('limit', String(filter.limit));
+    if (filter?.cursor) params.set('cursor', String(filter.cursor));
+    if (filter?.date && filter.date !== 'all') params.set('date', filter.date);
+    if (filter?.search && filter.search.trim()) params.set('search', filter.search.trim());
+    const res = await requestLaravel<{
+      data: AttendanceRecord[];
+      meta?: {
+        has_more?: boolean;
+        next_cursor?: number | null;
+        limit?: number;
+        available_dates?: string[];
+      };
+    }>(`/attendance${params.size ? `?${params}` : ''}`);
+    return {
+      data: Array.isArray(res?.data) ? res.data : [],
+      hasMore: Boolean(res?.meta?.has_more),
+      nextCursor: res?.meta?.next_cursor ?? null,
+      limit: res?.meta?.limit ?? filter?.limit,
+      availableDates: Array.isArray(res?.meta?.available_dates) ? res.meta.available_dates : undefined,
+    };
   }
 
   recordClockIn(
@@ -299,6 +358,23 @@ export class LaravelAttendanceRepository implements IAttendanceRepository {
     };
   }
 
+  async getBiometricImportStats(): Promise<{
+    punchCount: number;
+    lastFileName: string | null;
+    lastImportedAt: string | null;
+  }> {
+    const res = await requestLaravelData<{
+      punchCount?: number;
+      lastFileName?: string | null;
+      lastImportedAt?: string | null;
+    }>('/attendance/biometric-punches?limit=1');
+    return {
+      punchCount: Number(res?.punchCount ?? 0),
+      lastFileName: res?.lastFileName ?? null,
+      lastImportedAt: res?.lastImportedAt ?? null,
+    };
+  }
+
   importBiometricPunches(fileName: string, punches: BiometricPunch[]): Promise<BiometricImportBatchResult> {
     return requestLaravelData<BiometricImportBatchResult>('/attendance/biometric-imports', {
       method: 'POST',
@@ -314,6 +390,24 @@ export class LaravelAuditRepository implements IAuditRepository {
     if (filter?.userId) params.set('userId', filter.userId);
     if (filter?.limit) params.set('limit', String(filter.limit));
     return requestLaravelData(`/audit-logs${params.size ? `?${params}` : ''}`);
+  }
+
+  async getLogsPage(filter?: { module?: string; userId?: string; limit?: number; cursor?: number | null }): Promise<CursorPage<AuditLogEntry>> {
+    const params = new URLSearchParams();
+    if (filter?.module && filter.module !== 'All') params.set('module', filter.module);
+    if (filter?.userId) params.set('userId', filter.userId);
+    if (filter?.limit) params.set('limit', String(filter.limit));
+    if (filter?.cursor) params.set('cursor', String(filter.cursor));
+    const res = await requestLaravel<{
+      data: AuditLogEntry[];
+      meta?: { has_more?: boolean; next_cursor?: number | null; limit?: number };
+    }>(`/audit-logs${params.size ? `?${params}` : ''}`);
+    return {
+      data: Array.isArray(res?.data) ? res.data : [],
+      hasMore: Boolean(res?.meta?.has_more),
+      nextCursor: res?.meta?.next_cursor ?? null,
+      limit: res?.meta?.limit ?? filter?.limit,
+    };
   }
 
   async logAction(_entry: Omit<AuditLogEntry, 'id' | 'timestamp'>): Promise<void> {
@@ -1029,6 +1123,29 @@ export class LaravelTimesheetRepository implements ITimesheetRepository {
     if (filter?.employeeId) params.set('employeeId', String(filter.employeeId));
     if (filter?.status) params.set('status', filter.status);
     return requestLaravelData(`/timesheets${params.size ? `?${params}` : ''}`);
+  }
+
+  async getTimesheetsPage(filter?: {
+    employeeId?: number;
+    status?: string;
+    limit?: number;
+    cursor?: number | null;
+  }): Promise<CursorPage<Timesheet>> {
+    const params = new URLSearchParams();
+    if (filter?.employeeId) params.set('employeeId', String(filter.employeeId));
+    if (filter?.status) params.set('status', filter.status);
+    if (filter?.limit) params.set('limit', String(filter.limit));
+    if (filter?.cursor) params.set('cursor', String(filter.cursor));
+    const res = await requestLaravel<{
+      data: Timesheet[];
+      meta?: { has_more?: boolean; next_cursor?: number | null; limit?: number };
+    }>(`/timesheets${params.size ? `?${params}` : ''}`);
+    return {
+      data: Array.isArray(res?.data) ? res.data : [],
+      hasMore: Boolean(res?.meta?.has_more),
+      nextCursor: res?.meta?.next_cursor ?? null,
+      limit: res?.meta?.limit ?? filter?.limit,
+    };
   }
 
   async getTimesheet(id: number): Promise<Timesheet> {

@@ -26,7 +26,7 @@ import {
 } from './laravelAdapter';
 import { isLaravelApiConfigured } from './laravelClient';
 import { canUseSupabaseDirectAccess, shouldUseLaravelBackend } from '../utils/authMode';
-import { IAttendanceRepository, IEmployeeRepository, ILeaveRepository, IOffboardingRepository, ITalentRepository } from './interfaces';
+import { IAttendanceRepository, IAuditRepository, IEmployeeRepository, ILeaveRepository, IOffboardingRepository, ITalentRepository } from './interfaces';
 import {
   MockAttendanceRepository,
   MockAuditRepository,
@@ -89,7 +89,7 @@ export const attendanceRepository: IAttendanceRepository = useLaravelApi
   ? new LaravelAttendanceRepository()
   : useSupabaseDirectAccess ? new SupabaseAttendanceRepository() : new MockAttendanceRepository();
 
-export const auditRepository = useLaravelApi
+export const auditRepository: IAuditRepository = useLaravelApi
   ? new LaravelAuditRepository()
   : useSupabaseDirectAccess ? new SupabaseAuditRepository() : new MockAuditRepository();
 

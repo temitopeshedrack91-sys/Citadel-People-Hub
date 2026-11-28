@@ -142,7 +142,7 @@ export function getClaimActionPermissions(
     !isViewer &&
     status === 'APPROVED' &&
     isHr &&
-    (!isOwner || canonical === 'ADMIN');
+    !isOwner;
 
   return {
     canCreateClaim,
@@ -309,17 +309,45 @@ function parseEventDateYmd(dateStr: string): { year: number; month: number; day:
   };
 }
 
-function parseStartTimeHm(timeStr?: string): { hours: number; minutes: number } | null {
-  if (!timeStr) return null;
-  const m = /(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(timeStr);
+function parseClockToken(token: string, fallbackMeridiem?: string): { hours: number; minutes: number; meridiem: string } | null {
+  const m = /^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i.exec(token.trim());
   if (!m) return null;
   let hours = Number(m[1]);
   const minutes = Number(m[2]);
-  const meridiem = (m[3] || '').toUpperCase();
+  const meridiem = (m[3] || fallbackMeridiem || '').toUpperCase();
   if (meridiem === 'PM' && hours < 12) hours += 12;
   if (meridiem === 'AM' && hours === 12) hours = 0;
   if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
-  return { hours, minutes };
+  return { hours, minutes, meridiem };
+}
+
+function parseTimeRangeHm(timeStr?: string): {
+  start: { hours: number; minutes: number };
+  end: { hours: number; minutes: number } | null;
+} | null {
+  if (!timeStr || !timeStr.trim()) return null;
+  const rangeParts = timeStr.split(/\s*(?:-|–|—|\bto\b)\s*/i).filter(Boolean);
+  const startMatch = /(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i.exec(rangeParts[0] || timeStr);
+  if (!startMatch) return null;
+  const start = parseClockToken(startMatch[1]);
+  if (!start) return null;
+
+  let end: { hours: number; minutes: number } | null = null;
+  if (rangeParts.length >= 2) {
+    const endMatch = /(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i.exec(rangeParts[1]);
+    if (endMatch) {
+      const parsedEnd = parseClockToken(endMatch[1], start.meridiem || undefined);
+      if (parsedEnd) {
+        const startMins = start.hours * 60 + start.minutes;
+        const endMins = parsedEnd.hours * 60 + parsedEnd.minutes;
+        if (endMins > startMins) {
+          end = { hours: parsedEnd.hours, minutes: parsedEnd.minutes };
+        }
+      }
+    }
+  }
+
+  return { start: { hours: start.hours, minutes: start.minutes }, end };
 }
 
 /**
@@ -328,6 +356,9 @@ function parseStartTimeHm(timeStr?: string): { hours: number; minutes: number } 
  */
 export function buildCalendarIcs(events: CalendarExportEvent[]): string {
   const pad2 = (n: number) => String(n).padStart(2, '0');
+  const now = new Date();
+  const dtstamp = `${now.getUTCFullYear()}${pad2(now.getUTCMonth() + 1)}${pad2(now.getUTCDate())}T${pad2(now.getUTCHours())}${pad2(now.getUTCMinutes())}${pad2(now.getUTCSeconds())}Z`;
+
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -339,15 +370,19 @@ export function buildCalendarIcs(events: CalendarExportEvent[]): string {
     const ymd = parseEventDateYmd(evt.date);
     if (!ymd) continue;
     const dateCompact = `${ymd.year}${pad2(ymd.month)}${pad2(ymd.day)}`;
-    const hm = parseStartTimeHm(evt.time);
+    const range = parseTimeRangeHm(evt.time);
 
     lines.push('BEGIN:VEVENT');
     lines.push(`UID:${evt.id}@citadel-hub.org`);
+    lines.push(`DTSTAMP:${dtstamp}`);
     lines.push(`SUMMARY:${escapeIcsText(evt.title)}`);
 
-    if (hm) {
-      const startStamp = `${dateCompact}T${pad2(hm.hours)}${pad2(hm.minutes)}00`;
-      const endDate = new Date(ymd.year, ymd.month - 1, ymd.day, hm.hours + 1, hm.minutes, 0);
+    if (range) {
+      const { start, end } = range;
+      const startStamp = `${dateCompact}T${pad2(start.hours)}${pad2(start.minutes)}00`;
+      const endDate = end
+        ? new Date(ymd.year, ymd.month - 1, ymd.day, end.hours, end.minutes, 0)
+        : new Date(ymd.year, ymd.month - 1, ymd.day, start.hours + 1, start.minutes, 0);
       const endStamp = `${endDate.getFullYear()}${pad2(endDate.getMonth() + 1)}${pad2(endDate.getDate())}T${pad2(endDate.getHours())}${pad2(endDate.getMinutes())}00`;
       lines.push(`DTSTART:${startStamp}`);
       lines.push(`DTEND:${endStamp}`);

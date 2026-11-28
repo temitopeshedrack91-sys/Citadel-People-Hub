@@ -503,6 +503,7 @@ class PayrollController extends Controller
                 $latest = EmployeeLoan::query()
                     ->where('loan_reference', 'like', $prefix.'%')
                     ->orderByDesc('loan_reference')
+                    ->lockForUpdate()
                     ->value('loan_reference');
                 if (is_string($latest) && preg_match('/^LN-\d{4}-(\d+)$/', $latest, $m)) {
                     return (int) $m[1];

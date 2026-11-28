@@ -126,7 +126,10 @@ class TalentController extends Controller
                 'version' => 1,
             ]);
             AuditLogger::record($request, 'Talent & Onboarding', 'Created onboarding journey', $journey->id, $employee->full_name, null, 'In Progress');
-            RealtimeEventService::publish('onboarding_journeys', 'INSERT', $journey->id, ['employeeName' => $employee->full_name], (int) $request->user()->id);
+            RealtimeEventService::publish('onboarding_journeys', 'INSERT', $journey->id, [
+                'employeeId' => $employee->id,
+                'employeeName' => $employee->full_name,
+            ], (int) $request->user()->id);
 
             return $journey;
         });
@@ -267,7 +270,10 @@ class TalentController extends Controller
             ]);
 
             AuditLogger::record($request, 'Talent & Onboarding', 'Updated onboarding task', $lockedJourney->id, $journeyData['employeeName'] ?? 'Employee onboarding', null, $data['isCompleted'] ? 'Completed' : 'Pending');
-            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, ['taskId' => $taskId], (int) $request->user()->id);
+            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, [
+                'employeeId' => $lockedJourney->employee_record_id ?? ($journeyData['employeeId'] ?? null),
+                'taskId' => $taskId,
+            ], (int) $request->user()->id);
 
             return $lockedJourney->fresh();
         });
@@ -328,7 +334,10 @@ class TalentController extends Controller
             ]);
 
             AuditLogger::record($request, 'Talent & Onboarding', 'Reordered onboarding tasks', $lockedJourney->id, $journeyData['employeeName'] ?? 'Employee onboarding', null, count($reordered).' tasks');
-            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, ['reordered' => true], (int) $request->user()->id);
+            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, [
+                'employeeId' => $lockedJourney->employee_record_id ?? ($journeyData['employeeId'] ?? null),
+                'reordered' => true,
+            ], (int) $request->user()->id);
 
             return $lockedJourney->fresh();
         });
@@ -366,7 +375,10 @@ class TalentController extends Controller
 
             AuditLogger::record($request, 'Talent & Onboarding', 'Sent onboarding task reminder', $lockedJourney->id, $task['title'] ?? $taskId, null, 'Reminder Sent');
             RealtimeEventService::publish('notifications', 'INSERT', $lockedJourney->id, [], (int) $request->user()->id);
-            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, ['taskId' => $taskId], (int) $request->user()->id);
+            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, [
+                'employeeId' => $lockedJourney->employee_record_id ?? ($journeyData['employeeId'] ?? null),
+                'taskId' => $taskId,
+            ], (int) $request->user()->id);
 
             return $lockedJourney->fresh();
         });
@@ -400,7 +412,10 @@ class TalentController extends Controller
             if ($remindedCount > 0) {
                 RealtimeEventService::publish('notifications', 'INSERT', $lockedJourney->id, [], (int) $request->user()->id);
             }
-            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, ['remindedCount' => $remindedCount], (int) $request->user()->id);
+            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, [
+                'employeeId' => $lockedJourney->employee_record_id ?? ($journeyData['employeeId'] ?? null),
+                'remindedCount' => $remindedCount,
+            ], (int) $request->user()->id);
 
             return ['journey' => $lockedJourney->fresh(), 'remindedCount' => $remindedCount];
         });
@@ -455,7 +470,10 @@ class TalentController extends Controller
             ]);
 
             AuditLogger::record($request, 'Talent & Onboarding', 'Completed onboarding journey', $locked->id, $journeyData['employeeName'] ?? 'Employee onboarding', null, 'Completed');
-            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $locked->id, ['status' => 'Completed'], (int) $request->user()->id);
+            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_record_id ?? ($journeyData['employeeId'] ?? null),
+                'status' => 'Completed',
+            ], (int) $request->user()->id);
 
             return $locked->fresh();
         });
@@ -540,7 +558,10 @@ class TalentController extends Controller
                 'version' => ((int) ($lockedJourney->version ?? 1)) + 1,
             ]);
             AuditLogger::record($request, 'Talent & Onboarding', 'Created onboarding task', $journey->id, $journeyData['employeeName'] ?? 'Employee onboarding', null, $task['title']);
-            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, ['taskId' => $task['id']], (int) $request->user()->id);
+            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, [
+                'employeeId' => $lockedJourney->employee_record_id ?? ($journeyData['employeeId'] ?? null),
+                'taskId' => $task['id'],
+            ], (int) $request->user()->id);
 
             return $lockedJourney->fresh();
         });
@@ -588,7 +609,10 @@ class TalentController extends Controller
                 'version' => ((int) ($lockedJourney->version ?? 1)) + 1,
             ]);
             AuditLogger::record($request, 'Talent & Onboarding', $auditAction, $lockedJourney->id, $journeyData['employeeName'] ?? 'Employee onboarding', null, $data[$stateField] ? 'Complete' : 'Pending');
-            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, [$collection => $itemId], (int) $request->user()->id);
+            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $lockedJourney->id, [
+                'employeeId' => $lockedJourney->employee_record_id ?? ($journeyData['employeeId'] ?? null),
+                $collection => $itemId,
+            ], (int) $request->user()->id);
 
             return $lockedJourney->fresh();
         });

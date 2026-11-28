@@ -390,7 +390,12 @@ describe('Phase 2: Two-Stage Leave Workflow & Role-Scoped Dashboards', () => {
       },
     ];
 
-    const getAllSpy = vi.spyOn(leaveRepository, 'getAll').mockResolvedValue(mockedRequests);
+    const getPageSpy = vi.spyOn(leaveRepository, 'getPage').mockResolvedValue({
+      data: mockedRequests,
+      hasMore: false,
+      nextCursor: null,
+      limit: 25,
+    });
     const updateSpy = vi.spyOn(leaveRepository, 'updateStatus').mockResolvedValue({
       ...mockedRequests[0],
       status: 'Pending Review',
@@ -425,7 +430,7 @@ describe('Phase 2: Two-Stage Leave Workflow & Role-Scoped Dashboards', () => {
       'Stopped at Stage 2 — HR Final Review'
     );
 
-    getAllSpy.mockRestore();
+    getPageSpy.mockRestore();
     updateSpy.mockRestore();
   });
 
@@ -702,7 +707,12 @@ describe('Phase 2: Two-Stage Leave Workflow & Role-Scoped Dashboards', () => {
       },
     ];
 
-    const getAllSpy = vi.spyOn(leaveRepository, 'getAll').mockResolvedValue(mockedRequests);
+    const getPageSpy = vi.spyOn(leaveRepository, 'getPage').mockResolvedValue({
+      data: mockedRequests,
+      hasMore: false,
+      nextCursor: null,
+      limit: 25,
+    });
     const balancesSpy = vi.spyOn(leaveRepository, 'getBalances').mockResolvedValue([]);
     const catsSpy = vi.spyOn(leaveRepository, 'getCategories').mockResolvedValue([]);
     const empSpy = vi.spyOn(employeeRepository, 'getAll').mockResolvedValue([]);
@@ -717,7 +727,7 @@ describe('Phase 2: Two-Stage Leave Workflow & Role-Scoped Dashboards', () => {
       expect((await screen.findAllByText('Bayu Wirawan')).length).toBeGreaterThan(0);
       expect(screen.queryByTestId('leave-approve-btn')).not.toBeInTheDocument();
     } finally {
-      getAllSpy.mockRestore();
+      getPageSpy.mockRestore();
       balancesSpy.mockRestore();
       catsSpy.mockRestore();
       empSpy.mockRestore();
@@ -764,7 +774,12 @@ describe('Phase 2: Two-Stage Leave Workflow & Role-Scoped Dashboards', () => {
       },
     ];
 
-    const getAllSpy = vi.spyOn(leaveRepository, 'getAll').mockResolvedValue(numericRequests);
+    const getPageSpy = vi.spyOn(leaveRepository, 'getPage').mockResolvedValue({
+      data: numericRequests,
+      hasMore: false,
+      nextCursor: null,
+      limit: 25,
+    });
     const balancesSpy = vi.spyOn(leaveRepository, 'getBalances').mockResolvedValue([]);
     const catsSpy = vi.spyOn(leaveRepository, 'getCategories').mockResolvedValue([]);
     const empSpy = vi.spyOn(employeeRepository, 'getAll').mockResolvedValue([]);
@@ -780,7 +795,7 @@ describe('Phase 2: Two-Stage Leave Workflow & Role-Scoped Dashboards', () => {
       expect(approveBtn).toHaveTextContent('Approve & Forward to HR');
       expect(screen.getByTestId('filter-tab-pending')).toHaveTextContent('1');
     } finally {
-      getAllSpy.mockRestore();
+      getPageSpy.mockRestore();
       balancesSpy.mockRestore();
       catsSpy.mockRestore();
       empSpy.mockRestore();

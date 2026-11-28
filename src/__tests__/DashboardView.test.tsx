@@ -22,9 +22,9 @@ describe('DashboardView Component', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Total Employees')).toBeInTheDocument();
+      expect(screen.getByText('Stage 2 HR Approvals')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Stage 2 HR Approvals')).toBeInTheDocument();
     expect(screen.getByText('Today Attendance')).toBeInTheDocument();
     expect(screen.getByText('On Leave Today')).toBeInTheDocument();
     expect(screen.queryByText('Mia Anderson')).not.toBeInTheDocument();

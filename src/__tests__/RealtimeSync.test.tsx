@@ -534,6 +534,52 @@ describe('Citadel Realtime Synchronization & Layer Connection', () => {
 
       unsub();
     });
+
+    it('uses polling-only transport without instantiating EventSource when VITE_REALTIME_SSE is false', async () => {
+      vi.stubEnv('VITE_REALTIME_SSE', 'false');
+
+      const eventSourceSpy = vi.fn();
+      vi.stubGlobal('EventSource', eventSourceSpy);
+
+      let pollCall = 0;
+      const fetchMock = vi.fn().mockImplementation(async () => {
+        pollCall++;
+        if (pollCall === 1) {
+          return { ok: true, status: 200, json: async () => ({ data: { latestId: 20, events: [] } }) };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: {
+              latestId: 21,
+              events: [
+                { id: 21, table: 'claim_requests', eventType: 'UPDATE', recordId: '301', payload: { status: 'APPROVED' }, createdAt: null },
+              ],
+            },
+          }),
+        };
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const onClaim = vi.fn();
+      const unsub = realtimeSync.subscribe('claim_requests', onClaim);
+
+      await vi.advanceTimersByTimeAsync(10);
+      expect(eventSourceSpy).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(2050);
+      expect(eventSourceSpy).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/realtime/events?since=20'),
+        expect.any(Object)
+      );
+      expect(onClaim).toHaveBeenCalledTimes(1);
+
+      unsub();
+      expect(realtimeSync.getActiveSubscriptions()['realtime:claim_requests']).toBeUndefined();
+    });
   });
 });
+
 

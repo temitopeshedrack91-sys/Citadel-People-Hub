@@ -45,6 +45,45 @@ class Entity extends Model
         return $trimmed;
     }
 
+    /**
+     * Return all equivalent entity identifiers/aliases for a given entity value so
+     * queries work consistently whether records store 'CGCC' or 'entity-cgcc'.
+     *
+     * @return array<int, string>
+     */
+    public static function matchingEntityIds(?string $entityId): array
+    {
+        $normalized = self::normalizeEntityId($entityId);
+        if ($normalized === null) {
+            return [];
+        }
+
+        $aliases = match ($normalized) {
+            'CGCC' => ['CGCC', 'entity-cgcc', 'ENTITY-CGCC'],
+            'CSOG' => ['CSOG', 'entity-csog', 'ENTITY-CSOG'],
+            'HOLDINGS' => ['HOLDINGS', 'entity-holdings', 'ENTITY-HOLDINGS', 'CH'],
+            default => [$normalized],
+        };
+
+        $trimmed = trim((string) $entityId);
+        if ($trimmed !== '' && ! in_array($trimmed, $aliases, true)) {
+            $aliases[] = $trimmed;
+        }
+
+        return array_values(array_unique($aliases));
+    }
+
+    public static function sameEntity(?string $left, ?string $right): bool
+    {
+        $a = self::normalizeEntityId($left);
+        $b = self::normalizeEntityId($right);
+        if ($a === null || $b === null) {
+            return false;
+        }
+
+        return strcasecmp($a, $b) === 0;
+    }
+
     protected static function booted(): void
     {
         static::creating(function (self $entity) {

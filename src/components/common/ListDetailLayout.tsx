@@ -25,6 +25,7 @@ export interface ListDetailLayoutProps<T = any> {
   onSearchChange?: (val: string) => void;
   emptyState?: React.ReactNode;
   listHeaderAction?: React.ReactNode;
+  listFooter?: React.ReactNode;
   className?: string;
   dataTestId?: string;
 }
@@ -48,6 +49,7 @@ export function ListDetailLayout<T = any>({
   onSearchChange,
   emptyState,
   listHeaderAction,
+  listFooter,
   className = '',
   dataTestId,
 }: ListDetailLayoutProps<T>) {
@@ -215,6 +217,8 @@ export function ListDetailLayout<T = any>({
             })
           )}
         </div>
+
+        {listFooter}
       </div>
 
       {/* ======================================================== */}

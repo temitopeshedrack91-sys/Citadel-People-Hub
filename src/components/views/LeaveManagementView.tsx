@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Ban,
   GitBranch,
+  Loader2,
 } from 'lucide-react';
 import {
   LeaveRequest,
@@ -77,6 +78,8 @@ const formatDateTime = (iso?: string | null): string => {
   }
 };
 
+const LEAVE_PAGE_SIZE = 25;
+
 export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   isApplyModalOpen = false,
   onCloseApplyModal,
@@ -92,10 +95,17 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   const [categories, setCategories] = useState<LeaveCategoryRecord[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [isLoadingOptions, setIsLoadingOptions] = useState(true);
+  const [isLoadingRequests, setIsLoadingRequests] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<number | null>(null);
+  const [bucketCounts, setBucketCounts] = useState<Record<string, number> | null>(null);
   const [directoryLoadError, setDirectoryLoadError] = useState<string | null>(null);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showApplyModal, setShowApplyModal] = useState(isApplyModalOpen);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -137,69 +147,148 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   }, [isApplyModalOpen]);
 
   const reloadTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestEpochRef = React.useRef(0);
+  const isMountedRef = React.useRef(true);
 
-  const loadData = useCallback(async () => {
-    if (reloadTimerRef.current) {
-      clearTimeout(reloadTimerRef.current);
-      reloadTimerRef.current = null;
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
     }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const loadMetadata = useCallback(async () => {
     setIsLoadingOptions(true);
     setDirectoryLoadError(null);
     try {
-      const [reqRes, balRes, catRes, empRes] = await Promise.allSettled([
-        leaveRepository.getAll(),
+      const [balRes, catRes, empRes] = await Promise.allSettled([
         leaveRepository.getBalances(currentActorId || undefined),
         leaveRepository.getCategories(),
         employeeRepository.getAll(),
       ]);
+      if (!isMountedRef.current) return;
 
-      const reqData = reqRes.status === 'fulfilled' ? reqRes.value : [];
-      const balData = balRes.status === 'fulfilled' ? balRes.value : [];
-      const catData = catRes.status === 'fulfilled' ? catRes.value : [];
-      const empData = empRes.status === 'fulfilled' ? empRes.value : [];
-
-      setRequests(reqData);
-      setBalances(balData);
-      setCategories(catData);
-      setEmployees(empData);
-
-      if (empRes.status === 'rejected') {
+      if (balRes.status === 'fulfilled') setBalances(balRes.value);
+      if (catRes.status === 'fulfilled') setCategories(catRes.value);
+      if (empRes.status === 'fulfilled') {
+        setEmployees(empRes.value);
+      } else {
         setDirectoryLoadError('Unable to load manager directory options. Retry to refresh.');
       }
-      if (reqRes.status === 'rejected') {
-        setActionError('Unable to load leave requests.');
-      }
-
-      setSelectedRequestId((prev) => {
-        if (prev && reqData.some((r) => String(r.id) === String(prev))) return String(prev);
-        return reqData.length > 0 ? String(reqData[0].id) : null;
-      });
-    } catch (err: any) {
-      setActionError(err?.message || 'Unable to load leave requests.');
     } finally {
-      setIsLoadingOptions(false);
+      if (isMountedRef.current) {
+        setIsLoadingOptions(false);
+      }
     }
   }, [currentActorId, isAuthenticated]);
 
-  const scheduleReload = useCallback(() => {
-    if (reloadTimerRef.current) {
-      clearTimeout(reloadTimerRef.current);
-    }
-    reloadTimerRef.current = setTimeout(() => {
-      reloadTimerRef.current = null;
-      void loadData();
-    }, 150);
-  }, [loadData]);
+  const loadRequestsPage = useCallback(
+    async (cursor: number | null = null, append = false) => {
+      if (reloadTimerRef.current) {
+        clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
+      const epoch = ++requestEpochRef.current;
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setIsLoadingRequests(true);
+      }
+      setListError(null);
+
+      try {
+        const page = leaveRepository.getPage
+          ? await leaveRepository.getPage({
+              limit: LEAVE_PAGE_SIZE,
+              cursor,
+              status: activeTab,
+              search: debouncedSearch || undefined,
+            })
+          : {
+              data: await leaveRepository.getAll(),
+              hasMore: false,
+              nextCursor: null,
+            };
+
+        if (!isMountedRef.current || epoch !== requestEpochRef.current) return;
+
+        setRequests((prev) => {
+          if (!append) return page.data;
+          const existingIds = new Set(prev.map((item) => String(item.id)));
+          const additions = page.data.filter((item) => !existingIds.has(String(item.id)));
+          return [...prev, ...additions];
+        });
+        setHasMore(Boolean(page.hasMore));
+        setNextCursor(page.nextCursor ?? null);
+        if (page.counts) {
+          setBucketCounts(page.counts);
+        }
+
+        if (!append) {
+          setSelectedRequestId((prev) => {
+            if (prev && page.data.some((r) => String(r.id) === String(prev))) return String(prev);
+            return page.data.length > 0 ? String(page.data[0].id) : null;
+          });
+        }
+      } catch (err: any) {
+        if (!isMountedRef.current || epoch !== requestEpochRef.current) return;
+        const msg = err?.message || 'Unable to load leave requests.';
+        setListError(msg);
+      } finally {
+        if (isMountedRef.current && epoch === requestEpochRef.current) {
+          setIsLoadingRequests(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [activeTab, debouncedSearch]
+  );
+
+  const loadData = useCallback(async () => {
+    await Promise.all([loadMetadata(), loadRequestsPage(null, false)]);
+  }, [loadMetadata, loadRequestsPage]);
+
+  const scheduleReload = useCallback(
+    (includeMetadata = false) => {
+      if (reloadTimerRef.current) {
+        clearTimeout(reloadTimerRef.current);
+      }
+      reloadTimerRef.current = setTimeout(() => {
+        reloadTimerRef.current = null;
+        if (includeMetadata) {
+          void loadMetadata();
+        }
+        void loadRequestsPage(null, false);
+      }, 150);
+    },
+    [loadMetadata, loadRequestsPage]
+  );
 
   useEffect(() => {
-    void loadData();
+    void loadMetadata();
+  }, [loadMetadata]);
+
+  useEffect(() => {
+    void loadRequestsPage(null, false);
     return () => {
       if (reloadTimerRef.current) {
         clearTimeout(reloadTimerRef.current);
         reloadTimerRef.current = null;
       }
     };
-  }, [loadData]);
+  }, [loadRequestsPage]);
 
   useEffect(() => {
     const onAuthChanged = () => void loadData();
@@ -208,11 +297,11 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   }, [loadData]);
 
   useRealtimeTable('leave_requests', () => {
-    scheduleReload();
+    scheduleReload(false);
   });
 
   useRealtimeTable('leave_balances', () => {
-    scheduleReload();
+    void loadMetadata();
   });
 
   const showToast = (msg: string) => {
@@ -577,31 +666,39 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   }, [requests, activeTab, search]);
 
   const filterTabs = [
-    { id: 'all', label: 'All Requests', count: requests.length },
+    {
+      id: 'all',
+      label: 'All Requests',
+      count: bucketCounts?.all ?? requests.length,
+    },
     {
       id: 'pending',
       label: 'In Progress',
-      count: requests.filter((r) => isRequestPending(r.status)).length,
+      count: bucketCounts?.pending ?? requests.filter((r) => isRequestPending(r.status)).length,
     },
     {
       id: 'manager_stage',
       label: 'Stage 1: Manager',
-      count: requests.filter((r) => isRequestPending(r.status) && isStageManager(r.approvalStage)).length,
+      count:
+        bucketCounts?.manager_stage ??
+        requests.filter((r) => isRequestPending(r.status) && isStageManager(r.approvalStage)).length,
     },
     {
       id: 'hr_stage',
       label: 'Stage 2: HR',
-      count: requests.filter((r) => isRequestPending(r.status) && r.approvalStage === 'HR').length,
+      count:
+        bucketCounts?.hr_stage ??
+        requests.filter((r) => isRequestPending(r.status) && r.approvalStage === 'HR').length,
     },
     {
       id: 'approved',
       label: 'Approved',
-      count: requests.filter((r) => r.status === 'Approved').length,
+      count: bucketCounts?.approved ?? requests.filter((r) => r.status === 'Approved').length,
     },
     {
       id: 'rejected',
       label: 'Rejected',
-      count: requests.filter((r) => r.status === 'Rejected').length,
+      count: bucketCounts?.rejected ?? requests.filter((r) => r.status === 'Rejected').length,
     },
   ];
 
@@ -1140,6 +1237,73 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
         filterTabs={filterTabs}
         activeFilterTab={activeTab}
         onFilterTabChange={setActiveTab}
+        emptyState={
+          isLoadingRequests ? (
+            <div className="py-12 px-4 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-[#174EA6]" />
+              <span>Loading leave requests...</span>
+            </div>
+          ) : listError ? (
+            <div
+              data-testid="leave-list-error"
+              className="m-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-2 text-center"
+            >
+              <p className="font-semibold">{listError}</p>
+              <button
+                type="button"
+                onClick={() => void loadRequestsPage(null, false)}
+                className="px-3 py-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 font-semibold hover:bg-rose-100 cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <div className="py-12 px-4 text-center text-xs text-slate-500">
+              No leave requests match this filter.
+            </div>
+          )
+        }
+        listFooter={
+          (requests.length > 0 || (hasMore && nextCursor !== null)) ? (
+            <div className="border-t border-slate-200 bg-slate-50/70 px-4 py-3 space-y-2">
+              {listError && requests.length > 0 && (
+                <div
+                  data-testid="leave-list-error"
+                  className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-[11px] flex items-center justify-between gap-2"
+                >
+                  <span className="font-medium truncate">{listError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadRequestsPage(nextCursor, nextCursor !== null)}
+                    className="px-2.5 py-1 rounded bg-white border border-rose-200 text-rose-700 font-semibold hover:bg-rose-100 shrink-0 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 font-medium tabular-nums">
+                  Showing {filteredRequests.length} loaded request{filteredRequests.length === 1 ? '' : 's'}
+                  {bucketCounts && typeof bucketCounts[activeTab] === 'number'
+                    ? ` of ${bucketCounts[activeTab]}`
+                    : ''}
+                </span>
+                {hasMore && nextCursor !== null && (
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    onClick={() => void loadRequestsPage(nextCursor, true)}
+                    data-testid="leave-load-more-btn"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {loadingMore ? 'Loading...' : 'Load More Requests'}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : undefined
+        }
       />
 
       {/* Apply for Leave Modal */}
@@ -1293,7 +1457,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                       <span>{directoryLoadError}</span>
                       <button
                         type="button"
-                        onClick={() => void loadData()}
+                        onClick={() => void loadMetadata()}
                         className="underline font-bold cursor-pointer"
                       >
                         Retry

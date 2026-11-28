@@ -71,10 +71,13 @@ test('getClaimActionPermissions enforces ownership, blocks self-approval, and re
   const mgrOwnSubmitted = { employee_id: 'emp-20', status: 'SUBMITTED' as const };
   assert.equal(getClaimActionPermissions(manager, mgrOwnSubmitted).canApproveOrReject, false);
 
-  // HR can PAY approved claims of others, not own
+  // HR & Admin can PAY approved claims of others, NEVER their own
+  const admin = makeUser({ id: 'u-35', employeeId: 'emp-35', staffId: 'CGCC-035', role: 'ADMIN' });
   const approvedClaim = { employee_id: 'emp-10', status: 'APPROVED' as const };
   assert.equal(getClaimActionPermissions(hr, approvedClaim).canPay, true);
   assert.equal(getClaimActionPermissions(hr, { employee_id: 'emp-30', status: 'APPROVED' as const }).canPay, false);
+  assert.equal(getClaimActionPermissions(admin, approvedClaim).canPay, true);
+  assert.equal(getClaimActionPermissions(admin, { employee_id: 'emp-35', status: 'APPROVED' as const }).canPay, false);
 
   // Viewer cannot create or act on any claim
   const viewerPerms = getClaimActionPermissions(viewer, { employee_id: 'emp-40', status: 'INITIATED' as const });
@@ -105,7 +108,7 @@ test('filterEligibleManagers excludes self and junior peers while keeping superv
   );
 });
 
-test('buildCalendarIcs encodes actual event dates instead of current system timestamp', () => {
+test('buildCalendarIcs encodes actual event dates, end times, and DTSTAMP', () => {
   const ics = buildCalendarIcs([
     {
       id: 'evt-1',
@@ -116,6 +119,13 @@ test('buildCalendarIcs encodes actual event dates instead of current system time
       description: 'Quarterly review',
     },
     {
+      id: 'evt-1b',
+      title: 'Quick Sync',
+      date: '2026-08-14',
+      time: '14:00',
+      entity: 'CGCC',
+    },
+    {
       id: 'evt-2',
       title: 'Public Holiday',
       date: '2026-10-01',
@@ -123,8 +133,11 @@ test('buildCalendarIcs encodes actual event dates instead of current system time
     },
   ]);
 
+  assert.match(ics, /DTSTAMP:\d{8}T\d{6}Z/);
   assert.match(ics, /DTSTART:20260814T093000/);
-  assert.match(ics, /DTEND:20260814T103000/);
+  assert.match(ics, /DTEND:20260814T110000/);
+  assert.match(ics, /DTSTART:20260814T140000/);
+  assert.match(ics, /DTEND:20260814T150000/);
   assert.match(ics, /DTSTART;VALUE=DATE:20261001/);
   assert.match(ics, /DTEND;VALUE=DATE:20261002/);
 });

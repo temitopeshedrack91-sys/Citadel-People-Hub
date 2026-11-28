@@ -43,18 +43,27 @@ class LeaveController extends Controller
         $filters = $request->validate([
             'limit' => ['sometimes', 'integer', 'min:1', 'max:500'],
             'cursor' => ['sometimes', 'integer', 'min:1'],
+            'status' => ['sometimes', 'string', Rule::in([
+                'all', 'pending', 'manager_stage', 'hr_stage', 'approved', 'rejected',
+                'Submitted', 'Pending', 'Pending Review', 'Approved', 'Rejected', 'Cancelled',
+            ])],
+            'search' => ['sometimes', 'nullable', 'string', 'max:120'],
         ]);
         $limit = (int) ($filters['limit'] ?? 200);
         $cursor = isset($filters['cursor']) ? (int) $filters['cursor'] : null;
+        $statusFilter = $filters['status'] ?? null;
+        $search = $filters['search'] ?? null;
 
         $allowedEmployeeIds = RoleAuthorization::visibleLeaveEmployeeIds($user);
         $viewerEmployeeId = $user->staff_id
             ? $this->employees->findByStaffId($user->staff_id)?->id
             : null;
-        $rows = $this->leaves->listScopedRequests($allowedEmployeeIds, $limit + 1, $viewerEmployeeId ? (int) $viewerEmployeeId : null, $cursor);
+        $viewerId = $viewerEmployeeId ? (int) $viewerEmployeeId : null;
+        $rows = $this->leaves->listScopedRequests($allowedEmployeeIds, $limit + 1, $viewerId, $cursor, $statusFilter, $search);
         $hasMore = $rows->count() > $limit;
         $records = $hasMore ? $rows->slice(0, $limit)->values() : $rows;
         $nextCursor = $hasMore && $records->isNotEmpty() ? (int) $records->last()->id : null;
+        $counts = $this->leaves->countScopedByBucket($allowedEmployeeIds, $viewerId, $search);
 
         return response()->json([
             'data' => $records->map(fn (LeaveRecord $record) => $this->present($record)),
@@ -62,6 +71,7 @@ class LeaveController extends Controller
                 'limit' => $limit,
                 'has_more' => $hasMore,
                 'next_cursor' => $nextCursor,
+                'counts' => $counts,
             ],
         ]);
     }

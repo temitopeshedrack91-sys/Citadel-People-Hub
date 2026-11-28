@@ -58,6 +58,28 @@ class RoleAuthorization
     }
 
     /**
+     * Resolve the linked Employee record for an authenticated User by staff_id,
+     * falling back to case-insensitive email match when staff_id is unset.
+     */
+    public static function resolveEmployee(User $user): ?Employee
+    {
+        if (! empty($user->staff_id)) {
+            $emp = Employee::query()->where('staff_id', $user->staff_id)->first();
+            if ($emp !== null) {
+                return $emp;
+            }
+        }
+
+        if (! empty($user->email)) {
+            return Employee::query()
+                ->whereRaw('LOWER(email) = ?', [strtolower(trim((string) $user->email))])
+                ->first();
+        }
+
+        return null;
+    }
+
+    /**
      * A user acts as a manager if they hold a manager role OR have direct reports in Phase 1 hierarchy.
      */
     public static function isSupervisor(User $user): bool
@@ -70,11 +92,7 @@ class RoleAuthorization
             return true;
         }
 
-        if (! $user->staff_id) {
-            return false;
-        }
-
-        $employee = Employee::query()->where('staff_id', $user->staff_id)->first();
+        $employee = self::resolveEmployee($user);
         if ($employee === null) {
             return false;
         }
@@ -119,9 +137,7 @@ class RoleAuthorization
             return $query;
         }
 
-        $selfEmployee = $user->staff_id
-            ? Employee::query()->where('staff_id', $user->staff_id)->first()
-            : null;
+        $selfEmployee = self::resolveEmployee($user);
 
         if ($rawRole === 'MANAGER') {
             if ($selfEmployee === null) {
@@ -138,9 +154,11 @@ class RoleAuthorization
         }
 
         if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-            $normalizedEntity = \App\Models\Entity::normalizeEntityId($user->entity_id) ?? $user->entity_id;
+            $entityMatches = \App\Models\Entity::matchingEntityIds($user->entity_id);
 
-            return $query->where('entity_id', $normalizedEntity);
+            return $entityMatches === []
+                ? $query->whereRaw('1 = 0')
+                : $query->whereIn('entity_id', $entityMatches);
         }
 
         if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
@@ -193,9 +211,7 @@ class RoleAuthorization
             return [];
         }
 
-        $selfEmployee = $user->staff_id
-            ? Employee::query()->where('staff_id', $user->staff_id)->first()
-            : null;
+        $selfEmployee = self::resolveEmployee($user);
 
         if (self::isSupervisor($user)) {
             if ($selfEmployee !== null) {
@@ -217,7 +233,10 @@ class RoleAuthorization
                 return array_values(array_unique($ids));
             }
             if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-                $ids = Employee::query()->where('entity_id', $user->entity_id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+                $entityMatches = \App\Models\Entity::matchingEntityIds($user->entity_id);
+                $ids = $entityMatches === []
+                    ? []
+                    : Employee::query()->whereIn('entity_id', $entityMatches)->pluck('id')->map(fn ($id) => (int) $id)->all();
                 if ($selfEmployee !== null) {
                     $ids[] = (int) $selfEmployee->id;
                 }
@@ -238,8 +257,8 @@ class RoleAuthorization
         }
 
         return match (strtoupper(trim($user->role ?? ''))) {
-            'BUSINESS_HEAD' => $user->entity_id !== null && (string) $employee->entity_id === (string) $user->entity_id,
-            'DEPARTMENT_HEAD' => $user->department_id !== null && (string) $employee->department_id === (string) $user->department_id,
+            'BUSINESS_HEAD' => $user->entity_id !== null && \App\Models\Entity::sameEntity($employee->entity_id, $user->entity_id),
+            'DEPARTMENT_HEAD' => $user->department_id !== null && $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id,
             default => true,
         };
     }
@@ -251,7 +270,7 @@ class RoleAuthorization
         }
 
         return match (strtoupper(trim($user->role ?? ''))) {
-            'BUSINESS_HEAD' => $user->entity_id !== null && $entityId !== null && (string) $entityId === (string) $user->entity_id,
+            'BUSINESS_HEAD' => $user->entity_id !== null && $entityId !== null && \App\Models\Entity::sameEntity($entityId, $user->entity_id),
             'DEPARTMENT_HEAD' => $user->department_id !== null && $departmentId !== null && (int) $departmentId === (int) $user->department_id,
             default => true,
         };

@@ -78,6 +78,10 @@ class RealtimeSyncManager {
   private pollingInFlight = false;
   private lastPollAt = 0;
 
+  private isSseEnabled(): boolean {
+    return import.meta.env.VITE_REALTIME_SSE !== 'false';
+  }
+
   private shouldUseLaravelRealtime(): boolean {
     if (import.meta.env.MODE === 'test') {
       return isLaravelApiConfigured();
@@ -189,7 +193,11 @@ class RealtimeSyncManager {
 
     this.ensureLocalBroadcastBound();
 
-    this.connectSseStream();
+    if (this.isSseEnabled()) {
+      this.connectSseStream();
+    } else {
+      this.closeSseStream();
+    }
 
     if (!this.pollTimer) {
       void this.pollLaravelEventsNow(true);
@@ -204,7 +212,10 @@ class RealtimeSyncManager {
   }
 
   private connectSseStream(): void {
-    if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
+    if (!this.isSseEnabled() || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+      this.closeSseStream();
+      return;
+    }
     const token = getLaravelAccessToken();
     const apiBase = getLaravelApiBaseUrl();
     if (!token || !apiBase || this.channels.size === 0) {
@@ -310,7 +321,9 @@ class RealtimeSyncManager {
   private handleAuthChanged = () => {
     if (getLaravelAccessToken()) {
       this.closeSseStream();
-      this.connectSseStream();
+      if (this.isSseEnabled()) {
+        this.connectSseStream();
+      }
       void this.pollLaravelEventsNow(true);
     } else {
       this.closeSseStream();
@@ -357,7 +370,9 @@ class RealtimeSyncManager {
 
   private handleVisibilityChange = () => {
     if (document.visibilityState === 'visible') {
-      this.connectSseStream();
+      if (this.isSseEnabled()) {
+        this.connectSseStream();
+      }
       void this.pollLaravelEventsNow();
     }
   };

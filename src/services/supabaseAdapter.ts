@@ -16,6 +16,7 @@ import {
   INotificationRepository,
   ITalentRepository,
   IPayrollRepository,
+  CursorPage,
 } from './interfaces';
 import {
   Employee,
@@ -384,6 +385,45 @@ export class SupabaseLeaveRepository implements ILeaveRepository {
     }));
   }
 
+  async getPage(filter?: {
+    limit?: number;
+    cursor?: number | null;
+    status?: string;
+    search?: string;
+  }): Promise<CursorPage<LeaveRequest>> {
+    const limit = Math.max(1, filter?.limit ?? 25);
+    let query = supabase.from('leave_requests').select('*').order('id', { ascending: false }).limit(limit + 1);
+    if (filter?.cursor) {
+      query = query.lt('id', filter.cursor);
+    }
+    const { data, error } = await query;
+    const rows = error || !data ? await this.getAll() : data.map((l: any) => ({
+      id: String(l.id),
+      employeeId: String(l.employee_id || '1'),
+      employeeStaffId: l.employee_staff_id || 'CGCC/001',
+      employeeName: l.employee_name || 'Staff Member',
+      entityName: 'Citadel Global Community Church',
+      departmentName: l.department_name || 'People & Culture',
+      leaveType: l.type || 'Annual Leave',
+      startDate: l.start_date,
+      endDate: l.end_date,
+      totalDays: l.days_requested || 1,
+      daysRequested: l.days_requested || 1,
+      reason: l.reason || 'Leave request',
+      status: (l.status || 'Submitted') as WorkflowStatus,
+      appliedDate: l.created_at || '2026-10-20',
+    }));
+    const hasMore = !error && Boolean(data) && rows.length > limit;
+    const slice = rows.slice(0, limit);
+    const lastId = slice.length > 0 ? Number(slice[slice.length - 1].id) : NaN;
+    return {
+      data: slice,
+      hasMore,
+      nextCursor: hasMore && Number.isFinite(lastId) ? lastId : null,
+      limit,
+    };
+  }
+
   async getByEmployee(employeeId: string): Promise<LeaveRequest[]> {
     const all = await this.getAll();
     return all.filter((l) => l.employeeId === employeeId);
@@ -506,6 +546,45 @@ export class SupabaseAttendanceRepository implements IAttendanceRepository {
       status: r.status || 'Present',
       verificationSource: (r.verification_source || 'Web_SelfService') as VerificationSource,
     }));
+  }
+
+  async getRecentLogsPage(filter?: {
+    limit?: number;
+    cursor?: number | null;
+    date?: string;
+    search?: string;
+  }): Promise<CursorPage<AttendanceRecord>> {
+    const limit = Math.max(1, filter?.limit ?? 25);
+    let query = supabase.from('attendance_records').select('*').order('id', { ascending: false }).limit(limit + 1);
+    if (filter?.cursor) query = query.lt('id', filter.cursor);
+    if (filter?.date && filter.date !== 'all') query = query.eq('date', filter.date);
+    const { data, error } = await query;
+    const mapped: AttendanceRecord[] = error || !data
+      ? await this.getRecentLogs(limit)
+      : data.map((r: any) => ({
+          id: String(r.id),
+          employeeId: String(r.employee_id),
+          employeeStaffId: r.employee_staff_id || 'CGCC/001',
+          employeeName: r.employee_name || 'Staff Member',
+          entityName: 'Citadel Global Community Church',
+          departmentName: 'People & Culture',
+          date: r.date || 'Today',
+          clockInTime: new Date(r.clock_in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          clockOutTime: r.clock_out
+            ? new Date(r.clock_out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            : undefined,
+          status: r.status || 'Present',
+          verificationSource: (r.verification_source || 'Web_SelfService') as VerificationSource,
+        }));
+    const hasMore = !error && Boolean(data) && mapped.length > limit;
+    const slice = mapped.slice(0, limit);
+    const lastId = slice.length > 0 ? Number(slice[slice.length - 1].id) : NaN;
+    return {
+      data: slice,
+      hasMore,
+      nextCursor: hasMore && Number.isFinite(lastId) ? lastId : null,
+      limit,
+    };
   }
 
   async recordClockIn(

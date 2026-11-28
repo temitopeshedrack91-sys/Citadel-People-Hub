@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Models\Entity;
 use App\Models\HubDocument;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
@@ -352,12 +353,21 @@ class DocumentController extends Controller
             || $normalizedScope === 'all entities'
             || $normalizedScope === 'all';
         if (! $isOrgWide) {
-            if (! $user->entity || strtolower(trim((string) $user->entity->name)) !== $normalizedScope) {
+            $userEntityName = strtolower(trim((string) ($user->entity?->name ?? '')));
+            $userEntityShort = strtolower(trim((string) ($user->entity?->short_code ?? '')));
+            $matchesEntity = Entity::sameEntity($user->entity_id, (string) $document->entity_scope)
+                || ($userEntityName !== '' && $userEntityName === $normalizedScope)
+                || ($userEntityShort !== '' && $userEntityShort === $normalizedScope);
+
+            if (! $matchesEntity) {
                 return false;
             }
         }
         if ($document->access_level === 'Departmental') {
-            if (! $document->department_scope || ! $user->department || $document->department_scope !== $user->department->name) {
+            $normalizedDeptScope = strtolower(trim((string) ($document->department_scope ?? '')));
+            $userDeptName = strtolower(trim((string) ($user->department?->name ?? '')));
+            $userDeptCode = strtolower(trim((string) ($user->department?->code ?? '')));
+            if ($normalizedDeptScope === '' || ! $user->department || ($normalizedDeptScope !== $userDeptName && $normalizedDeptScope !== $userDeptCode)) {
                 return false;
             }
         }
@@ -374,17 +384,27 @@ class DocumentController extends Controller
 
         $rawRole = strtoupper(trim((string) $user->role));
         $role = RoleAuthorization::canonical($user->role);
+        if ($role === null || $role === 'VIEWER') {
+            return false;
+        }
 
         if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-            return (string) $employee->entity_id === (string) $user->entity_id;
+            return Entity::sameEntity($employee->entity_id, $user->entity_id);
         }
 
         if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-            return (string) $employee->department_id === (string) $user->department_id;
+            return $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id;
         }
 
-        if (in_array($role, ['EMPLOYEE', 'MANAGER'], true)) {
-            return (string) $employee->id === (string) $user->employee?->id;
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        if ($selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id) {
+            return true;
+        }
+
+        if (RoleAuthorization::isSupervisor($user)) {
+            $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
+
+            return in_array((int) $employee->id, $allowedIds, true);
         }
 
         return false;
@@ -399,17 +419,22 @@ class DocumentController extends Controller
 
         $rawRole = strtoupper(trim((string) $user->role));
         $role = RoleAuthorization::canonical($user->role);
+        if ($role === null || $role === 'VIEWER') {
+            return false;
+        }
 
         if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-            return (string) $employee->entity_id === (string) $user->entity_id;
+            return Entity::sameEntity($employee->entity_id, $user->entity_id);
         }
 
         if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-            return (string) $employee->department_id === (string) $user->department_id;
+            return $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id;
         }
 
         if (in_array($role, ['EMPLOYEE', 'MANAGER'], true)) {
-            return (string) $employee->id === (string) $user->employee?->id;
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+
+            return $selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id;
         }
 
         return false;
@@ -467,27 +492,7 @@ class DocumentController extends Controller
 
     private function canAccessEmployeeDocument(Request $request, Employee $employee, HubDocument $document): bool
     {
-        $user = $request->user();
-        if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            return true;
-        }
-
-        $rawRole = strtoupper(trim((string) $user->role));
-        $role = RoleAuthorization::canonical($user->role);
-
-        if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-            return (string) $employee->entity_id === (string) $user->entity_id;
-        }
-
-        if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-            return (string) $employee->department_id === (string) $user->department_id;
-        }
-
-        if (in_array($role, ['EMPLOYEE', 'MANAGER'], true)) {
-            return (string) $employee->id === (string) $user->employee?->id;
-        }
-
-        return false;
+        return $this->canViewEmployeeDocuments($request, $employee);
     }
 
     private function present(HubDocument $document): array

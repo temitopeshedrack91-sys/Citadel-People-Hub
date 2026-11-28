@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ReceiptText,
   Plus,
@@ -116,8 +116,11 @@ export const ClaimManagementView: React.FC = () => {
     return `₦${num.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+
   // Fetch all claim data
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [cList, eList, tList, empList] = await Promise.allSettled([
@@ -128,26 +131,39 @@ export const ClaimManagementView: React.FC = () => {
       ]);
 
       if (cList.status === 'fulfilled') {
+        setErrorBanner(null);
         const rawClaims = cList.value;
+        const activeUser = currentUserRef.current;
         setClaims(
           baseClaimPerms.canViewAllClaimsTab
             ? rawClaims
-            : rawClaims.filter((c) => isClaimOwnedByUser(currentUser, c))
+            : rawClaims.filter((c) => isClaimOwnedByUser(activeUser, c))
         );
+      } else {
+        setClaims([]);
+        const reason = cList.reason instanceof Error ? cList.reason.message : 'Unable to load claims from the server.';
+        showError(reason);
       }
       if (eList.status === 'fulfilled') setEvents(eList.value);
       if (tList.status === 'fulfilled') setExpenseTypes(tList.value);
       if (empList.status === 'fulfilled') setEmployees(empList.value);
     } catch (err) {
       console.error('Failed to load claim data:', err);
+      showError(err instanceof Error ? err.message : 'Failed to load claim data.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [
+    currentUser?.id,
+    currentUser?.employeeId,
+    currentUser?.staffId,
+    currentUser?.role,
+    baseClaimPerms.canViewAllClaimsTab,
+  ]);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    void loadData();
+  }, [loadData]);
 
   useRealtimeTable('claim_requests', () => {
     void loadData();

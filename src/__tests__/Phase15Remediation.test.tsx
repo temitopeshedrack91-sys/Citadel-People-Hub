@@ -10,10 +10,12 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AuthContext } from '../context/AuthContext';
 import { AttendanceView } from '../components/views/AttendanceView';
 import { TeamNotesView } from '../components/views/TeamNotesView';
+import { AuditLogsView } from '../components/views/AuditLogsView';
 import { getRolePermissions, isManagerUser } from '../utils/rbac';
-import { timesheetRepository } from '../services';
+import { auditRepository, timesheetRepository } from '../services';
 import { createTeamNote, fetchTeamNotes, loadTeamNotes } from '../services/teamNotesStore';
-import type { User, UserRole } from '../types';
+import { LaravelAuditRepository } from '../services/laravelAdapter';
+import type { AuditLogEntry, User, UserRole } from '../types';
 
 function renderWithAuth(ui: React.ReactElement, role: UserRole = 'EMPLOYEE', employeeId = 'emp-1') {
   const user: User = {
@@ -132,6 +134,7 @@ describe('Phase 15 Remediation: Team Notes Persistence & Multi-Row Timesheet Act
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalledTimes(1);
       expect(submitSpy).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('weekly-timesheet-modal')).not.toBeInTheDocument();
     });
 
     const payload = saveSpy.mock.calls[0][0];
@@ -149,4 +152,122 @@ describe('Phase 15 Remediation: Team Notes Persistence & Multi-Row Timesheet Act
 
     expect(screen.queryByTestId('open-timesheet-modal-btn')).not.toBeInTheDocument();
   });
+
+  it('supports cursor-based pagination in AuditLogsView and deduplicates appended entries', async () => {
+    const page1: AuditLogEntry[] = [
+      {
+        id: '100',
+        timestamp: '2026-11-28 09:00',
+        userId: '1',
+        userName: 'Tunde Admin',
+        userRole: 'ADMIN',
+        module: 'Leave Management',
+        action: 'Approve Leave',
+        recordAffectedId: 'leave-10',
+        recordAffectedTitle: 'Bayu Staff Annual Leave',
+        previousValue: 'Pending',
+        newValue: 'Approved',
+        severity: 'Info',
+      },
+    ];
+    const page2: AuditLogEntry[] = [
+      // Overlapping duplicate id '100' plus new older entry '50'
+      page1[0],
+      {
+        id: '50',
+        timestamp: '2026-11-27 14:30',
+        userId: '2',
+        userName: 'Sussan HR',
+        userRole: 'HR_STAFF',
+        module: 'Employee Management',
+        action: 'Update Profile',
+        recordAffectedId: 'emp-4',
+        recordAffectedTitle: 'Chinedu Okafor',
+        previousValue: 'Grade 4',
+        newValue: 'Grade 5',
+        severity: 'Warning',
+      },
+    ];
+
+    const getLogsPageMock = vi
+      .fn()
+      .mockResolvedValueOnce({ data: page1, hasMore: true, nextCursor: 50, limit: 50 })
+      .mockResolvedValueOnce({ data: page2, hasMore: false, nextCursor: null, limit: 50 });
+
+    const repoAny = auditRepository as any;
+    const originalGetLogsPage = repoAny.getLogsPage;
+    repoAny.getLogsPage = getLogsPageMock;
+
+    try {
+      renderWithAuth(<AuditLogsView />, 'ADMIN', 'emp-admin');
+
+      expect(await screen.findByText('Approve Leave')).toBeInTheDocument();
+      const loadMoreBtn = await screen.findByTestId('audit-load-more-btn');
+      fireEvent.click(loadMoreBtn);
+
+      expect(await screen.findByText('Update Profile')).toBeInTheDocument();
+      expect(getLogsPageMock).toHaveBeenNthCalledWith(2, {
+        module: undefined,
+        limit: 50,
+        cursor: 50,
+      });
+      // Deduplicated: 'Approve Leave' should only appear once
+      expect(screen.getAllByText('Approve Leave')).toHaveLength(1);
+      expect(screen.queryByTestId('audit-load-more-btn')).not.toBeInTheDocument();
+    } finally {
+      if (originalGetLogsPage === undefined) {
+        delete repoAny.getLogsPage;
+      } else {
+        repoAny.getLogsPage = originalGetLogsPage;
+      }
+    }
+  });
+
+  it('parses cursor metadata cleanly in LaravelAuditRepository.getLogsPage', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'http://localhost:8000');
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: [
+          {
+            id: '200',
+            timestamp: '2026-11-28 08:00',
+            userId: '1',
+            userName: 'Admin',
+            userRole: 'ADMIN',
+            module: 'Leave Management',
+            action: 'Submit Request',
+            recordAffectedId: '1',
+            recordAffectedTitle: 'Leave #1',
+            severity: 'Info',
+          },
+        ],
+        meta: {
+          limit: 25,
+          has_more: true,
+          next_cursor: 200,
+        },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const repo = new LaravelAuditRepository();
+      const page = await repo.getLogsPage({ module: 'Leave Management', limit: 25, cursor: 250 });
+
+      expect(page.data).toHaveLength(1);
+      expect(page.hasMore).toBe(true);
+      expect(page.nextCursor).toBe(200);
+      expect(page.limit).toBe(25);
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/audit-logs?module=Leave+Management&limit=25&cursor=250'),
+        expect.any(Object)
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
 });
+

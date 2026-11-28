@@ -52,7 +52,8 @@ class LeaveWorkflowService
             ]);
         }
 
-        $isSelf = $user->staff_id !== null && $employee->staff_id === $user->staff_id;
+        $actorEmployee = RoleAuthorization::resolveEmployee($user);
+        $isSelf = $actorEmployee !== null && (int) $actorEmployee->id === (int) $employee->id;
         abort_unless(
             $isSelf || RoleAuthorization::isGlobalHrOrAdmin($user),
             403,
@@ -187,7 +188,11 @@ class LeaveWorkflowService
             AuditLogger::record($request, 'Leave Management', 'Submitted leave request', $record->id, "{$record->leave_type} for {$record->employee_name}", null, $initialStatus);
 
             $this->notifySubmission($record, $routeToManagerFirst ? $supervisor : null);
-            RealtimeEventService::publish('leave_requests', 'INSERT', $record->id, ['status' => $record->status, 'approvalStage' => $record->approval_stage], (int) $user->id);
+            RealtimeEventService::publish('leave_requests', 'INSERT', $record->id, [
+                'employeeId' => $record->employee_id,
+                'status' => $record->status,
+                'approvalStage' => $record->approval_stage,
+            ], (int) $user->id);
             RealtimeEventService::publish('leave_balances', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $user->id);
 
             return $record->fresh(['employee.supervisor']);
@@ -211,10 +216,8 @@ class LeaveWorkflowService
                 'Only open leave requests can be updated.'
             );
 
-            $actorEmployee = $user->staff_id
-                ? $this->employees->findByStaffId($user->staff_id)
-                : null;
-            $isRequester = $user->staff_id !== null && $employee->staff_id === $user->staff_id;
+            $actorEmployee = RoleAuthorization::resolveEmployee($user);
+            $isRequester = $actorEmployee !== null && (int) $actorEmployee->id === (int) $employee->id;
             $isHrOrAdmin = RoleAuthorization::isGlobalHrOrAdmin($user);
             $effectiveManagerId = $record->manager_id !== null && $record->manager_id !== ''
                 ? (string) $record->manager_id
@@ -321,7 +324,12 @@ class LeaveWorkflowService
             );
 
             $this->notifyTransition($record, $employee, $currentStage, $decision);
-            RealtimeEventService::publish('leave_requests', 'UPDATE', $record->id, ['status' => $record->status, 'approvalStage' => $record->approval_stage, 'stoppedAtStage' => $record->stopped_at_stage], (int) $user->id);
+            RealtimeEventService::publish('leave_requests', 'UPDATE', $record->id, [
+                'employeeId' => $record->employee_id,
+                'status' => $record->status,
+                'approvalStage' => $record->approval_stage,
+                'stoppedAtStage' => $record->stopped_at_stage,
+            ], (int) $user->id);
             RealtimeEventService::publish('leave_balances', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $user->id);
 
             return $record->fresh(['employee.supervisor']);
@@ -352,7 +360,10 @@ class LeaveWorkflowService
 
         $this->reconcileLeaveBalance($record, $previousStatus, 'Cancelled', $record->approval_stage);
         AuditLogger::record($request, 'Leave Management', 'Leave request Cancelled', $record->id, "{$record->leave_type} for {$record->employee_name}", $previousStatus, 'Cancelled');
-        RealtimeEventService::publish('leave_requests', 'UPDATE', $record->id, ['status' => 'Cancelled'], (int) $user->id);
+        RealtimeEventService::publish('leave_requests', 'UPDATE', $record->id, [
+            'employeeId' => $record->employee_id,
+            'status' => 'Cancelled',
+        ], (int) $user->id);
         RealtimeEventService::publish('leave_balances', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $user->id);
 
         return $record->fresh(['employee.supervisor']);

@@ -26,6 +26,7 @@ import {
   ITrainingRepository,
   IReportRepository,
   IClaimRepository,
+  CursorPage,
 } from './interfaces';
 import { findEntityById, matchesEntityId } from '../utils/orgHelpers';
 import { calculateYearsOfService } from '../domain/workbook';
@@ -476,6 +477,65 @@ export class MockLeaveRepository implements ILeaveRepository {
     return [...this.refreshFromStorage()];
   }
 
+  async getPage(filter?: {
+    limit?: number;
+    cursor?: number | null;
+    status?: string;
+    search?: string;
+  }): Promise<CursorPage<LeaveRequest>> {
+    await sleep();
+    const limit = Math.max(1, filter?.limit ?? 25);
+    const startIndex = Math.max(0, filter?.cursor ?? 0);
+    const all = [...this.refreshFromStorage()];
+
+    const searchTerm = (filter?.search || '').trim().toLowerCase();
+    const searchFiltered = searchTerm
+      ? all.filter(
+          (r) =>
+            r.employeeName.toLowerCase().includes(searchTerm) ||
+            r.leaveType.toLowerCase().includes(searchTerm) ||
+            (r.departmentName || '').toLowerCase().includes(searchTerm) ||
+            (r.employeeStaffId || '').toLowerCase().includes(searchTerm)
+        )
+      : all;
+
+    const isPending = (s: string) => s === 'Pending' || s === 'Pending Review' || s === 'Submitted';
+    const isMgrStage = (stage?: string | null) =>
+      stage === 'MANAGER' || stage === 'LINE_MANAGER' || stage === 'DEPARTMENT_HEAD' || stage === 'BUSINESS_HEAD';
+
+    const counts: Record<string, number> = {
+      all: searchFiltered.length,
+      pending: searchFiltered.filter((r) => isPending(r.status)).length,
+      manager_stage: searchFiltered.filter((r) => isPending(r.status) && isMgrStage(r.approvalStage)).length,
+      hr_stage: searchFiltered.filter((r) => isPending(r.status) && r.approvalStage === 'HR').length,
+      approved: searchFiltered.filter((r) => r.status === 'Approved').length,
+      rejected: searchFiltered.filter((r) => r.status === 'Rejected').length,
+    };
+
+    const status = filter?.status;
+    const statusFiltered =
+      !status || status === 'all'
+        ? searchFiltered
+        : searchFiltered.filter((r) => {
+            if (status === 'pending') return isPending(r.status);
+            if (status === 'manager_stage') return isPending(r.status) && isMgrStage(r.approvalStage);
+            if (status === 'hr_stage') return isPending(r.status) && r.approvalStage === 'HR';
+            if (status === 'approved') return r.status === 'Approved';
+            if (status === 'rejected') return r.status === 'Rejected';
+            return r.status === status;
+          });
+
+    const slice = statusFiltered.slice(startIndex, startIndex + limit);
+    const hasMore = startIndex + limit < statusFiltered.length;
+    return {
+      data: slice,
+      hasMore,
+      nextCursor: hasMore ? startIndex + limit : null,
+      limit,
+      counts,
+    };
+  }
+
   async getByEmployee(employeeId: string): Promise<LeaveRequest[]> {
     await sleep();
     return this.refreshFromStorage().filter((l) => String(l.employeeId) === String(employeeId));
@@ -717,6 +777,48 @@ export class MockAttendanceRepository implements IAttendanceRepository {
   async getRecentLogs(limit = 20): Promise<AttendanceRecord[]> {
     await sleep();
     return this.attendanceLogs.slice(0, limit);
+  }
+
+  async getRecentLogsPage(filter?: {
+    limit?: number;
+    cursor?: number | null;
+    date?: string;
+    search?: string;
+  }): Promise<CursorPage<AttendanceRecord>> {
+    await sleep();
+    const limit = Math.max(1, filter?.limit ?? 25);
+    const startIndex = Math.max(0, filter?.cursor ?? 0);
+    const term = (filter?.search || '').trim().toLowerCase();
+
+    const searchFiltered = term
+      ? this.attendanceLogs.filter(
+          (r) =>
+            r.employeeName.toLowerCase().includes(term) ||
+            (r.employeeStaffId || '').toLowerCase().includes(term) ||
+            (r.departmentName || '').toLowerCase().includes(term) ||
+            (r.entityName || '').toLowerCase().includes(term) ||
+            (r.status || '').toLowerCase().includes(term)
+        )
+      : [...this.attendanceLogs];
+
+    const availableDates = Array.from(new Set(searchFiltered.map((r) => r.date).filter(Boolean)))
+      .sort()
+      .reverse();
+
+    const dateFiltered =
+      filter?.date && filter.date !== 'all'
+        ? searchFiltered.filter((r) => r.date === filter.date)
+        : searchFiltered;
+
+    const slice = dateFiltered.slice(startIndex, startIndex + limit);
+    const hasMore = startIndex + limit < dateFiltered.length;
+    return {
+      data: slice,
+      hasMore,
+      nextCursor: hasMore ? startIndex + limit : null,
+      limit,
+      availableDates,
+    };
   }
 
   async recordClockIn(
@@ -1932,6 +2034,28 @@ export class MockTimesheetRepository implements ITimesheetRepository {
     if (filter?.employeeId) res = res.filter((t) => t.employeeId === filter.employeeId);
     if (filter?.status) res = res.filter((t) => t.status === filter.status);
     return res;
+  }
+
+  async getTimesheetsPage(filter?: {
+    employeeId?: number;
+    status?: string;
+    limit?: number;
+    cursor?: number | null;
+  }): Promise<CursorPage<Timesheet>> {
+    await sleep();
+    const limit = Math.max(1, filter?.limit ?? 25);
+    const startIndex = Math.max(0, filter?.cursor ?? 0);
+    let res = [...this.timesheets];
+    if (filter?.employeeId) res = res.filter((t) => t.employeeId === filter.employeeId);
+    if (filter?.status) res = res.filter((t) => t.status === filter.status);
+    const slice = res.slice(startIndex, startIndex + limit);
+    const hasMore = startIndex + limit < res.length;
+    return {
+      data: slice,
+      hasMore,
+      nextCursor: hasMore ? startIndex + limit : null,
+      limit,
+    };
   }
 
   async getTimesheet(id: number): Promise<Timesheet> {

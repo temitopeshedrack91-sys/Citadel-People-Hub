@@ -7,6 +7,7 @@ use App\Models\ClaimEvent;
 use App\Models\ClaimExpense;
 use App\Models\ClaimRequest;
 use App\Models\Employee;
+use App\Models\Entity;
 use App\Models\ExpenseType;
 use App\Services\ClaimService;
 use App\Services\RealtimeEventService;
@@ -124,9 +125,24 @@ class ClaimController extends Controller
                     $query->whereRaw('1 = 0');
                 }
             } elseif ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-                $query->whereHas('employee', fn ($eq) => $eq->where('entity_id', $user->entity_id));
+                $entityMatches = Entity::matchingEntityIds($user->entity_id);
+                $query->where(function ($q) use ($entityMatches, $linkedEmp) {
+                    if ($entityMatches !== []) {
+                        $q->whereHas('employee', fn ($eq) => $eq->whereIn('entity_id', $entityMatches));
+                    } else {
+                        $q->whereRaw('1 = 0');
+                    }
+                    if ($linkedEmp) {
+                        $q->orWhere('employee_id', $linkedEmp->id);
+                    }
+                });
             } elseif ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-                $query->whereHas('employee', fn ($eq) => $eq->where('department_id', $user->department_id));
+                $query->where(function ($q) use ($user, $linkedEmp) {
+                    $q->whereHas('employee', fn ($eq) => $eq->where('department_id', $user->department_id));
+                    if ($linkedEmp) {
+                        $q->orWhere('employee_id', $linkedEmp->id);
+                    }
+                });
             } else {
                 $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
                 if ($linkedEmp && ! in_array((int) $linkedEmp->id, $allowedIds, true)) {
@@ -209,7 +225,10 @@ class ClaimController extends Controller
             $claim->status
         );
 
-        RealtimeEventService::publish('claim_requests', 'INSERT', $claim->id, ['status' => $claim->status], (int) $user->id);
+        RealtimeEventService::publish('claim_requests', 'INSERT', $claim->id, [
+            'status' => $claim->status,
+            'employeeId' => $claim->employee_id,
+        ], (int) $user->id);
 
         return response()->json(['data' => $claim], 201);
     }
@@ -244,7 +263,10 @@ class ClaimController extends Controller
             'Added'
         );
 
-        RealtimeEventService::publish('claim_requests', 'UPDATE', $claimRequest->id, ['expenseAdded' => true], (int) $request->user()->id);
+        RealtimeEventService::publish('claim_requests', 'UPDATE', $claimRequest->id, [
+            'expenseAdded' => true,
+            'employeeId' => $claimRequest->employee_id,
+        ], (int) $request->user()->id);
 
         return response()->json(['data' => $claimRequest->fresh(['employee', 'claimEvent', 'expenses.expenseType'])], 201);
     }
@@ -275,7 +297,10 @@ class ClaimController extends Controller
             'Deleted'
         );
 
-        RealtimeEventService::publish('claim_requests', 'UPDATE', $claim->id, ['expenseDeleted' => true], (int) $request->user()->id);
+        RealtimeEventService::publish('claim_requests', 'UPDATE', $claim->id, [
+            'expenseDeleted' => true,
+            'employeeId' => $claim->employee_id,
+        ], (int) $request->user()->id);
 
         return response()->json(['data' => $claim->fresh(['employee', 'claimEvent', 'expenses.expenseType'])]);
     }
@@ -308,7 +333,7 @@ class ClaimController extends Controller
                 403,
                 'Only HR or Admin personnel can mark a claim as paid/settled.'
             );
-            abort_if($isOwner && ! ($canonicalRole === 'ADMIN'), 403, 'You cannot disburse settlement for your own claim.');
+            abort_if($isOwner, 403, 'You cannot disburse settlement for your own claim.');
         } elseif (in_array($action, ['APPROVE', 'REJECT'], true)) {
             $canApprove = $isHrOrAdmin || in_array(strtoupper(trim((string) $user->role)), ['BUSINESS_HEAD', 'DEPARTMENT_HEAD', 'MANAGER'], true);
             abort_unless($canApprove, 403, 'Unauthorized to approve or reject claim requests.');
@@ -355,17 +380,7 @@ class ClaimController extends Controller
 
     private function resolveUserEmployee(\App\Models\User $user): ?Employee
     {
-        if (! empty($user->staff_id)) {
-            $emp = Employee::where('staff_id', $user->staff_id)->first();
-            if ($emp) {
-                return $emp;
-            }
-        }
-        if (! empty($user->email)) {
-            return Employee::whereRaw('LOWER(email) = ?', [strtolower($user->email)])->first();
-        }
-
-        return null;
+        return RoleAuthorization::resolveEmployee($user);
     }
 
     private function authorizeClaimOwnershipOrHr(Request $request, ClaimRequest $claim): void
@@ -395,10 +410,10 @@ class ClaimController extends Controller
 
         $claim->loadMissing('employee');
         $rawRole = strtoupper(trim((string) $user->role));
-        if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null && $claim->employee && (string) $claim->employee->entity_id === (string) $user->entity_id) {
+        if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null && $claim->employee && Entity::sameEntity($claim->employee->entity_id, $user->entity_id)) {
             return;
         }
-        if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null && $claim->employee && (string) $claim->employee->department_id === (string) $user->department_id) {
+        if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null && $claim->employee && $claim->employee->department_id !== null && (int) $claim->employee->department_id === (int) $user->department_id) {
             return;
         }
         $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
