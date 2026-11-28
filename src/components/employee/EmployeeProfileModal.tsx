@@ -206,7 +206,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
     setDocsLoading(true);
     try {
       const docs = await documentRepository.getEmployeeDocuments(employee!.id);
-      setEmployeeDocs(docs);
+      setEmployeeDocs(Array.isArray(docs) ? docs : []);
     } catch (error: any) {
       setDocsError(error?.message || 'Unable to load employee documents.');
     } finally {
@@ -284,11 +284,11 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
         Number.isFinite(numericId) && numericId > 0 ? { employeeId: numericId } : undefined
       );
       setEmpReviews(
-        list.filter(
+        (Array.isArray(list) ? list : []).filter(
           (r) =>
             String(r.employeeId) === String(employee.id) ||
             (employee.staffId && r.employeeStaffId === employee.staffId) ||
-            (r.employeeName && r.employeeName.toLowerCase() === employee.fullName.toLowerCase())
+            (r.employeeName && r.employeeName.toLowerCase() === (employee.fullName || '').toLowerCase())
         )
       );
     } catch {
@@ -310,8 +310,8 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
         leaveRepository.getBalances(String(employee.id)).catch(() => [] as LeaveBalanceRecord[]),
         leaveRepository.getByEmployee(String(employee.id)).catch(() => [] as LeaveRequest[]),
       ]);
-      setEmpLeaveBalances(balData);
-      setEmpLeaveHistory(reqData);
+      setEmpLeaveBalances(Array.isArray(balData) ? balData : []);
+      setEmpLeaveHistory(Array.isArray(reqData) ? reqData : []);
     } catch {
       setEmpLeaveBalances([]);
       setEmpLeaveHistory([]);
@@ -329,27 +329,27 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
     setAttendanceLoading(true);
     try {
       const recent = await attendanceRepository.getRecentLogs(40).catch(() => []);
-      const filteredLogs = recent.filter(
+      const filteredLogs = (Array.isArray(recent) ? recent : []).filter(
         (log) =>
           String(log.employeeId) === String(employee.id) ||
           (employee.staffId &&
             log.employeeStaffId &&
             log.employeeStaffId.toLowerCase() === employee.staffId.toLowerCase()) ||
           (log.employeeName &&
-            log.employeeName.toLowerCase() === employee.fullName.toLowerCase())
+            log.employeeName.toLowerCase() === (employee.fullName || '').toLowerCase())
       );
       setEmpAttendanceLogs(filteredLogs);
 
       if (import.meta.env.PROD && attendanceRepository.getBiometricPunchSnapshot) {
         try {
           const snap = await attendanceRepository.getBiometricPunchSnapshot([employee]);
-          setEmpBioSummaries(snap.summaries);
+          setEmpBioSummaries(Array.isArray(snap?.summaries) ? snap.summaries : []);
         } catch {
           setEmpBioSummaries([]);
         }
       } else {
         const snap = attendanceImportService.getSnapshot([employee]);
-        setEmpBioSummaries(snap.summaries);
+        setEmpBioSummaries(Array.isArray(snap?.summaries) ? snap.summaries : []);
       }
     } catch {
       setEmpAttendanceLogs([]);
@@ -1210,19 +1210,19 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                   <div>
                     <span className="text-[10px] text-slate-400 block">Contact Name</span>
                     <span className="font-semibold text-slate-900 text-sm">
-                      {employee.emergencyContact.name}
+                      {employee.emergencyContact?.name || 'Not provided'}
                     </span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 block">Relationship</span>
                     <span className="font-medium text-slate-800">
-                      {employee.emergencyContact.relationship}
+                      {employee.emergencyContact?.relationship || 'Not provided'}
                     </span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 block">Phone Number</span>
                     <span className="font-mono font-medium text-slate-900">
-                      {employee.emergencyContact.phone}
+                      {employee.emergencyContact?.phone || 'Not provided'}
                     </span>
                   </div>
                 </div>
@@ -1238,7 +1238,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                     <span className="text-[10px] text-slate-400 block">Next of Kin Name</span>
                     <SensitiveField
                       id={`sens-nok-name-${employee!.id}`}
-                      value={employee.nextOfKin.name}
+                      value={employee.nextOfKin?.name}
                       category="nextOfKin"
                       ownerId={employee!.id}
                       ownerStaffId={employee.staffId}
@@ -1247,14 +1247,14 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                   <div>
                     <span className="text-[10px] text-slate-400 block">Relationship</span>
                     <span className="font-medium text-slate-800">
-                      {employee.nextOfKin.relationship}
+                      {employee.nextOfKin?.relationship || 'Not provided'}
                     </span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 block">Contact Phone</span>
                     <SensitiveField
                       id={`sens-nok-phone-${employee!.id}`}
-                      value={employee.nextOfKin.phone}
+                      value={employee.nextOfKin?.phone}
                       category="nextOfKin"
                       ownerId={employee!.id}
                       ownerStaffId={employee.staffId}
@@ -1264,7 +1264,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                     <span className="text-[10px] text-slate-400 block">Residential Address</span>
                     <SensitiveField
                       id={`sens-nok-addr-${employee!.id}`}
-                      value={employee.nextOfKin.address}
+                      value={employee.nextOfKin?.address}
                       category="address"
                       ownerId={employee!.id}
                       ownerStaffId={employee.staffId}
@@ -1285,22 +1285,28 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                 </h3>
 
                 <div className="space-y-2.5 mt-3">
-                  {employee.qualifications.map((q) => (
-                    <div
-                      key={q.id}
-                      className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between"
-                    >
-                      <div>
-                        <p className="font-bold text-slate-900 text-xs sm:text-sm">{q.degree}</p>
-                        <p className="text-slate-600 mt-0.5">
-                          {q.institution} • {q.fieldOfStudy}
-                        </p>
+                  {(employee.qualifications ?? []).length === 0 ? (
+                    <p className="text-slate-400 italic py-2">
+                      No academic qualifications filed on record.
+                    </p>
+                  ) : (
+                    (employee.qualifications ?? []).map((q) => (
+                      <div
+                        key={q.id}
+                        className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between"
+                      >
+                        <div>
+                          <p className="font-bold text-slate-900 text-xs sm:text-sm">{q.degree}</p>
+                          <p className="text-slate-600 mt-0.5">
+                            {q.institution} • {q.fieldOfStudy}
+                          </p>
+                        </div>
+                        <span className="font-mono font-bold text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-200">
+                          {q.yearCompleted}
+                        </span>
                       </div>
-                      <span className="font-mono font-bold text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-200">
-                        {q.yearCompleted}
-                      </span>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
 
@@ -1311,12 +1317,12 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                 </h3>
 
                 <div className="space-y-2.5 mt-3">
-                  {employee.certifications.length === 0 ? (
+                  {(employee.certifications ?? []).length === 0 ? (
                     <p className="text-slate-400 italic py-2">
                       No external professional certifications filed on record.
                     </p>
                   ) : (
-                    employee.certifications.map((c) => (
+                    (employee.certifications ?? []).map((c) => (
                       <div
                         key={c.id}
                         className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 flex items-center justify-between"
@@ -1364,8 +1370,8 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                     <SensitiveField
                       id={`sens-sal-full-${employee!.id}`}
                       value={
-                        employee.bankPayroll.basicSalary
-                          ? `₦${employee.bankPayroll.basicSalary.toLocaleString()} ${employee.bankPayroll.currency}`
+                        employee.bankPayroll?.basicSalary
+                          ? `₦${Number(employee.bankPayroll.basicSalary).toLocaleString()} ${employee.bankPayroll?.currency || 'NGN'}`
                           : undefined
                       }
                       category="salary"
@@ -1379,7 +1385,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                 <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
                   <span className="text-[10px] text-slate-400 block">Salary Grade Level</span>
                   <span className="font-mono font-bold text-slate-900 text-sm mt-1 block">
-                    {employee.bankPayroll.salaryGrade}
+                    {employee.bankPayroll?.salaryGrade || employee.gradeLevel || 'Not assigned'}
                   </span>
                 </div>
 
@@ -1389,7 +1395,11 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                   <div className="mt-1">
                     <SensitiveField
                       id={`sens-bank-full-${employee!.id}`}
-                      value={`${employee.bankPayroll.bankName} - ${employee.bankPayroll.accountNumber}`}
+                      value={
+                        employee.bankPayroll?.bankName || employee.bankPayroll?.accountNumber
+                          ? `${employee.bankPayroll?.bankName || 'Bank'} - ${employee.bankPayroll?.accountNumber || '—'}`
+                          : undefined
+                      }
                       category="bank"
                       ownerId={employee!.id}
                       ownerStaffId={employee.staffId}
@@ -1403,7 +1413,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                   <div className="mt-1">
                     <SensitiveField
                       id={`sens-bvn-full-${employee!.id}`}
-                      value={employee.bankPayroll.bvn}
+                      value={employee.bankPayroll?.bvn}
                       category="bank"
                       ownerId={employee!.id}
                       ownerStaffId={employee.staffId}
@@ -1415,7 +1425,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                 <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
                   <span className="text-[10px] text-slate-400 block">Pension Fund Administrator (PFA)</span>
                   <span className="font-semibold text-slate-900 text-sm mt-1 block">
-                    {employee.pensionHmo.pfaName}
+                    {employee.pensionHmo?.pfaName || 'Not provided'}
                   </span>
                 </div>
 
@@ -1425,7 +1435,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                   <div className="mt-1">
                     <SensitiveField
                       id={`sens-rsa-full-${employee!.id}`}
-                      value={employee.pensionHmo.rsaPin}
+                      value={employee.pensionHmo?.rsaPin}
                       category="pension"
                       ownerId={employee!.id}
                       ownerStaffId={employee.staffId}
@@ -1437,7 +1447,9 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                 <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
                   <span className="text-[10px] text-slate-400 block">HMO Medical Provider & Tier</span>
                   <span className="font-semibold text-slate-900 text-sm mt-1 block">
-                    {employee.pensionHmo.hmoProvider} ({employee.pensionHmo.hmoPlan})
+                    {employee.pensionHmo?.hmoProvider
+                      ? `${employee.pensionHmo.hmoProvider}${employee.pensionHmo?.hmoPlan ? ` (${employee.pensionHmo.hmoPlan})` : ''}`
+                      : 'Not provided'}
                   </span>
                 </div>
 
@@ -1445,7 +1457,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                 <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
                   <span className="text-[10px] text-slate-400 block">HMO Policy Enrollee ID</span>
                   <span className="font-mono font-bold text-slate-800 text-sm mt-1 block">
-                    {employee.pensionHmo.hmoIdNumber}
+                    {employee.pensionHmo?.hmoIdNumber || 'Not provided'}
                   </span>
                 </div>
               </div>
@@ -1807,26 +1819,28 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
 
           {/* TAB 8: ATTENDANCE */}
           {activeTab === 'attendance' && (() => {
+            const safeBioSummaries = Array.isArray(empBioSummaries) ? empBioSummaries : [];
+            const safeAttendanceLogs = Array.isArray(empAttendanceLogs) ? empAttendanceLogs : [];
             const combinedEntries = [
-              ...empBioSummaries.map((s) => ({
+              ...safeBioSummaries.map((s) => ({
                 id: s.id,
-                date: s.date,
+                date: s.date || '',
                 checkIn: s.clockInTime,
                 checkOut: s.clockOutTime,
                 source: 'ZKTeco Biometric',
                 status: classifyDailySummaryStatus(s, employee).dashboardStatus,
               })),
-              ...empAttendanceLogs
-                .filter((log) => !empBioSummaries.some((s) => s.date === log.date))
+              ...safeAttendanceLogs
+                .filter((log) => !safeBioSummaries.some((s) => s.date === log.date))
                 .map((log) => ({
                   id: log.id,
-                  date: log.date,
+                  date: log.date || '',
                   checkIn: log.clockInTime || '—',
                   checkOut: log.clockOutTime || '—',
                   source: log.verificationSource || 'Biometric_ZKTeco',
                   status: log.status,
                 })),
-            ].sort((a, b) => b.date.localeCompare(a.date));
+            ].sort((a, b) => String(b.date).localeCompare(String(a.date)));
 
             const totalLogs = combinedEntries.length;
             const lateLogs = combinedEntries.filter((e) => e.status === 'Late').length;
