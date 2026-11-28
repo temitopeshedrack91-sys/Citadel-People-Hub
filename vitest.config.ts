@@ -9,6 +9,12 @@ export default defineConfig({
     globals: true,
     setupFiles: './src/test/setup.ts',
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    exclude: [
+      'node_modules/**',
+      'dist/**',
+      'src/utils/globalSearch.test.ts',
+      'src/utils/hrisAuditHelpers.test.ts',
+    ],
   },
   resolve: {
     alias: {

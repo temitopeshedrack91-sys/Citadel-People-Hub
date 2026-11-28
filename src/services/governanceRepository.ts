@@ -17,7 +17,7 @@ function shouldUseGovernanceApi(): boolean {
 }
 
 function loadLocal<T>(key: string, fallback: T): T {
-  if (typeof window === 'undefined') return fallback;
+  if (typeof window === 'undefined' || import.meta.env.PROD) return fallback;
   try {
     const raw = window.localStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
@@ -27,7 +27,7 @@ function loadLocal<T>(key: string, fallback: T): T {
 }
 
 function saveLocal<T>(key: string, value: T): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || import.meta.env.PROD) return;
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {

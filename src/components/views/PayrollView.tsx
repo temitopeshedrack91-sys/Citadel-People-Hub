@@ -2364,7 +2364,7 @@ export const PayrollView: React.FC = () => {
           MODAL 5: DETAILED PAYSLIP INSPECTION & PRINT DRAWER
          ========================================================================= */}
       {selectedPayslip && (
-        <div className="citadel-payslip-print-root fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+        <div className="citadel-payslip-print-root fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
           <div className="citadel-payslip-print-card bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-start justify-between border-b border-slate-200 pb-4">
               <div>

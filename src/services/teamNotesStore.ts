@@ -61,7 +61,7 @@ export function isTeamNotesApiEnabled(): boolean {
 
 export function loadTeamNotes(): TeamNoteItem[] {
   if (typeof window === 'undefined') return DEFAULT_CITADEL_TEAM_NOTES;
-  if (import.meta.env.PROD) return [];
+  if (import.meta.env.PROD || isTeamNotesApiEnabled()) return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_CITADEL_TEAM_NOTES;
@@ -73,7 +73,7 @@ export function loadTeamNotes(): TeamNoteItem[] {
 }
 
 export function saveTeamNotes(notes: TeamNoteItem[]): void {
-  if (typeof window === 'undefined' || import.meta.env.PROD) return;
+  if (typeof window === 'undefined' || import.meta.env.PROD || isTeamNotesApiEnabled()) return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
     window.dispatchEvent(new CustomEvent('citadel:team-notes-updated'));

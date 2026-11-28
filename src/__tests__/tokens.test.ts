@@ -13,9 +13,9 @@ describe('Design Tokens System', () => {
     expect(themeTokens.colors.status.success.bg).toBe('#EFF6FF');
     expect(themeTokens.colors.status.success.text).toBe('#174EA6');
 
-    // Premium Gold pending
-    expect(themeTokens.colors.status.warning.bg).toBe('#FAF5EB');
-    expect(themeTokens.colors.status.warning.text).toBe('#B88A24');
+    // Restrained Amber pending
+    expect(themeTokens.colors.status.warning.bg).toBe('#FEF3C7');
+    expect(themeTokens.colors.status.warning.text).toBe('#92400E');
 
     // Charcoal Black rejected/negative
     expect(themeTokens.colors.status.error.bg).toBe('#F5F7FA');

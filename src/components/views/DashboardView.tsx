@@ -55,8 +55,9 @@ import { DepartmentHeadDashboard } from './dashboard/DepartmentHeadDashboard';
 import { BusinessHeadDashboard } from './dashboard/BusinessHeadDashboard';
 import {
   buildNoteAvatars,
+  createTeamNote,
+  fetchTeamNotes,
   loadTeamNotes,
-  saveTeamNotes,
   type TeamNoteItem as TeamNote,
 } from '../../services/teamNotesStore';
 
@@ -142,14 +143,30 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
   const [newNoteDesc, setNewNoteDesc] = useState('');
   const [newNoteCollab, setNewNoteCollab] = useState('Sussan Afuwape, Blessing Okafor');
 
-  // Shared persistent Team Notes synchronized with TeamNotesView
+  // Shared persistent Team Notes synchronized with TeamNotesView & /team-notes API
   const [teamNotes, setTeamNotes] = useState<TeamNote[]>(() => loadTeamNotes());
 
+  const refreshTeamNotes = React.useCallback(async () => {
+    try {
+      const latest = await fetchTeamNotes();
+      setTeamNotes(latest);
+    } catch (err) {
+      console.error('Failed to load team notes:', err);
+    }
+  }, []);
+
   useEffect(() => {
-    const syncNotes = () => setTeamNotes(loadTeamNotes());
+    void refreshTeamNotes();
+    const syncNotes = () => {
+      void refreshTeamNotes();
+    };
     window.addEventListener('citadel:team-notes-updated', syncNotes);
     return () => window.removeEventListener('citadel:team-notes-updated', syncNotes);
-  }, []);
+  }, [refreshTeamNotes]);
+
+  useRealtimeTable('team_notes', () => {
+    void refreshTeamNotes();
+  });
 
   // Load repositories & subscribe to realtime updates
   const loadDashboardData = React.useCallback(async () => {
@@ -419,27 +436,31 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
     showToast('Workforce Executive Summary Report exported successfully (PDF/CSV).');
   };
 
-  const handleAddNoteSubmit = (e: React.FormEvent) => {
+  const handleAddNoteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (currentUser.role === 'VIEWER') {
+      showToast('Read-only accounts cannot publish team notes.');
+      return;
+    }
     if (!newNoteTitle.trim()) return;
 
-    const newNote: TeamNote = {
-      id: `note-${Date.now()}`,
-      title: newNoteTitle.trim(),
-      category: newNoteCategory,
-      description: newNoteDesc.trim() || 'Operational task update.',
-      collaborators: newNoteCollab.trim() ? `Collaborate with ${newNoteCollab.trim()}` : `Posted by ${currentUser.name}`,
-      date: 'Just now',
-      avatars: buildNoteAvatars(currentUser.name, newNoteCollab),
-    };
+    try {
+      const created = await createTeamNote({
+        title: newNoteTitle.trim(),
+        category: newNoteCategory,
+        description: newNoteDesc.trim() || 'Operational task update.',
+        collaborators: newNoteCollab.trim() ? `Collaborate with ${newNoteCollab.trim()}` : `Posted by ${currentUser.name}`,
+        avatars: buildNoteAvatars(currentUser.name, newNoteCollab),
+      });
 
-    const nextNotes = [newNote, ...teamNotes];
-    setTeamNotes(nextNotes);
-    saveTeamNotes(nextNotes);
-    setIsAddNoteModalOpen(false);
-    setNewNoteTitle('');
-    setNewNoteDesc('');
-    showToast('Team note successfully published.');
+      setTeamNotes((prev) => [created, ...prev.filter((n) => n.id !== created.id)]);
+      setIsAddNoteModalOpen(false);
+      setNewNoteTitle('');
+      setNewNoteDesc('');
+      showToast('Team note successfully published.');
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to publish team note.');
+    }
   };
 
   return (

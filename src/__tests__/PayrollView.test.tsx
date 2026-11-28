@@ -11,8 +11,64 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PayrollView } from '../components/views/PayrollView';
 import { Sidebar } from '../components/layout/Sidebar';
-import { AuthProvider } from '../context/AuthContext';
+import { AuthContext } from '../context/AuthContext';
 import { payrollRepository } from '../services';
+import { getRolePermissions, isManagerUser } from '../utils/rbac';
+import type { User, UserRole } from '../types';
+
+function renderWithAuthRole(ui: React.ReactElement, role: UserRole = 'PCCM_SUPER_ADMIN', employeeId = 'emp-1', staffId = 'CGCC-001') {
+  const user: User = {
+    id: employeeId,
+    employeeId,
+    staffId,
+    name: role === 'EMPLOYEE' ? 'Self-Service Staff' : 'Dr. Bukola Adeleke',
+    email: 'staff@citadel.ng',
+    role,
+    entityId: 'entity-cgcc',
+    entityName: 'Citadel Global Community Church (CGCC)',
+    departmentId: 'dept-cgcc-pccm',
+    departmentName: 'People, Culture & Change',
+    jobTitle: role === 'EMPLOYEE' ? 'Operations Officer' : 'Chief People Officer',
+    avatarUrl: '',
+    permissions: role === 'EMPLOYEE' ? ['self_service'] : ['*'],
+  };
+  const permissions = getRolePermissions(role);
+  const isManager = isManagerUser(user);
+
+  return render(
+    <AuthContext.Provider
+      value={{
+        currentUser: user,
+        currentRole: role,
+        currentPersona: {
+          user,
+          badgeLabel: role,
+          description: user.jobTitle,
+        },
+        selectedEntityFilter: 'all',
+        setSelectedEntityFilter: vi.fn(),
+        switchPersona: vi.fn(() => true),
+        backendEnabled: false,
+        isAuthenticated: true,
+        login: vi.fn(),
+        register: vi.fn(),
+        logout: vi.fn(),
+        permissions,
+        canViewSensitiveData: permissions.canViewSensitiveData,
+        canAccessAuditLogs: permissions.canViewAuditLogs,
+        canManageEntities: permissions.canManageEntitiesAndDepts,
+        canApproveLeave: permissions.canApproveLeave || isManager,
+        canManageSettings: permissions.canManageSettings,
+        isReadOnly: permissions.isReadOnly,
+        isManager,
+        refreshUser: vi.fn(),
+        updateProfile: vi.fn(),
+      }}
+    >
+      {ui}
+    </AuthContext.Provider>
+  );
+}
 
 describe('Payroll Domain & Sidebar Integration', () => {
   beforeEach(() => {
@@ -21,15 +77,13 @@ describe('Payroll Domain & Sidebar Integration', () => {
 
   it('renders Payroll in the Sidebar under the MENU section', () => {
     const handleSelectModule = vi.fn();
-    render(
-      <AuthProvider>
-        <Sidebar
-          currentModule="dashboard"
-          onSelectModule={handleSelectModule}
-          isOpenMobile={false}
-          onCloseMobile={vi.fn()}
-        />
-      </AuthProvider>
+    renderWithAuthRole(
+      <Sidebar
+        currentModule="dashboard"
+        onSelectModule={handleSelectModule}
+        isOpenMobile={false}
+        onCloseMobile={vi.fn()}
+      />
     );
 
     // Look for Payroll button in the navigation
@@ -40,12 +94,8 @@ describe('Payroll Domain & Sidebar Integration', () => {
     expect(handleSelectModule).toHaveBeenCalledWith('payroll');
   });
 
-  it('renders PayrollView with overview stats, pay runs table, and tabs', async () => {
-    render(
-      <AuthProvider>
-        <PayrollView />
-      </AuthProvider>
-    );
+  it('renders PayrollView with overview stats, pay runs table, and tabs for HR roles', async () => {
+    renderWithAuthRole(<PayrollView />);
 
     // Header title
     expect(screen.getByText('Payroll & Compensation Management')).toBeDefined();
@@ -75,11 +125,7 @@ describe('Payroll Domain & Sidebar Integration', () => {
   it('opens Pay Run Generation Wizard with Chevron Stepper and steps through', async () => {
     const generateSpy = vi.spyOn(payrollRepository, 'generatePayrollRun');
 
-    render(
-      <AuthProvider>
-        <PayrollView />
-      </AuthProvider>
-    );
+    renderWithAuthRole(<PayrollView />);
 
     // Click "Generate Pay Run" in header
     const generateBtn = screen.getByRole('button', { name: /generate pay run/i });
@@ -117,11 +163,7 @@ describe('Payroll Domain & Sidebar Integration', () => {
   });
 
   it('allows switching to Salary Structures and Loans tabs', async () => {
-    render(
-      <AuthProvider>
-        <PayrollView />
-      </AuthProvider>
-    );
+    renderWithAuthRole(<PayrollView />);
 
     // Switch to Salary Structures tab
     const structuresTab = screen.getByRole('button', { name: /salary structures/i });
@@ -142,11 +184,7 @@ describe('Payroll Domain & Sidebar Integration', () => {
   });
 
   it('renders CGCC Worksheet & Template tab with 40/25/15/10/10 structure and preview', async () => {
-    render(
-      <AuthProvider>
-        <PayrollView />
-      </AuthProvider>
-    );
+    renderWithAuthRole(<PayrollView />);
 
     // Switch to CGCC Worksheet & Template tab
     const worksheetTab = screen.getByRole('button', { name: /cgcc worksheet & template/i });
@@ -171,11 +209,7 @@ describe('Payroll Domain & Sidebar Integration', () => {
   });
 
   it('allows inspecting payslip and viewing earnings breakdown', async () => {
-    render(
-      <AuthProvider>
-        <PayrollView />
-      </AuthProvider>
-    );
+    renderWithAuthRole(<PayrollView />);
 
     // Switch to Payslips tab
     const payslipsTab = screen.getByRole('button', { name: /payslips & history/i });
@@ -194,6 +228,19 @@ describe('Payroll Domain & Sidebar Integration', () => {
       expect(screen.getByText('Statutory & Loan Deductions')).toBeDefined();
       expect(screen.getByText('Net Disbursable Take-Home')).toBeDefined();
     }, { timeout: 4000 });
+  });
+
+  it('scopes EMPLOYEE role strictly to personal Payslips and Loans tabs without admin tabs', async () => {
+    renderWithAuthRole(<PayrollView />, 'EMPLOYEE', 'emp-3', 'CGCC/003');
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /payslips & history/i })).toBeDefined();
+      expect(screen.getByRole('button', { name: /loans & advances/i })).toBeDefined();
+    });
+
+    expect(screen.queryByRole('button', { name: /pay runs & cycles/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /salary structures/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /generate pay run/i })).toBeNull();
   });
 
   describe('LaravelPayrollRepository API Integration', () => {

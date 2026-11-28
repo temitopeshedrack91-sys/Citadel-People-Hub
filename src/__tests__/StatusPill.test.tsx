@@ -4,12 +4,12 @@ import { render, screen } from '@testing-library/react';
 import { StatusPill } from '../components/common/StatusPill';
 
 describe('StatusPill Component', () => {
-  it('renders Pending status pill with gold styling and explicit text', () => {
+  it('renders Pending status pill with restrained amber styling and explicit text', () => {
     render(<StatusPill status="pending" label="Pending" />);
     const pill = screen.getByText('Pending');
     expect(pill).toBeInTheDocument();
-    expect(pill.parentElement).toHaveClass('bg-[#FAF5EB]');
-    expect(pill.parentElement).toHaveClass('text-[#B88A24]');
+    expect(pill.parentElement).toHaveClass('bg-amber-50');
+    expect(pill.parentElement).toHaveClass('text-amber-800');
   });
 
   it('renders Confirmed status pill with royal blue styling and explicit text', () => {

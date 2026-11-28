@@ -301,7 +301,11 @@
     display: none !important;
   }
 
-  body:has(.citadel-payslip-print-root) main > *:not(:has(.citadel-payslip-print-root)) {
+  body:has(.citadel-payslip-print-root) main {
+    padding: 0 !important;
+  }
+
+  body:has(.citadel-payslip-print-root) main *:not(.citadel-payslip-print-root):not(.citadel-payslip-print-root *):not(:has(.citadel-payslip-print-root)) {
     display: none !important;
   }
 
@@ -312,6 +316,8 @@
     backdrop-filter: none !important;
     padding: 0 !important;
     display: block !important;
+    animation: none !important;
+    opacity: 1 !important;
   }
 
   .citadel-payslip-print-card {
@@ -321,5 +327,8 @@
     border: 1px solid #CBD5E1 !important;
     margin: 0 !important;
     page-break-inside: avoid;
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 }

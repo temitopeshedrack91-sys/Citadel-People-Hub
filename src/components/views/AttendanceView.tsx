@@ -120,6 +120,20 @@ export const AttendanceView: React.FC = () => {
     friday.setDate(monday.getDate() + 4);
     return friday.toISOString().split('T')[0];
   });
+
+  const resolvedTimesheetEmployeeId = useMemo(() => {
+    const direct = Number(currentUser.employeeId || currentUser.id);
+    if (Number.isFinite(direct) && direct > 0) return direct;
+    const matched = employees.find(
+      (e) =>
+        (currentUser.staffId && e.staffId === currentUser.staffId) ||
+        (currentUser.email && e.email.toLowerCase() === currentUser.email.toLowerCase())
+    );
+    const fromMatched = Number(matched?.id);
+    if (Number.isFinite(fromMatched) && fromMatched > 0) return fromMatched;
+    const numericSuffix = String(currentUser.employeeId || currentUser.id || '').match(/\d+/)?.[0];
+    return numericSuffix ? Number(numericSuffix) : 1;
+  }, [currentUser.employeeId, currentUser.id, currentUser.staffId, currentUser.email, employees]);
   const [tsRows, setTsRows] = useState<Array<{ date: string; activityName: string; durationHours: number }>>(() => {
     const today = new Date();
     const dayOfWeek = today.getDay() || 7;
@@ -1503,7 +1517,7 @@ export const AttendanceView: React.FC = () => {
                   setTsSubmitting(true);
                   try {
                     await timesheetRepository.saveDraftTimesheet({
-                      employeeId: Number(currentUser.employeeId || currentUser.id || 1),
+                      employeeId: resolvedTimesheetEmployeeId,
                       periodStart: tsPeriodStart,
                       periodEnd: tsPeriodEnd,
                       items: validItems,
@@ -1541,7 +1555,7 @@ export const AttendanceView: React.FC = () => {
                   setTsSubmitting(true);
                   try {
                     const created = await timesheetRepository.saveDraftTimesheet({
-                      employeeId: Number(currentUser.employeeId || currentUser.id || 1),
+                      employeeId: resolvedTimesheetEmployeeId,
                       periodStart: tsPeriodStart,
                       periodEnd: tsPeriodEnd,
                       items: validItems,
