@@ -74,6 +74,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/runs/{run}', [PayrollController::class, 'showRun']);
             Route::post('/runs/{run}/finalize', [PayrollController::class, 'finalizeRun'])->middleware('throttle:payroll');
 
+            Route::get('/payslips', [PayrollController::class, 'payslips']);
             Route::get('/payslips/{item}', [PayrollController::class, 'showPayslip']);
             Route::patch('/payslips/{item}/paid', [PayrollController::class, 'markPayslipPaid'])->middleware('throttle:mutations');
 

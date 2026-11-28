@@ -39,6 +39,12 @@ class LeaveWorkflowService
     public function submit(Request $request, array $data): LeaveRequest
     {
         $user = $request->user();
+        abort_if(
+            RoleAuthorization::canonical($user->role) === 'VIEWER',
+            403,
+            'View-only accounts cannot submit leave requests.'
+        );
+
         $employee = $this->employees->findById($data['employeeId'], ['entity', 'department', 'supervisor']);
         if ($employee === null) {
             throw ValidationException::withMessages([
@@ -75,13 +81,16 @@ class LeaveWorkflowService
             ]);
         }
 
-        if ($this->leaves->hasOverlappingActiveLeave((int) $employee->id, $data['startDate'], $data['endDate'])) {
-            throw ValidationException::withMessages([
-                'startDate' => ['The requested leave period overlaps with an existing leave request.'],
-            ]);
-        }
-
         return DB::transaction(function () use ($request, $user, $employee, $data, $requestedDays) {
+            // Serialize concurrent leave submissions for the same employee to prevent double-booking and balance race conditions
+            Employee::query()->lockForUpdate()->findOrFail($employee->id);
+
+            if ($this->leaves->hasOverlappingActiveLeave((int) $employee->id, $data['startDate'], $data['endDate'])) {
+                throw ValidationException::withMessages([
+                    'startDate' => ['The requested leave period overlaps with an existing leave request.'],
+                ]);
+            }
+
             $category = $this->leaves->findCategoryByName($data['leaveType']);
             if ($category !== null) {
                 $year = (int) date('Y', strtotime($data['startDate']));
@@ -110,6 +119,16 @@ class LeaveWorkflowService
                     ]);
                 }
                 $supervisor = $this->employees->findById((int) $requestedManagerId);
+                if ($supervisor === null) {
+                    throw ValidationException::withMessages([
+                        'managerId' => ['The selected reviewing manager could not be found.'],
+                    ]);
+                }
+                if (! $this->isEligibleSupervisor($supervisor, $employee)) {
+                    throw ValidationException::withMessages([
+                        'managerId' => ['The selected staff member does not hold supervisory or management approval authority.'],
+                    ]);
+                }
             } else {
                 $supervisor = $employee->manager_id !== null && is_numeric($employee->manager_id)
                     ? $this->employees->findById((int) $employee->manager_id)
@@ -438,5 +457,39 @@ class LeaveWorkflowService
             ]);
         }
         RealtimeEventService::publish('notifications', 'INSERT');
+    }
+
+    /**
+     * Verify that an explicitly chosen Stage 1 reviewing manager holds supervisory/management authority
+     * (assigned supervisor, linked Manager/Head/HR/Admin account, supervises staff, or leadership title).
+     */
+    private function isEligibleSupervisor(Employee $candidate, Employee $requester): bool
+    {
+        if ((string) $requester->manager_id !== '' && (string) $requester->manager_id === (string) $candidate->id) {
+            return true;
+        }
+
+        if (! empty($candidate->staff_id)) {
+            $linkedUser = User::query()->where('staff_id', $candidate->staff_id)->first();
+            if ($linkedUser !== null) {
+                $canonical = RoleAuthorization::canonical($linkedUser->role);
+                if (in_array($canonical, ['ADMIN', 'HR_STAFF', 'MANAGER'], true)) {
+                    return true;
+                }
+            }
+        }
+
+        if (Employee::query()->where('manager_id', (string) $candidate->id)->exists()) {
+            return true;
+        }
+
+        $title = strtolower((string) ($candidate->job_title ?? ''));
+        foreach (['head', 'manager', 'director', 'lead', 'supervisor', 'pastor', 'coordinator', 'chief', 'vp', 'executive', 'hr', 'pccm'] as $keyword) {
+            if (str_contains($title, $keyword)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

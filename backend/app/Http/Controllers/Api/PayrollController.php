@@ -335,6 +335,48 @@ class PayrollController extends Controller
     }
 
     /**
+     * List payslips visible to the authenticated user.
+     *
+     * GET /api/v1/payroll/payslips
+     * HR/Admin can view all payslips (with optional employee_id or payroll_run_id filters).
+     * Non-HR employees receive strictly their own payslips only.
+     */
+    public function payslips(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $isHR = RoleAuthorization::isGlobalHrOrAdmin($user);
+
+        $query = PayrollItem::query()
+            ->with([
+                'payrollRun',
+                'employee:id,staff_id,full_name,job_title,entity_id,department_id',
+                'employee.entity:id,name',
+                'employee.department:id,name',
+                'deductions',
+            ])
+            ->orderByDesc('created_at');
+
+        if ($isHR) {
+            if ($request->filled('employee_id')) {
+                $query->where('employee_id', $request->input('employee_id'));
+            }
+            if ($request->filled('payroll_run_id')) {
+                $query->where('payroll_run_id', $request->input('payroll_run_id'));
+            }
+        } else {
+            $employee = $this->resolveUserEmployee($user);
+            if (! $employee) {
+                return response()->json(['data' => []]);
+            }
+            $query->where('employee_id', $employee->id);
+        }
+
+        $items = $request->boolean('paginate') ? $query->paginate(50) : $query->limit(200)->get();
+
+        return response()->json(['data' => $items]);
+    }
+
+    /**
      * Retrieve official payslip details for an itemized employee pay record.
      *
      * GET /api/v1/payroll/payslips/{item}
@@ -346,7 +388,7 @@ class PayrollController extends Controller
         $isHR = RoleAuthorization::isGlobalHrOrAdmin($user);
 
         if (! $isHR) {
-            $employee = Employee::query()->where('staff_id', $user->staff_id)->first();
+            $employee = $this->resolveUserEmployee($user);
             abort_unless($employee && (int) $employee->id === (int) $item->employee_id, 403, 'Unauthorized access to payslip.');
         }
 
@@ -359,6 +401,21 @@ class PayrollController extends Controller
         ]);
 
         return response()->json(['data' => $item]);
+    }
+
+    private function resolveUserEmployee(\App\Models\User $user): ?Employee
+    {
+        if (! empty($user->staff_id)) {
+            $byStaff = Employee::query()->where('staff_id', $user->staff_id)->first();
+            if ($byStaff) {
+                return $byStaff;
+            }
+        }
+        if (! empty($user->email)) {
+            return Employee::query()->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->first();
+        }
+
+        return null;
     }
 
     /**
@@ -378,7 +435,10 @@ class PayrollController extends Controller
         try {
             $paidItem = $this->payrollService->markItemPaid($item, $validated['payment_reference'] ?? $validated['payment_method'] ?? null);
             AuditLogger::record($request, 'Payroll', 'Marked payslip as paid', $paidItem->id, "Employee {$paidItem->employee_id}", 'pending', 'paid');
-            RealtimeEventService::publish('payroll_items', 'UPDATE', $paidItem->id, ['status' => 'paid'], (int) $request->user()->id);
+            RealtimeEventService::publish('payroll_items', 'UPDATE', $paidItem->id, [
+                'status' => 'paid',
+                'employeeId' => $paidItem->employee_id,
+            ], (int) $request->user()->id);
 
             return response()->json(['data' => $paidItem, 'message' => 'Payment reference recorded and payslip marked as paid.']);
         } catch (RuntimeException $e) {
@@ -403,7 +463,7 @@ class PayrollController extends Controller
 
         $query = EmployeeLoan::query()->with(['employee:id,staff_id,full_name', 'installments']);
         if (! $isHR) {
-            $employee = Employee::query()->where('staff_id', $user->staff_id)->first();
+            $employee = $this->resolveUserEmployee($user);
             $query->where('employee_id', $employee?->id ?? 0);
         }
 
@@ -449,7 +509,10 @@ class PayrollController extends Controller
 
         $loan = $this->payrollService->saveLoan($validated);
         AuditLogger::record($request, 'Payroll', 'Created employee loan', $loan->id, $loan->loan_reference, null, 'Active');
-        RealtimeEventService::publish('employee_loans', 'INSERT', $loan->id, ['status' => $loan->status], (int) $request->user()->id);
+        RealtimeEventService::publish('employee_loans', 'INSERT', $loan->id, [
+            'status' => $loan->status,
+            'employeeId' => $loan->employee_id,
+        ], (int) $request->user()->id);
 
         return response()->json(['data' => $loan->load('installments')], 201);
     }
@@ -471,7 +534,10 @@ class PayrollController extends Controller
         try {
             $approved = $this->payrollService->approveLoan($loan, $validated['step'], (int) $request->user()->id, $validated['remarks'] ?? null);
             AuditLogger::record($request, 'Payroll', "Approved loan ({$validated['step']})", $approved->id, $approved->loan_reference, null, $approved->status);
-            RealtimeEventService::publish('employee_loans', 'UPDATE', $approved->id, ['status' => $approved->status], (int) $request->user()->id);
+            RealtimeEventService::publish('employee_loans', 'UPDATE', $approved->id, [
+                'status' => $approved->status,
+                'employeeId' => $approved->employee_id,
+            ], (int) $request->user()->id);
 
             return response()->json(['data' => $approved]);
         } catch (InvalidArgumentException $e) {

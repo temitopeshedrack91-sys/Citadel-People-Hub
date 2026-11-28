@@ -334,11 +334,25 @@ class DocumentController extends Controller
         if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
             return true;
         }
+        // Individual employee compliance documents must strictly follow employee-document ownership/scoping
+        if ($document->employee_id !== null) {
+            $employee = $document->employee ?? Employee::query()->find($document->employee_id);
+            if (! $employee) {
+                return false;
+            }
+
+            return $this->canViewEmployeeDocuments($request, $employee);
+        }
         if ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
             return false;
         }
-        if ($document->entity_scope && $document->entity_scope !== 'All Citadel Entities') {
-            if (! $user->entity || $document->entity_scope !== $user->entity->name) {
+        $normalizedScope = strtolower(trim((string) ($document->entity_scope ?? '')));
+        $isOrgWide = $normalizedScope === ''
+            || $normalizedScope === 'all citadel entities'
+            || $normalizedScope === 'all entities'
+            || $normalizedScope === 'all';
+        if (! $isOrgWide) {
+            if (! $user->entity || strtolower(trim((string) $user->entity->name)) !== $normalizedScope) {
                 return false;
             }
         }

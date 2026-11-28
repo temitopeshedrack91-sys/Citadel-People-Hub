@@ -768,6 +768,14 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     return mapPayrollRun(res);
   }
 
+  async getPayslips(filter?: { employee_id?: string; payroll_run_id?: string }): Promise<PayrollItem[]> {
+    const params = new URLSearchParams();
+    if (filter?.employee_id) params.set('employee_id', filter.employee_id);
+    if (filter?.payroll_run_id) params.set('payroll_run_id', filter.payroll_run_id);
+    const res = await requestLaravelData(`/payroll/payslips${params.size ? `?${params}` : ''}`);
+    return extractArray<any>(res).map(mapPayrollItem);
+  }
+
   async getPayslip(id: string): Promise<PayrollItem> {
     const res = await requestLaravelData(`/payroll/payslips/${encodeURIComponent(id)}`);
     return mapPayrollItem(res);

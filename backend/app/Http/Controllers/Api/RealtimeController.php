@@ -3,7 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Employee;
 use App\Models\RealtimeEvent;
+use App\Models\User;
+use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Laravel\Sanctum\PersonalAccessToken;
@@ -11,10 +14,21 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Exposes incremental domain change events and Server-Sent Events (SSE)
- * for real-time frontend synchronization.
+ * for real-time frontend synchronization with strict per-user RBAC filtering.
  */
 class RealtimeController extends Controller
 {
+    /** Tables restricted strictly to global HR / Admin users. */
+    private const HR_ONLY_TABLES = [
+        'salary_templates',
+        'payroll_runs',
+        'audit_logs',
+        'recruitment_vacancies',
+        'recruitment_candidates',
+        'job_vacancies',
+        'candidates',
+    ];
+
     /**
      * Fetch events recorded after a given sequence ID.
      *
@@ -22,6 +36,9 @@ class RealtimeController extends Controller
      */
     public function events(Request $request): JsonResponse
     {
+        $user = $request->user();
+        abort_unless($user !== null, 401, 'Unauthenticated.');
+
         $latestId = (int) (RealtimeEvent::query()->max('id') ?? 0);
 
         if (! $request->has('since')) {
@@ -34,20 +51,16 @@ class RealtimeController extends Controller
         }
 
         $since = max(0, (int) $request->input('since', 0));
+        $scope = $this->resolveUserScope($user);
 
         $events = RealtimeEvent::query()
             ->where('id', '>', $since)
             ->orderBy('id')
             ->limit(100)
             ->get()
-            ->map(fn (RealtimeEvent $ev) => [
-                'id' => (int) $ev->id,
-                'table' => $ev->table_name,
-                'eventType' => $ev->event_type,
-                'recordId' => $ev->record_id,
-                'payload' => $ev->payload ?? [],
-                'createdAt' => $ev->created_at?->toISOString(),
-            ]);
+            ->filter(fn (RealtimeEvent $ev) => $this->canReceiveEvent($user, $ev, $scope))
+            ->values()
+            ->map(fn (RealtimeEvent $ev) => $this->formatEventForUser($ev, $scope['isHr']));
 
         return response()->json([
             'data' => [
@@ -72,8 +85,9 @@ class RealtimeController extends Controller
                 $user = $accessToken->tokenable;
             }
         }
-        abort_unless($user !== null, 401, 'Unauthenticated.');
+        abort_unless($user instanceof User, 401, 'Unauthenticated.');
 
+        $scope = $this->resolveUserScope($user);
         $lastEventHeader = $request->header('Last-Event-ID');
         $defaultLatest = (int) (RealtimeEvent::query()->max('id') ?? 0);
         $since = $lastEventHeader !== null && is_numeric($lastEventHeader)
@@ -85,7 +99,7 @@ class RealtimeController extends Controller
         $isSingleWorkerCliServer = PHP_SAPI === 'cli-server' && $cliWorkers < 2;
         $maxSeconds = ($request->boolean('once') || $isSingleWorkerCliServer) ? 0 : 25;
 
-        return response()->stream(function () use ($since, $maxSeconds) {
+        return response()->stream(function () use ($since, $maxSeconds, $user, $scope) {
             $cursor = $since;
             $started = time();
 
@@ -109,14 +123,10 @@ class RealtimeController extends Controller
 
                 foreach ($events as $ev) {
                     $cursor = (int) $ev->id;
-                    $payload = json_encode([
-                        'id' => $cursor,
-                        'table' => $ev->table_name,
-                        'eventType' => $ev->event_type,
-                        'recordId' => $ev->record_id,
-                        'payload' => $ev->payload ?? [],
-                        'createdAt' => $ev->created_at?->toISOString(),
-                    ]);
+                    if (! $this->canReceiveEvent($user, $ev, $scope)) {
+                        continue;
+                    }
+                    $payload = json_encode($this->formatEventForUser($ev, $scope['isHr']));
                     echo "id: {$cursor}\nevent: change\ndata: {$payload}\n\n";
                 }
 
@@ -141,5 +151,88 @@ class RealtimeController extends Controller
             'Cache-Control' => 'no-cache, no-store, must-revalidate',
             'X-Accel-Buffering' => 'no',
         ]);
+    }
+
+    /**
+     * @return array{isHr: bool, isViewer: bool, selfEmployeeId: int|null, allowedEmployeeIds: array<int, int>|null}
+     */
+    private function resolveUserScope(User $user): array
+    {
+        $isHr = RoleAuthorization::isGlobalHrOrAdmin($user);
+        $isViewer = RoleAuthorization::canonical($user->role) === 'VIEWER';
+        $selfEmployee = null;
+        if (! empty($user->staff_id)) {
+            $selfEmployee = Employee::query()->where('staff_id', $user->staff_id)->first();
+        }
+        $allowedEmployeeIds = $isHr ? null : RoleAuthorization::visibleLeaveEmployeeIds($user);
+
+        return [
+            'isHr' => $isHr,
+            'isViewer' => $isViewer,
+            'selfEmployeeId' => $selfEmployee ? (int) $selfEmployee->id : null,
+            'allowedEmployeeIds' => $allowedEmployeeIds,
+        ];
+    }
+
+    /**
+     * @param  array{isHr: bool, isViewer: bool, selfEmployeeId: int|null, allowedEmployeeIds: array<int, int>|null}  $scope
+     */
+    private function canReceiveEvent(User $user, RealtimeEvent $ev, array $scope): bool
+    {
+        if ($scope['isHr']) {
+            return true;
+        }
+
+        $table = (string) $ev->table_name;
+        if (in_array($table, self::HR_ONLY_TABLES, true)) {
+            return false;
+        }
+
+        $payload = is_array($ev->payload) ? $ev->payload : [];
+
+        if ($table === 'notifications') {
+            if ($ev->record_id === null || $ev->record_id === '') {
+                return true;
+            }
+
+            return (string) $ev->record_id === (string) $user->id;
+        }
+
+        if ($scope['isViewer'] && in_array($table, ['leave_requests', 'leave_balances', 'claim_requests', 'offboarding_requests', 'payroll_items', 'employee_loans'], true)) {
+            return false;
+        }
+
+        $targetEmployeeId = $payload['employeeId'] ?? $payload['employee_id'] ?? null;
+        if ($targetEmployeeId !== null && $targetEmployeeId !== '') {
+            if ($table === 'payroll_items' || $table === 'employee_loans') {
+                return $scope['selfEmployeeId'] !== null && (int) $targetEmployeeId === $scope['selfEmployeeId'];
+            }
+            if ($scope['allowedEmployeeIds'] !== null) {
+                return in_array((int) $targetEmployeeId, $scope['allowedEmployeeIds'], true);
+            }
+        }
+
+        if ($table === 'leave_balances' && $ev->record_id !== null && is_numeric($ev->record_id)) {
+            return $scope['allowedEmployeeIds'] !== null
+                && in_array((int) $ev->record_id, $scope['allowedEmployeeIds'], true);
+        }
+
+        return true;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatEventForUser(RealtimeEvent $ev, bool $isHr): array
+    {
+        return [
+            'id' => (int) $ev->id,
+            'table' => $ev->table_name,
+            'eventType' => $ev->event_type,
+            'recordId' => $isHr ? $ev->record_id : null,
+            // Non-HR clients only receive a minimal change signal so private HR/payroll metadata is never broadcast.
+            'payload' => $isHr ? ($ev->payload ?? []) : ['updated' => true],
+            'createdAt' => $ev->created_at?->toISOString(),
+        ];
     }
 }

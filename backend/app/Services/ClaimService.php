@@ -25,8 +25,23 @@ class ClaimService
             $claimEvent = ClaimEvent::findOrFail($payload['claim_event_id']);
 
             $year = Carbon::now()->year;
-            $count = ClaimRequest::whereYear('created_at', $year)->count() + 1;
-            $claimNumber = sprintf('CLM-%d-%04d', $year, $count);
+            $prefix = sprintf('CLM-%d-', $year);
+            $latestNumber = ClaimRequest::query()
+                ->where('claim_number', 'like', $prefix.'%')
+                ->lockForUpdate()
+                ->orderByDesc('claim_number')
+                ->value('claim_number');
+
+            $nextSeq = 1;
+            if (is_string($latestNumber) && preg_match('/^CLM-\d{4}-(\d+)$/', $latestNumber, $matches)) {
+                $nextSeq = ((int) $matches[1]) + 1;
+            }
+
+            $claimNumber = sprintf('%s%04d', $prefix, $nextSeq);
+            while (ClaimRequest::query()->where('claim_number', $claimNumber)->exists()) {
+                $nextSeq++;
+                $claimNumber = sprintf('%s%04d', $prefix, $nextSeq);
+            }
 
             $initialStatus = strtoupper($payload['status'] ?? ClaimRequest::STATUS_INITIATED);
             if (! in_array($initialStatus, [ClaimRequest::STATUS_INITIATED, ClaimRequest::STATUS_SUBMITTED], true)) {

@@ -178,6 +178,7 @@ export interface IPayrollRepository {
   finalizePayrollRun(id: string): Promise<PayrollRun>;
 
   // Payslips
+  getPayslips(filter?: { employee_id?: string; payroll_run_id?: string }): Promise<PayrollItem[]>;
   getPayslip(id: string): Promise<PayrollItem>;
   markPayslipPaid(id: string, paymentMethod?: string): Promise<PayrollItem>;
 

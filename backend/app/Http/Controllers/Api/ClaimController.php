@@ -111,15 +111,32 @@ class ClaimController extends Controller
             ->with(['employee', 'claimEvent', 'expenses.expenseType', 'approver', 'payer'])
             ->orderByDesc('created_at');
 
-        // RBAC Scoping: Employees see only their own claims unless elevated
-        if ($canonicalRole === 'EMPLOYEE') {
-            $linkedEmp = Employee::where('staff_id', $user->staff_id)->first();
-            if ($linkedEmp) {
-                $query->where('employee_id', $linkedEmp->id);
+        $rawRole = strtoupper(trim((string) $user->role));
+
+        // RBAC Scoping: HR/Admin see all; Business Head sees entity; Dept Head sees dept; Manager sees team+own; Employee/Viewer see own only
+        if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $linkedEmp = $this->resolveUserEmployee($user);
+
+            if ($canonicalRole === 'VIEWER' || $canonicalRole === 'EMPLOYEE') {
+                if ($linkedEmp) {
+                    $query->where('employee_id', $linkedEmp->id);
+                } else {
+                    $query->whereRaw('1 = 0');
+                }
+            } elseif ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
+                $query->whereHas('employee', fn ($eq) => $eq->where('entity_id', $user->entity_id));
+            } elseif ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
+                $query->whereHas('employee', fn ($eq) => $eq->where('department_id', $user->department_id));
             } else {
-                $query->whereRaw('1 = 0');
+                $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
+                if ($linkedEmp && ! in_array((int) $linkedEmp->id, $allowedIds, true)) {
+                    $allowedIds[] = (int) $linkedEmp->id;
+                }
+                $allowedIds === [] ? $query->whereRaw('1 = 0') : $query->whereIn('employee_id', $allowedIds);
             }
-        } elseif ($request->filled('employee_id')) {
+        }
+
+        if ($request->filled('employee_id')) {
             $query->where('employee_id', $request->input('employee_id'));
         }
 
@@ -156,9 +173,10 @@ class ClaimController extends Controller
     {
         $user = $request->user();
         $canonicalRole = RoleAuthorization::canonical($user->role);
+        abort_if($canonicalRole === 'VIEWER', 403, 'View-only accounts cannot create claim requests.');
 
         $validated = $request->validate([
-            'employee_id' => ['sometimes', 'nullable', 'integer'],
+            'employee_id' => ['sometimes', 'nullable', 'integer', 'exists:employees,id'],
             'claim_event_id' => ['required', 'integer', 'exists:claim_events,id'],
             'currency' => ['sometimes', 'string', 'max:10'],
             'description' => ['nullable', 'string', 'max:2000'],
@@ -172,9 +190,10 @@ class ClaimController extends Controller
             'expenses.*.receipt_url' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        // Auto-resolve employee_id if not supplied or if current user is an employee
-        if (empty($validated['employee_id']) || $canonicalRole === 'EMPLOYEE') {
-            $emp = Employee::where('staff_id', $user->staff_id)->firstOrFail();
+        // Only HR/Admin may file claims on behalf of another employee; all other roles file strictly for themselves
+        if (empty($validated['employee_id']) || ! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $emp = $this->resolveUserEmployee($user);
+            abort_unless($emp !== null, 422, 'Your user account is not linked to an employee profile.');
             $validated['employee_id'] = $emp->id;
         }
 
@@ -197,7 +216,8 @@ class ClaimController extends Controller
 
     public function addExpense(Request $request, ClaimRequest $claimRequest): JsonResponse
     {
-        $this->authorizeClaimAccess($request, $claimRequest);
+        abort_if(RoleAuthorization::canonical($request->user()->role) === 'VIEWER', 403, 'View-only accounts cannot modify claims.');
+        $this->authorizeClaimOwnershipOrHr($request, $claimRequest);
 
         $validated = $request->validate([
             'expense_type_id' => ['required', 'integer', 'exists:expense_types,id'],
@@ -235,8 +255,9 @@ class ClaimController extends Controller
             ? $second
             : ($first instanceof ClaimExpense ? $first : ClaimExpense::findOrFail($second ?? $first));
 
+        abort_if(RoleAuthorization::canonical($request->user()->role) === 'VIEWER', 403, 'View-only accounts cannot modify claims.');
         $claim = $claimExpense->claimRequest;
-        $this->authorizeClaimAccess($request, $claim);
+        $this->authorizeClaimOwnershipOrHr($request, $claim);
 
         try {
             $this->claimService->removeExpenseItem($claimExpense);
@@ -269,15 +290,32 @@ class ClaimController extends Controller
         $action = strtoupper($validated['action']);
         $user = $request->user();
         $canonicalRole = RoleAuthorization::canonical($user->role);
+        abort_if($canonicalRole === 'VIEWER', 403, 'View-only accounts cannot perform claim workflow actions.');
 
-        // Authorization checks on specific actions
-        if (in_array($action, ['APPROVE', 'REJECT', 'PAY'], true)) {
+        $linkedEmp = $this->resolveUserEmployee($user);
+        $isOwner = $linkedEmp !== null && (int) $claimRequest->employee_id === (int) $linkedEmp->id;
+        $isHrOrAdmin = RoleAuthorization::isGlobalHrOrAdmin($user);
+
+        if (in_array($action, ['SUBMIT', 'CANCEL'], true)) {
             abort_unless(
-                in_array($canonicalRole, ['ADMIN', 'HR_STAFF'], true) ||
-                in_array($user->role, ['BUSINESS_HEAD', 'DEPARTMENT_HEAD', 'PCCM_SUPER_ADMIN'], true),
+                $isOwner || $isHrOrAdmin,
                 403,
-                'Unauthorized to approve, reject, or pay claim requests.'
+                'Only the claimant or HR/Admin can submit or cancel this claim request.'
             );
+        } elseif ($action === 'PAY') {
+            abort_unless(
+                $isHrOrAdmin,
+                403,
+                'Only HR or Admin personnel can mark a claim as paid/settled.'
+            );
+            abort_if($isOwner && ! ($canonicalRole === 'ADMIN'), 403, 'You cannot disburse settlement for your own claim.');
+        } elseif (in_array($action, ['APPROVE', 'REJECT'], true)) {
+            $canApprove = $isHrOrAdmin || in_array(strtoupper(trim((string) $user->role)), ['BUSINESS_HEAD', 'DEPARTMENT_HEAD', 'MANAGER'], true);
+            abort_unless($canApprove, 403, 'Unauthorized to approve or reject claim requests.');
+            abort_if($isOwner, 403, 'You cannot approve or reject your own claim request.');
+            if (! $isHrOrAdmin) {
+                $this->authorizeClaimAccess($request, $claimRequest);
+            }
         }
 
         $prevStatus = $claimRequest->status;
@@ -298,7 +336,10 @@ class ClaimController extends Controller
             $updated->status
         );
 
-        RealtimeEventService::publish('claim_requests', 'UPDATE', $updated->id, ['status' => $updated->status], (int) $user->id);
+        RealtimeEventService::publish('claim_requests', 'UPDATE', $updated->id, [
+            'status' => $updated->status,
+            'employeeId' => $updated->employee_id,
+        ], (int) $user->id);
 
         return response()->json(['data' => $updated]);
     }
@@ -312,17 +353,56 @@ class ClaimController extends Controller
         abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Unauthorized.');
     }
 
+    private function resolveUserEmployee(\App\Models\User $user): ?Employee
+    {
+        if (! empty($user->staff_id)) {
+            $emp = Employee::where('staff_id', $user->staff_id)->first();
+            if ($emp) {
+                return $emp;
+            }
+        }
+        if (! empty($user->email)) {
+            return Employee::whereRaw('LOWER(email) = ?', [strtolower($user->email)])->first();
+        }
+
+        return null;
+    }
+
+    private function authorizeClaimOwnershipOrHr(Request $request, ClaimRequest $claim): void
+    {
+        $user = $request->user();
+        if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            return;
+        }
+        $linkedEmp = $this->resolveUserEmployee($user);
+        if ($linkedEmp && (int) $claim->employee_id === (int) $linkedEmp->id) {
+            return;
+        }
+        abort(403, 'Only the claim owner or HR/Admin can modify this claim.');
+    }
+
     private function authorizeClaimAccess(Request $request, ClaimRequest $claim): void
     {
         $user = $request->user();
-        $canonical = RoleAuthorization::canonical($user->role);
-
-        if (in_array($canonical, ['ADMIN', 'HR_STAFF'], true)) {
+        if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
             return;
         }
 
-        $linkedEmp = Employee::where('staff_id', $user->staff_id)->first();
-        if ($linkedEmp && $claim->employee_id === $linkedEmp->id) {
+        $linkedEmp = $this->resolveUserEmployee($user);
+        if ($linkedEmp && (int) $claim->employee_id === (int) $linkedEmp->id) {
+            return;
+        }
+
+        $claim->loadMissing('employee');
+        $rawRole = strtoupper(trim((string) $user->role));
+        if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null && $claim->employee && (string) $claim->employee->entity_id === (string) $user->entity_id) {
+            return;
+        }
+        if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null && $claim->employee && (string) $claim->employee->department_id === (string) $user->department_id) {
+            return;
+        }
+        $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
+        if (in_array((int) $claim->employee_id, $allowedIds, true)) {
             return;
         }
 

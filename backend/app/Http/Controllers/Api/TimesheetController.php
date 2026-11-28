@@ -27,8 +27,13 @@ class TimesheetController extends Controller
         $role = RoleAuthorization::canonical($user->role);
         abort_unless(in_array($role, ['ADMIN', 'HR_STAFF', 'MANAGER', 'EMPLOYEE'], true), 403, 'Unauthorized.');
 
+        $rawRole = strtoupper(trim((string) $user->role));
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            if ($role === 'MANAGER') {
+            if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
+                $query->whereIn('employee_id', Employee::query()->select('id')->where('department_id', $user->department_id));
+            } elseif ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
+                $query->whereIn('employee_id', Employee::query()->select('id')->where('entity_id', $user->entity_id));
+            } elseif ($role === 'MANAGER') {
                 $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
                 $allowedIds === [] ? $query->whereRaw('1 = 0') : $query->whereIn('employee_id', $allowedIds);
             } elseif ($role === 'EMPLOYEE') {
@@ -37,10 +42,6 @@ class TimesheetController extends Controller
                     return response()->json(['data' => []]);
                 }
                 $query->where('employee_id', $employee->id);
-            } elseif (strtoupper(trim($user->role)) === 'DEPARTMENT_HEAD') {
-                $query->whereIn('employee_id', Employee::query()->select('id')->where('department_id', $user->department_id));
-            } elseif (strtoupper(trim($user->role)) === 'BUSINESS_HEAD') {
-                $query->whereIn('employee_id', Employee::query()->select('id')->where('entity_id', $user->entity_id));
             }
         }
 
@@ -135,7 +136,8 @@ class TimesheetController extends Controller
 
     public function submit(Request $request, Timesheet $timesheet): JsonResponse
     {
-        $this->ensureCanAccessTimesheet($request, $timesheet);
+        $employee = Employee::query()->findOrFail($timesheet->employee_id);
+        $this->ensureCanModifyEmployeeTimesheet($request, $employee);
         abort_unless(in_array($timesheet->status, ['DRAFT', 'REJECTED'], true), 409, 'Only Draft or Rejected timesheets can be submitted.');
 
         $timesheet = DB::transaction(function () use ($request, $timesheet) {
@@ -221,7 +223,8 @@ class TimesheetController extends Controller
 
     public function reset(Request $request, Timesheet $timesheet): JsonResponse
     {
-        $this->ensureCanAccessTimesheet($request, $timesheet);
+        $employee = Employee::query()->findOrFail($timesheet->employee_id);
+        $this->ensureCanModifyEmployeeTimesheet($request, $employee);
         abort_unless(in_array($timesheet->status, ['SUBMITTED', 'REJECTED'], true), 409, 'Cannot reset an approved timesheet.');
 
         $timesheet = DB::transaction(function () use ($request, $timesheet) {
@@ -273,14 +276,20 @@ class TimesheetController extends Controller
     private function authorizeApprover(Request $request, Timesheet $timesheet): void
     {
         $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'View-only accounts cannot approve timesheets.');
+
         $employee = Employee::query()->findOrFail($timesheet->employee_id);
         $selfEmployee = $user->staff_id ? Employee::query()->where('staff_id', $user->staff_id)->first() : null;
+        $isSelf = $selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id;
+        abort_if($isSelf && ! RoleAuthorization::isGlobalHrOrAdmin($user), 403, 'You cannot approve or reject your own timesheet.');
+
         $isDirectSupervisor = $selfEmployee !== null && $employee->manager_id !== null && (string) $employee->manager_id === (string) $selfEmployee->id;
+        $rawRole = strtoupper(trim((string) $user->role));
 
         $allowed = RoleAuthorization::isGlobalHrOrAdmin($user)
             || $isDirectSupervisor
-            || (strtoupper(trim($user->role)) === 'DEPARTMENT_HEAD' && $employee->department_id === $user->department_id)
-            || (strtoupper(trim($user->role)) === 'BUSINESS_HEAD' && $employee->entity_id === $user->entity_id);
+            || ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null && $employee->department_id === $user->department_id)
+            || ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null && $employee->entity_id === $user->entity_id);
 
         abort_unless($allowed, 403, 'You do not have supervisory authority to approve or reject this timesheet.');
     }

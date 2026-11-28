@@ -1485,6 +1485,18 @@ export class MockPayrollRepository implements IPayrollRepository {
     throw new Error(`Payroll run ${id} not found.`);
   }
 
+  async getPayslips(filter?: { employee_id?: string; payroll_run_id?: string }): Promise<PayrollItem[]> {
+    await sleep();
+    let allItems = payrollRuns.flatMap((r) => r.items || []);
+    if (filter?.employee_id) {
+      allItems = allItems.filter((i) => String(i.employee_id) === String(filter.employee_id));
+    }
+    if (filter?.payroll_run_id) {
+      allItems = allItems.filter((i) => String(i.payroll_run_id) === String(filter.payroll_run_id));
+    }
+    return allItems;
+  }
+
   async getPayslip(id: string): Promise<PayrollItem> {
     await sleep();
     const allItems = payrollRuns.flatMap((r) => r.items || []);
