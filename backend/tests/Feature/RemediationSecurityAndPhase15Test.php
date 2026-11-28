@@ -446,9 +446,9 @@ class RemediationSecurityAndPhase15Test extends TestCase
     public function test_document_normalizes_entity_scope_and_isolates_employee_compliance_docs(): void
     {
         Storage::fake(config('filesystems.default'));
-        $this->employee1User->update(['entity_id' => 'CGCC', 'department_id' => $this->department->id]);
+        $this->employee1User->update(['entity_id' => $this->entity->id, 'department_id' => $this->department->id]);
 
-        // Document scoped to 'entity-cgcc' must still match user with normalized entity_id 'CGCC'
+        // Document scoped to 'CGCC' must still match user with normalized entity_id 'entity-cgcc'
         HubDocument::create([
             'title' => 'CGCC Policy Handbook',
             'file_name' => 'policy.pdf',
@@ -456,7 +456,7 @@ class RemediationSecurityAndPhase15Test extends TestCase
             'file_type' => 'application/pdf',
             'category' => 'Company Policy',
             'access_level' => 'Departmental',
-            'entity_scope' => 'entity-cgcc',
+            'entity_scope' => 'CGCC',
             'department_scope' => 'ict',
             'uploaded_by' => $this->hrUser->id,
             'version' => '1.0',
