@@ -90,6 +90,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const loadPendingLeaveCount = React.useCallback(async () => {
     if (import.meta.env.MODE === 'test') return;
+    if (!canAccessModule(currentUser, 'leave') || currentUser.role === 'VIEWER') {
+      setPendingLeaveCount(0);
+      return;
+    }
     try {
       const list = await leaveRepository.getAll();
       const scopedList = filterLeaveRequestsForUser(currentUser, list);

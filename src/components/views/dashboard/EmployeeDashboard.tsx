@@ -37,6 +37,7 @@ import {
 import { attendanceImportService } from '../../../features/attendance-import';
 import { maskSensitiveEmployeeData } from '../../../utils/rbac';
 import { classifyDailySummaryStatus } from '../../../utils/hrisHelpers';
+import { filterEligibleManagers } from '../../../utils/hrisAuditHelpers';
 import { EmployeeProfileModal } from '../../employee/EmployeeProfileModal';
 import { LoadingSkeleton } from '../../common/LoadingSkeleton';
 import {
@@ -190,8 +191,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         );
       } else if (!import.meta.env.PROD && selfRec) {
         const snap = attendanceImportService.getSnapshot([selfRec]);
+        const ownSummaries = snap.summaries.filter(
+          (s) =>
+            String(s.employeeId) === String(selfRec.id) ||
+            (selfRec.staffId && (s as any).employeeStaffId === selfRec.staffId)
+        );
         setMyAttendanceLogs(
-          snap.summaries.slice(0, 5).map((s) => ({
+          ownSummaries.slice(0, 5).map((s) => ({
             date: s.date,
             checkIn: s.clockInTime || '—',
             status: classifyDailySummaryStatus(s, selfRec).dashboardStatus,
@@ -262,12 +268,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   const selectableManagers = useMemo(
     () =>
-      allEmployees.filter(
-        (e) =>
-          String(e.id) !== actorEmployeeId &&
-          (!currentUser.staffId || e.staffId !== currentUser.staffId)
+      filterEligibleManagers(
+        allEmployees,
+        actorEmployeeId,
+        currentUser.staffId,
+        directSupervisorId
       ),
-    [allEmployees, actorEmployeeId, currentUser.staffId]
+    [allEmployees, actorEmployeeId, currentUser.staffId, directSupervisorId]
   );
 
   const calculatedNoticeDays = useMemo(() => {

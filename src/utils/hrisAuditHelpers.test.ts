@@ -23,6 +23,7 @@ const makeUser = (overrides: Partial<User>): User => ({
   departmentId: 'dept-1',
   departmentName: 'Operations',
   jobTitle: 'Operations Officer',
+  permissions: [],
   ...overrides,
 });
 

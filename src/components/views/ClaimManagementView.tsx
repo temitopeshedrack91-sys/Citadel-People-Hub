@@ -35,13 +35,25 @@ import {
   ClaimStatus,
   Employee,
 } from '../../types';
+import {
+  getClaimActionPermissions,
+  isClaimOwnedByUser,
+} from '../../utils/hrisAuditHelpers';
 
 export const ClaimManagementView: React.FC = () => {
   const { currentUser, currentRole } = useAuth();
 
   // Tab State
   type TabKey = 'all' | 'my-claims' | 'pending' | 'approved' | 'paid' | 'events-types';
-  const [activeTab, setActiveTab] = useState<TabKey>('all');
+  const baseClaimPerms = useMemo(
+    () => getClaimActionPermissions(currentUser, null),
+    [currentUser]
+  );
+  const [activeTab, setActiveTab] = useState<TabKey>(() => baseClaimPerms.defaultTab);
+
+  useEffect(() => {
+    setActiveTab(baseClaimPerms.defaultTab);
+  }, [baseClaimPerms.defaultTab]);
 
   // Core Data State
   const [claims, setClaims] = useState<ClaimRequest[]>([]);
@@ -115,7 +127,14 @@ export const ClaimManagementView: React.FC = () => {
         employeeRepository.getAll(),
       ]);
 
-      if (cList.status === 'fulfilled') setClaims(cList.value);
+      if (cList.status === 'fulfilled') {
+        const rawClaims = cList.value;
+        setClaims(
+          baseClaimPerms.canViewAllClaimsTab
+            ? rawClaims
+            : rawClaims.filter((c) => isClaimOwnedByUser(currentUser, c))
+        );
+      }
       if (eList.status === 'fulfilled') setEvents(eList.value);
       if (tList.status === 'fulfilled') setExpenseTypes(tList.value);
       if (empList.status === 'fulfilled') setEmployees(empList.value);
@@ -164,13 +183,7 @@ export const ClaimManagementView: React.FC = () => {
       if (activeTab === 'approved' && claim.status !== 'APPROVED') return false;
       if (activeTab === 'paid' && claim.status !== 'PAID') return false;
       if (activeTab === 'my-claims') {
-        const staffId = currentUser?.staffId;
-        const empId = claim.employee_id ?? claim.employeeId;
-        const matchesStaff =
-          String(empId) === String(currentUser?.id) ||
-          claim.employee?.staff_id === staffId ||
-          claim.employee?.staffId === staffId;
-        if (!matchesStaff) return false;
+        if (!isClaimOwnedByUser(currentUser, claim)) return false;
       }
 
       // Event filter
@@ -236,9 +249,14 @@ export const ClaimManagementView: React.FC = () => {
     }
 
     try {
-      const resolvedEmpId =
-        claimForm.employee_id ||
-        (employees.find((e) => e.staffId === currentUser?.staffId)?.id ?? employees[0]?.id ?? 1);
+      const selfEmp = employees.find(
+        (e) =>
+          String(e.id) === String(currentUser?.employeeId || currentUser?.id) ||
+          (currentUser?.staffId && e.staffId === currentUser.staffId)
+      );
+      const resolvedEmpId = baseClaimPerms.canManageConfig
+        ? claimForm.employee_id || selfEmp?.id || currentUser?.employeeId || currentUser?.id || 1
+        : selfEmp?.id || currentUser?.employeeId || currentUser?.id || 1;
 
       const created = await claimRepository.createClaim({
         employee_id: resolvedEmpId,
@@ -407,47 +425,58 @@ export const ClaimManagementView: React.FC = () => {
 
         {/* Global Action Buttons */}
         <div className="flex items-center flex-wrap gap-2.5">
-          <button
-            onClick={() => {
-              setClaimForm({
-                employee_id: '',
-                claim_event_id: events[0]?.id ? String(events[0].id) : '',
-                currency: 'NGN',
-                description: '',
-                remarks: '',
-                expenses: [
-                  {
-                    expense_type_id: expenseTypes[0]?.id ? String(expenseTypes[0].id) : '',
-                    expense_date: new Date().toISOString().split('T')[0],
-                    amount: 25000,
-                    note: '',
-                    receipt_url: '',
-                  },
-                ],
-              });
-              setIsSubmitModalOpen(true);
-            }}
-            className="flex items-center gap-2 bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 px-4 py-2 rounded-xl text-xs font-bold shadow-xs border border-[#C59B27] transition-all active:scale-[0.98] cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-slate-950 stroke-[2.5]" />
-            <span>Submit Claim</span>
-          </button>
+          {baseClaimPerms.canCreateClaim && (
+            <button
+              onClick={() => {
+                const selfEmp = employees.find(
+                  (e) =>
+                    String(e.id) === String(currentUser?.employeeId || currentUser?.id) ||
+                    (currentUser?.staffId && e.staffId === currentUser.staffId)
+                );
+                setClaimForm({
+                  employee_id: selfEmp ? String(selfEmp.id) : String(currentUser?.employeeId || currentUser?.id || ''),
+                  claim_event_id: events[0]?.id ? String(events[0].id) : '',
+                  currency: 'NGN',
+                  description: '',
+                  remarks: '',
+                  expenses: [
+                    {
+                      expense_type_id: expenseTypes[0]?.id ? String(expenseTypes[0].id) : '',
+                      expense_date: new Date().toISOString().split('T')[0],
+                      amount: 25000,
+                      note: '',
+                      receipt_url: '',
+                    },
+                  ],
+                });
+                setIsSubmitModalOpen(true);
+              }}
+              className="flex items-center gap-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white px-4 py-2 rounded-xl text-xs font-bold shadow-xs border border-[#174EA6] transition-all active:scale-[0.98] cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-white stroke-[2.5]" />
+              <span>Submit Claim</span>
+            </button>
+          )}
 
-          <button
-            onClick={() => setIsAddEventModalOpen(true)}
-            className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
-          >
-            <Calendar className="w-3.5 h-3.5 text-slate-500" />
-            <span>New Event</span>
-          </button>
+          {baseClaimPerms.canManageConfig && (
+            <>
+              <button
+                onClick={() => setIsAddEventModalOpen(true)}
+                className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+              >
+                <Calendar className="w-3.5 h-3.5 text-slate-500" />
+                <span>New Event</span>
+              </button>
 
-          <button
-            onClick={() => setIsAddTypeModalOpen(true)}
-            className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
-          >
-            <CreditCard className="w-3.5 h-3.5 text-slate-500" />
-            <span>New Expense Type</span>
-          </button>
+              <button
+                onClick={() => setIsAddTypeModalOpen(true)}
+                className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+              >
+                <CreditCard className="w-3.5 h-3.5 text-slate-500" />
+                <span>New Expense Type</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -518,37 +547,39 @@ export const ClaimManagementView: React.FC = () => {
       <div className="border-b border-slate-200 bg-white rounded-xl px-2 pt-2 shadow-xs">
         <nav className="flex space-x-1 sm:space-x-3 overflow-x-auto no-scrollbar">
           {[
-            { key: 'all', label: 'All Claim Requests', count: claims.length },
-            { key: 'my-claims', label: 'My Claims' },
-            { key: 'pending', label: 'Pending Review', count: metrics.pendingCount },
-            { key: 'approved', label: 'Approved & Unsettled', count: metrics.approvedCount },
-            { key: 'paid', label: 'Settled / Paid', count: metrics.paidCount },
-            { key: 'events-types', label: 'Events & Expense Categories' },
-          ].map((tab) => {
-            const isActive = activeTab === tab.key;
-            return (
-              <button
-                key={tab.key}
-                onClick={() => setActiveTab(tab.key as TabKey)}
-                className={`py-3 px-3 sm:px-4 text-xs font-bold rounded-lg transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
-                  isActive
-                    ? 'bg-[#D4AF37] text-slate-950 shadow-xs border border-[#C59B27]'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {typeof tab.count === 'number' && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-black ${
-                      isActive ? 'bg-slate-950/15 text-slate-950' : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+            { key: 'all', label: 'All Claim Requests', count: claims.length, visible: baseClaimPerms.canViewAllTab },
+            { key: 'my-claims', label: 'My Claims', visible: true },
+            { key: 'pending', label: 'Pending Review', count: metrics.pendingCount, visible: true },
+            { key: 'approved', label: 'Approved & Unsettled', count: metrics.approvedCount, visible: true },
+            { key: 'paid', label: 'Settled / Paid', count: metrics.paidCount, visible: true },
+            { key: 'events-types', label: 'Events & Expense Categories', visible: baseClaimPerms.canManageConfig },
+          ]
+            .filter((tab) => tab.visible)
+            .map((tab) => {
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  onClick={() => setActiveTab(tab.key as TabKey)}
+                  className={`py-3 px-3 sm:px-4 text-xs font-bold rounded-lg transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+                    isActive
+                      ? 'bg-[#174EA6] text-white shadow-xs border border-[#174EA6]'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-black ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
         </nav>
       </div>
 
@@ -794,18 +825,24 @@ export const ClaimManagementView: React.FC = () => {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Employee / Claimant</label>
-                  <select
-                    value={claimForm.employee_id}
-                    onChange={(e) => setClaimForm({ ...claimForm, employee_id: e.target.value })}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                  >
-                    <option value="">-- Choose Claimant (Defaults to You) --</option>
-                    {employees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.firstName} {emp.lastName} ({emp.staffId})
-                      </option>
-                    ))}
-                  </select>
+                  {baseClaimPerms.canManageConfig ? (
+                    <select
+                      value={claimForm.employee_id}
+                      onChange={(e) => setClaimForm({ ...claimForm, employee_id: e.target.value })}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
+                    >
+                      <option value="">-- Choose Claimant (Defaults to You) --</option>
+                      {employees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.firstName} {emp.lastName} ({emp.staffId})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl font-semibold text-slate-800">
+                      {currentUser.name} ({currentUser.staffId || 'Self'})
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -1116,60 +1153,80 @@ export const ClaimManagementView: React.FC = () => {
             )}
 
             {/* Workflow Action Controls */}
-            <div className="pt-4 border-t border-slate-200 space-y-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Workflow Actions
-              </span>
-              <div className="flex flex-wrap gap-2">
-                {selectedClaim.status === 'INITIATED' && (
-                  <button
-                    onClick={() => handleWorkflowAction('SUBMIT')}
-                    className="px-4 py-2 bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 font-bold rounded-xl text-xs flex items-center gap-1.5"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Submit Claim for Review</span>
-                  </button>
-                )}
+            {(() => {
+              const selectedPerms = getClaimActionPermissions(currentUser, selectedClaim);
+              const hasAnyAction =
+                selectedPerms.canSubmitDraft ||
+                selectedPerms.canApproveOrReject ||
+                selectedPerms.canMarkPaid ||
+                selectedPerms.canCancel;
+              return (
+                <div className="pt-4 border-t border-slate-200 space-y-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                    Workflow Actions
+                  </span>
+                  {hasAnyAction ? (
+                    <div className="flex flex-wrap gap-2">
+                      {selectedPerms.canSubmitDraft && (
+                        <button
+                          onClick={() => handleWorkflowAction('SUBMIT')}
+                          className="px-4 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Submit Claim for Review</span>
+                        </button>
+                      )}
 
-                {selectedClaim.status === 'SUBMITTED' && (
-                  <>
-                    <button
-                      onClick={() => handleWorkflowAction('APPROVE')}
-                      className="px-4 py-2 bg-[#174EA6] hover:bg-[#174EA6] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Approve Claim</span>
-                    </button>
-                    <button
-                      onClick={() => setIsRejecting(true)}
-                      className="px-4 py-2 bg-[#F5F7FA] hover:bg-[#E5E7EB] text-[#111827] font-bold border border-[#111827]/25 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      <span>Reject Claim</span>
-                    </button>
-                  </>
-                )}
+                      {selectedPerms.canApproveOrReject && (
+                        <>
+                          <button
+                            onClick={() => handleWorkflowAction('APPROVE')}
+                            className="px-4 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Approve Claim</span>
+                          </button>
+                          <button
+                            onClick={() => setIsRejecting(true)}
+                            className="px-4 py-2 bg-[#F5F7FA] hover:bg-[#E5E7EB] text-[#111827] font-bold border border-[#111827]/25 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Reject Claim</span>
+                          </button>
+                        </>
+                      )}
 
-                {selectedClaim.status === 'APPROVED' && (
-                  <button
-                    onClick={() => handleWorkflowAction('PAY')}
-                    className="px-5 py-2.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow-md border border-[#D4AF37]/50"
-                  >
-                    <DollarSign className="w-4 h-4 text-[#D4AF37]" />
-                    <span>Mark as Paid / Settled</span>
-                  </button>
-                )}
+                      {selectedPerms.canMarkPaid && (
+                        <button
+                          onClick={() => handleWorkflowAction('PAY')}
+                          className="px-5 py-2.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow-xs"
+                        >
+                          <DollarSign className="w-4 h-4 text-white" />
+                          <span>Mark as Paid / Settled</span>
+                        </button>
+                      )}
 
-                {(selectedClaim.status === 'INITIATED' || selectedClaim.status === 'SUBMITTED') && (
-                  <button
-                    onClick={() => handleWorkflowAction('CANCEL')}
-                    className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs ml-auto"
-                  >
-                    Cancel Claim
-                  </button>
-                )}
-              </div>
-            </div>
+                      {selectedPerms.canCancel && (
+                        <button
+                          onClick={() => handleWorkflowAction('CANCEL')}
+                          className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs ml-auto cursor-pointer"
+                        >
+                          Cancel Claim
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      {selectedClaim.status === 'SUBMITTED'
+                        ? 'Awaiting line manager or HR approval. Claimants cannot self-approve their own expense claims.'
+                        : selectedClaim.status === 'APPROVED'
+                        ? 'Approved and queued for Finance/HR settlement.'
+                        : 'No further workflow actions available for this claim.'}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

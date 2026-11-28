@@ -49,17 +49,27 @@ import {
 import { ChevronStepper, StepItem } from '../common/ChevronStepper';
 import { StatusPill } from '../common/StatusPill';
 import { calculatePayrollDraftSummary, resolveEmployeeBankDetails } from '../../utils/hrisHelpers';
+import { getPayrollUiPermissions, type PayrollTabKey } from '../../utils/hrisAuditHelpers';
 
 export const PayrollView: React.FC = () => {
   const { currentUser, currentRole } = useAuth();
 
+  const payrollPerms = useMemo(() => getPayrollUiPermissions(currentUser), [currentUser]);
+
   // Active Tab
-  type TabKey = 'runs' | 'worksheet' | 'structures' | 'assignments' | 'payslips' | 'loans' | 'deductions';
-  const [activeTab, setActiveTab] = useState<TabKey>('runs');
+  type TabKey = PayrollTabKey;
+  const [activeTab, setActiveTab] = useState<TabKey>(() => payrollPerms.defaultTab);
+
+  useEffect(() => {
+    setActiveTab((prev) =>
+      payrollPerms.allowedTabs.includes(prev) ? prev : payrollPerms.defaultTab
+    );
+  }, [payrollPerms]);
 
   // Core Data States
   const [loading, setLoading] = useState(true);
   const [runs, setRuns] = useState<PayrollRun[]>([]);
+  const [payslips, setPayslips] = useState<PayrollItem[]>([]);
   const [templates, setTemplates] = useState<SalaryTemplate[]>([]);
   const [assignments, setAssignments] = useState<EmployeeSalaryAssignment[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
@@ -154,20 +164,10 @@ export const PayrollView: React.FC = () => {
   const [worksheetFilename, setWorksheetFilename] = useState<string | null>(null);
   const [isCommittingWorksheet, setIsCommittingWorksheet] = useState(false);
 
-  // Load all payroll data with isolated resilience
+  // Load payroll data scoped to user permissions (prevents 403 calls for self-service staff)
   const loadData = async () => {
     setLoading(true);
     try {
-      const [rList, tList, aList, lList, dList, pfList, empList] = await Promise.allSettled([
-        payrollRepository.getPayrollRuns(),
-        payrollRepository.getSalaryTemplates(),
-        payrollRepository.getAssignments(),
-        payrollRepository.getLoans(),
-        payrollRepository.getDeductions(),
-        payrollRepository.getProvidentFunds(),
-        employeeRepository.getAll(),
-      ]);
-
       const toArr = (val: any) => {
         if (Array.isArray(val)) return val;
         if (val && Array.isArray(val.data)) return val.data;
@@ -175,13 +175,61 @@ export const PayrollView: React.FC = () => {
         return [];
       };
 
-      if (rList.status === 'fulfilled') setRuns(toArr(rList.value));
-      if (tList.status === 'fulfilled') setTemplates(toArr(tList.value));
-      if (aList.status === 'fulfilled') setAssignments(toArr(aList.value));
-      if (lList.status === 'fulfilled') setLoans(toArr(lList.value));
-      if (dList.status === 'fulfilled') setDeductions(toArr(dList.value));
-      if (pfList.status === 'fulfilled') setProvidentFunds(toArr(pfList.value));
-      if (empList.status === 'fulfilled') setEmployees(toArr(empList.value));
+      if (payrollPerms.canManagePayroll) {
+        const [rList, pList, tList, aList, lList, dList, pfList, empList] = await Promise.allSettled([
+          payrollRepository.getPayrollRuns(),
+          payrollRepository.getPayslips(),
+          payrollRepository.getSalaryTemplates(),
+          payrollRepository.getAssignments(),
+          payrollRepository.getLoans(),
+          payrollRepository.getDeductions(),
+          payrollRepository.getProvidentFunds(),
+          employeeRepository.getAll(),
+        ]);
+
+        if (rList.status === 'fulfilled') setRuns(toArr(rList.value));
+        if (pList.status === 'fulfilled') setPayslips(toArr(pList.value));
+        if (tList.status === 'fulfilled') setTemplates(toArr(tList.value));
+        if (aList.status === 'fulfilled') setAssignments(toArr(aList.value));
+        if (lList.status === 'fulfilled') setLoans(toArr(lList.value));
+        if (dList.status === 'fulfilled') setDeductions(toArr(dList.value));
+        if (pfList.status === 'fulfilled') setProvidentFunds(toArr(pfList.value));
+        if (empList.status === 'fulfilled') setEmployees(toArr(empList.value));
+      } else {
+        const [pList, lList, empList] = await Promise.allSettled([
+          payrollRepository.getPayslips(),
+          payrollRepository.getLoans(),
+          employeeRepository.getAll(),
+        ]);
+        const actorId = String(currentUser.employeeId || currentUser.id || '');
+        const staffId = currentUser.staffId;
+        if (pList.status === 'fulfilled') {
+          const allSlips = toArr(pList.value) as PayrollItem[];
+          setPayslips(
+            allSlips.filter(
+              (item) =>
+                String(item.employee_id) === actorId ||
+                (staffId && item.employee?.staff_id === staffId)
+            )
+          );
+        }
+        if (lList.status === 'fulfilled') {
+          const allLoans = toArr(lList.value) as EmployeeLoan[];
+          setLoans(
+            allLoans.filter(
+              (loan) =>
+                String(loan.employee_id) === actorId ||
+                (staffId && loan.employee?.staff_id === staffId)
+            )
+          );
+        }
+        if (empList.status === 'fulfilled') setEmployees(toArr(empList.value));
+        setRuns([]);
+        setTemplates([]);
+        setAssignments([]);
+        setDeductions([]);
+        setProvidentFunds([]);
+      }
     } catch (err: any) {
       console.error('Error fetching payroll data:', err);
     } finally {
@@ -190,8 +238,8 @@ export const PayrollView: React.FC = () => {
   };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    void loadData();
+  }, [payrollPerms.canManagePayroll, currentUser.id, currentUser.employeeId, currentUser.staffId]);
 
   useRealtimeTable('payroll_runs', () => {
     void loadData();
@@ -218,10 +266,32 @@ export const PayrollView: React.FC = () => {
   };
 
   // Summary KPI Metrics
+  const visiblePayslips = useMemo(() => {
+    if (payslips.length > 0) return payslips;
+    return runs.flatMap((r) => r.items || []);
+  }, [payslips, runs]);
+
   const metrics = useMemo(() => {
-    const totalGrossYtd = runs.reduce((acc, r) => acc + (Number(r.total_gross ?? r.gross_total) || 0), 0);
+    const totalGrossYtd = payrollPerms.canManagePayroll
+      ? runs.reduce((acc, r) => acc + (Number(r.total_gross ?? r.gross_total) || 0), 0)
+      : visiblePayslips.reduce(
+          (acc, p) =>
+            acc +
+            (Number(
+              p.gross_salary ??
+                Number(p.basic_salary || 0) + Number(p.allowance_total || 0) + Number(p.bonus_total || 0)
+            ) || 0),
+          0
+        );
     const latestRun = runs[0];
-    const latestNet = latestRun ? (Number(latestRun.total_net ?? latestRun.net_total) || 0) : 0;
+    const latestSlip = visiblePayslips[0];
+    const latestNet = payrollPerms.canManagePayroll
+      ? latestRun
+        ? Number(latestRun.total_net ?? latestRun.net_total) || 0
+        : 0
+      : latestSlip
+      ? Number(latestSlip.net_salary ?? latestSlip.net_payable) || 0
+      : 0;
     const activeLoans = loans.filter((l) => l.status === 'active' || l.status === 'approved');
     const totalLoanRemaining = activeLoans.reduce((acc, l) => acc + (Number(l.remaining_balance) || 0), 0);
     const pfReserve = providentFunds.reduce((acc, pf) => acc + (Number(pf.current_balance) || 0), 0);
@@ -235,7 +305,7 @@ export const PayrollView: React.FC = () => {
       totalLoanRemaining,
       pfReserve,
     };
-  }, [runs, templates, assignments, loans, providentFunds]);
+  }, [runs, visiblePayslips, templates, assignments, loans, providentFunds, payrollPerms.canManagePayroll]);
 
   const wizardSummary = useMemo(
     () =>
@@ -404,13 +474,21 @@ export const PayrollView: React.FC = () => {
   // Handle Create Loan
   const handleCreateLoan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!loanForm.employee_id) {
+    const selfEmp = employees.find(
+      (emp) =>
+        String(emp.id) === String(currentUser?.employeeId || currentUser?.id) ||
+        (currentUser?.staffId && emp.staffId === currentUser.staffId)
+    );
+    const targetEmployeeId = payrollPerms.canManagePayroll
+      ? loanForm.employee_id
+      : String(selfEmp?.id || currentUser?.employeeId || currentUser?.id || '');
+    if (!targetEmployeeId) {
       showError('Please select an employee');
       return;
     }
     try {
       const res = await payrollRepository.createLoan({
-        employee_id: loanForm.employee_id,
+        employee_id: targetEmployeeId,
         loan_type: loanForm.loan_type,
         principal_amount: Number(loanForm.principal_amount),
         interest_rate: Number(loanForm.interest_rate),
@@ -743,34 +821,36 @@ export const PayrollView: React.FC = () => {
         </div>
 
         {/* Global Action Buttons */}
-        <div className="flex items-center flex-wrap gap-2.5">
-          <button
-            onClick={() => {
-              setWizardStep(1);
-              setIsPayRunModalOpen(true);
-            }}
-            className="flex items-center gap-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white px-4 py-2 rounded-xl text-xs font-bold shadow-xs border border-[#174EA6] transition-all active:scale-[0.98] cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-white" />
-            <span>Generate Pay Run</span>
-          </button>
+        {payrollPerms.canManagePayroll && (
+          <div className="flex items-center flex-wrap gap-2.5">
+            <button
+              onClick={() => {
+                setWizardStep(1);
+                setIsPayRunModalOpen(true);
+              }}
+              className="flex items-center gap-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white px-4 py-2 rounded-xl text-xs font-bold shadow-xs border border-[#174EA6] transition-all active:scale-[0.98] cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-white" />
+              <span>Generate Pay Run</span>
+            </button>
 
-          <button
-            onClick={() => setIsTemplateModalOpen(true)}
-            className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs transition-all"
-          >
-            <Building className="w-3.5 h-3.5 text-slate-500" />
-            <span>New Structure</span>
-          </button>
+            <button
+              onClick={() => setIsTemplateModalOpen(true)}
+              className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            >
+              <Building className="w-3.5 h-3.5 text-slate-500" />
+              <span>New Structure</span>
+            </button>
 
-          <button
-            onClick={() => setIsAssignmentModalOpen(true)}
-            className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs transition-all"
-          >
-            <Users className="w-3.5 h-3.5 text-slate-500" />
-            <span>Assign Staff</span>
-          </button>
-        </div>
+            <button
+              onClick={() => setIsAssignmentModalOpen(true)}
+              className="flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/80 px-3.5 py-2 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5 text-slate-500" />
+              <span>Assign Staff</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* KPI Stats Overview Cards */}
@@ -840,41 +920,43 @@ export const PayrollView: React.FC = () => {
       {/* Navigation Tabs */}
       <div className="border-b border-slate-200 bg-white rounded-xl px-2 pt-2 shadow-xs">
         <nav className="flex space-x-1 sm:space-x-3 overflow-x-auto no-scrollbar">
-          {[
-            { key: 'runs', label: 'Pay Runs & Cycles', count: runs.length },
-            { key: 'worksheet', label: 'CGCC Worksheet & Template' },
-            { key: 'structures', label: 'Salary Structures', count: templates.length },
-            { key: 'assignments', label: 'Staff Assignments', count: assignments.length },
-            { key: 'payslips', label: 'Payslips & History' },
-            { key: 'loans', label: 'Loans & Advances', count: loans.length },
-            { key: 'deductions', label: 'Deductions & Provident Fund' },
-          ].map((tab) => {
-            const isActive = activeTab === tab.key;
-            /* Restrict Excel management tabs to ADMIN and HR_STAFF only */
-
-            return (
-              <button
-                key={tab.key}
-                onClick={() => setActiveTab(tab.key as TabKey)}
-                className={`py-3 px-3 sm:px-4 text-xs font-bold rounded-lg transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
-                  isActive
-                    ? 'bg-[#174EA6] text-white shadow-xs border border-[#174EA6]'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {typeof tab.count === 'number' && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-black ${
-                      isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+          {(
+            [
+              { key: 'runs', label: 'Pay Runs & Cycles', count: runs.length },
+              { key: 'worksheet', label: 'CGCC Worksheet & Template' },
+              { key: 'structures', label: 'Salary Structures', count: templates.length },
+              { key: 'assignments', label: 'Staff Assignments', count: assignments.length },
+              { key: 'payslips', label: 'Payslips & History', count: visiblePayslips.length },
+              { key: 'loans', label: 'Loans & Advances', count: loans.length },
+              { key: 'deductions', label: 'Deductions & Provident Fund' },
+            ] as Array<{ key: TabKey; label: string; count?: number }>
+          )
+            .filter((tab) => payrollPerms.allowedTabs.includes(tab.key))
+            .map((tab) => {
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`py-3 px-3 sm:px-4 text-xs font-bold rounded-lg transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+                    isActive
+                      ? 'bg-[#174EA6] text-white shadow-xs border border-[#174EA6]'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-black ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
         </nav>
       </div>
 
@@ -1484,9 +1566,7 @@ export const PayrollView: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {runs
-                    .flatMap((r) => r.items || [])
-                    .map((item) => {
+                  {visiblePayslips.map((item) => {
                       const bankDetails = resolveEmployeeBankDetails(
                         item.employee,
                         employees,
@@ -1561,13 +1641,28 @@ export const PayrollView: React.FC = () => {
             <p className="text-xs text-slate-500">
               Staff welfare revolving advances, loan tenures, monthly deductions, and remaining repayment balances.
             </p>
-            <button
-              onClick={() => setIsLoanModalOpen(true)}
-              className="flex items-center gap-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold border border-[#174EA6] px-3.5 py-2 rounded-xl text-xs shadow-xs transition cursor-pointer active:scale-95"
-            >
-              <Plus className="w-4 h-4 text-white" />
-              <span>Issue Staff Loan</span>
-            </button>
+            {payrollPerms.canRequestLoan && (
+              <button
+                onClick={() => {
+                  const selfEmp = employees.find(
+                    (emp) =>
+                      String(emp.id) === String(currentUser?.employeeId || currentUser?.id) ||
+                      (currentUser?.staffId && emp.staffId === currentUser.staffId)
+                  );
+                  if (!payrollPerms.canManagePayroll) {
+                    setLoanForm((prev) => ({
+                      ...prev,
+                      employee_id: String(selfEmp?.id || currentUser?.employeeId || currentUser?.id || ''),
+                    }));
+                  }
+                  setIsLoanModalOpen(true);
+                }}
+                className="flex items-center gap-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold border border-[#174EA6] px-3.5 py-2 rounded-xl text-xs shadow-xs transition cursor-pointer active:scale-95"
+              >
+                <Plus className="w-4 h-4 text-white" />
+                <span>{payrollPerms.canManagePayroll ? 'Issue Staff Loan' : 'Apply for Staff Loan'}</span>
+              </button>
+            )}
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
@@ -1631,7 +1726,7 @@ export const PayrollView: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right">
-                        {loan.status === 'pending' && (
+                        {payrollPerms.canApproveLoan && loan.status === 'pending' && (
                           <button
                             onClick={() => handleApproveLoan(loan.id)}
                             className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-lg text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
@@ -2165,19 +2260,25 @@ export const PayrollView: React.FC = () => {
             <form onSubmit={handleCreateLoan} className="space-y-4 text-xs">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Employee</label>
-                <select
-                  required
-                  value={loanForm.employee_id}
-                  onChange={(e) => setLoanForm({ ...loanForm, employee_id: e.target.value })}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                >
-                  <option value="">-- Choose Employee --</option>
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.firstName} {emp.lastName} ({emp.staffId})
-                    </option>
-                  ))}
-                </select>
+                {payrollPerms.canManagePayroll ? (
+                  <select
+                    required
+                    value={loanForm.employee_id}
+                    onChange={(e) => setLoanForm({ ...loanForm, employee_id: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
+                  >
+                    <option value="">-- Choose Employee --</option>
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.firstName} {emp.lastName} ({emp.staffId})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl font-semibold text-slate-800">
+                    {currentUser.name} ({currentUser.staffId || 'Self'})
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2396,8 +2497,8 @@ export const PayrollView: React.FC = () => {
               </button>
             </div>
 
-            {/* Mark as paid button if unpaid */}
-            {selectedPayslip.payment_status === 'unpaid' && (
+            {/* Mark as paid button if unpaid (HR/Admin only) */}
+            {payrollPerms.canMarkPayslipPaid && selectedPayslip.payment_status === 'unpaid' && (
               <div className="flex justify-end pt-2 border-t border-slate-100">
                 <button
                   onClick={() => handleMarkPayslipPaid(selectedPayslip)}

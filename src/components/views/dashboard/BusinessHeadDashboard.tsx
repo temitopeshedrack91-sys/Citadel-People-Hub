@@ -180,9 +180,12 @@ export const BusinessHeadDashboard: React.FC<BusinessHeadDashboardProps> = ({
   const pendingLeaveQueue = useMemo(
     () =>
       entityLeaves.filter(
-        (l) => l.status === 'Pending Review' || l.status === 'Submitted'
+        (l) =>
+          (l.status === 'Pending Review' || l.status === 'Submitted') &&
+          String(l.employeeId) !== actorEmployeeId &&
+          (!currentUser.staffId || l.employeeStaffId !== currentUser.staffId)
       ),
-    [entityLeaves]
+    [entityLeaves, actorEmployeeId, currentUser.staffId]
   );
 
   const activeExitRequests = useMemo(
@@ -212,14 +215,14 @@ export const BusinessHeadDashboard: React.FC<BusinessHeadDashboardProps> = ({
 
   const handleLeaveEndorse = async (leave: LeaveRequest) => {
     setActionError(null);
+    if (leave.status !== 'Submitted') {
+      setActionError('This request has already completed Stage 1 manager endorsement and is awaiting final HR authorization.');
+      return;
+    }
     setProcessingLeaveId(leave.id);
     try {
       const comment = `Reviewed by Business Head (${currentUser.name}) for ${currentUser.entityName}.`;
-      if (leave.status === 'Submitted') {
-        await leaveRepository.updateStatus(leave.id, 'Pending Review', currentUser.name, comment);
-      } else {
-        await leaveRepository.updateStatus(leave.id, 'Approved', currentUser.name, comment);
-      }
+      await leaveRepository.updateStatus(leave.id, 'Pending Review', currentUser.name, comment);
       await auditRepository.logAction({
         userId: currentUser.id,
         userName: currentUser.name,
@@ -229,10 +232,10 @@ export const BusinessHeadDashboard: React.FC<BusinessHeadDashboardProps> = ({
         recordAffectedId: leave.id,
         recordAffectedTitle: `${leave.leaveType} for ${leave.employeeName}`,
         previousValue: leave.status,
-        newValue: leave.status === 'Submitted' ? 'Pending Review (HR)' : 'Approved',
+        newValue: 'Pending Review (HR)',
         severity: 'Info',
       });
-      setActionFeedback(`Reviewed leave request for ${leave.employeeName}.`);
+      setActionFeedback(`Endorsed leave request for ${leave.employeeName} and routed to HR.`);
       setTimeout(() => setActionFeedback(null), 4000);
       await loadData();
     } catch (err: any) {
@@ -515,24 +518,32 @@ export const BusinessHeadDashboard: React.FC<BusinessHeadDashboardProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={processingLeaveId === req.id}
-                    onClick={() => handleLeaveDecline(req)}
-                    className="px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Decline</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={processingLeaveId === req.id}
-                    onClick={() => handleLeaveEndorse(req)}
-                    className="px-4 py-2 rounded-xl bg-[#174EA6] text-white hover:bg-[#0B1F3A] font-semibold text-xs shadow-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                  >
-                    <Check className="w-4 h-4 text-white" />
-                    <span>Endorse Request</span>
-                  </button>
+                  {req.status === 'Submitted' ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={processingLeaveId === req.id}
+                        onClick={() => handleLeaveDecline(req)}
+                        className="px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Decline</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={processingLeaveId === req.id}
+                        onClick={() => handleLeaveEndorse(req)}
+                        className="px-4 py-2 rounded-xl bg-[#174EA6] text-white hover:bg-[#0B1F3A] font-semibold text-xs shadow-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="w-4 h-4 text-white" />
+                        <span>Endorse to HR</span>
+                      </button>
+                    </>
+                  ) : (
+                    <span className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold">
+                      Endorsed · Awaiting HR Final Approval
+                    </span>
+                  )}
                 </div>
               </div>
             ))}

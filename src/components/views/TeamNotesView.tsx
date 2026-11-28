@@ -234,14 +234,16 @@ export const TeamNotesView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setIsModalOpen(true)}
-          className="px-3.5 py-2 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs border border-[#174EA6] transition active:scale-95 cursor-pointer min-h-[38px] shrink-0"
-        >
-          <Plus className="w-4 h-4 text-white stroke-[2.5]" />
-          <span className="font-bold">New note</span>
-        </button>
+        {currentUser.role !== 'VIEWER' && (
+          <button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            className="px-3.5 py-2 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs border border-[#174EA6] transition active:scale-95 cursor-pointer min-h-[38px] shrink-0"
+          >
+            <Plus className="w-4 h-4 text-white stroke-[2.5]" />
+            <span className="font-bold">New note</span>
+          </button>
+        )}
       </div>
 
       <ListDetailLayout<TeamNoteItem>

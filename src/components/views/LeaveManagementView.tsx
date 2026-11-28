@@ -30,6 +30,11 @@ import { ListDetailLayout, ListItem } from '../common/ListDetailLayout';
 import { StatusPill } from '../common/StatusPill';
 import { ProgressRing } from '../common/ProgressRing';
 import { getWorkbookLeavePolicy, validateLeaveApplication } from '../../domain/workbook';
+import {
+  getDefaultLeaveDateRange,
+  filterEligibleManagers,
+  serializeCsv,
+} from '../../utils/hrisAuditHelpers';
 
 interface LeaveManagementViewProps {
   isApplyModalOpen?: boolean;
@@ -98,10 +103,11 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   const [processingId, setProcessingId] = useState<string | null>(null);
 
   // Form state
+  const defaultLeaveDates = useMemo(() => getDefaultLeaveDateRange(), []);
   const [leaveType, setLeaveType] = useState<LeaveType>('Annual Leave');
-  const [startDate, setStartDate] = useState('2026-12-07');
-  const [endDate, setEndDate] = useState('2026-12-11');
-  const [daysRequested, setDaysRequested] = useState(5);
+  const [startDate, setStartDate] = useState(() => defaultLeaveDates.startDate);
+  const [endDate, setEndDate] = useState(() => defaultLeaveDates.endDate);
+  const [daysRequested, setDaysRequested] = useState(() => defaultLeaveDates.daysRequested);
   const [reason, setReason] = useState('');
   const [handoverColleague, setHandoverColleague] = useState('');
   const [attachmentName, setAttachmentName] = useState('');
@@ -231,12 +237,13 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
 
   const availableManagers = useMemo(
     () =>
-      employees.filter(
-        (e) =>
-          String(e.id) !== String(currentActorId) &&
-          (!currentUser.staffId || e.staffId !== currentUser.staffId)
+      filterEligibleManagers(
+        employees,
+        currentActorId,
+        currentUser.staffId,
+        directSupervisorId
       ),
-    [employees, currentActorId, currentUser.staffId]
+    [employees, currentActorId, currentUser.staffId, directSupervisorId]
   );
 
   // Sync default selected manager to direct supervisor when modal opens
@@ -995,7 +1002,51 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
             </div>
           </div>
           <button
-            onClick={() => showToast(`Exported leave summary for #${req.id}.`)}
+            type="button"
+            onClick={() => {
+              const csv = serializeCsv(
+                [
+                  'Leave Reference',
+                  'Employee Name',
+                  'Staff ID',
+                  'Department',
+                  'Leave Type',
+                  'Start Date',
+                  'End Date',
+                  'Total Days',
+                  'Status',
+                  'Stage',
+                  'Manager',
+                  'Reason',
+                ],
+                [
+                  [
+                    req.id,
+                    req.employeeName,
+                    req.employeeStaffId || '',
+                    req.departmentName || '',
+                    req.leaveType,
+                    req.startDate,
+                    req.endDate,
+                    req.totalDays,
+                    req.status,
+                    req.approvalStage || '',
+                    req.managerName || '',
+                    req.reason || '',
+                  ],
+                ]
+              );
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `citadel_leave_record_${req.id}.csv`;
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              URL.revokeObjectURL(url);
+              showToast(`Downloaded leave summary CSV for #${req.id}.`);
+            }}
             className="text-xs text-[#174EA6] hover:text-[#0B1F3A] hover:underline font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />

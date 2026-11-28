@@ -201,12 +201,37 @@ export const TrellisProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return () => { active = false; };
   }, [authenticatedUser?.id, isApiMode]);
 
-  // Listen for global open new task event
+  // Listen for global open new task event and global search task selection
   React.useEffect(() => {
     const handleOpenModal = () => setIsNewTaskModalOpen(true);
+    const handleOpenTask = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ taskId?: string; title?: string }>).detail;
+      if (detail?.taskId) {
+        setSelectedTaskId(detail.taskId);
+        try {
+          sessionStorage.removeItem('citadel_pending_task_id');
+        } catch {}
+      }
+    };
     window.addEventListener('trellis-open-new-task', handleOpenModal);
-    return () => window.removeEventListener('trellis-open-new-task', handleOpenModal);
+    window.addEventListener('citadel:open-task', handleOpenTask);
+    return () => {
+      window.removeEventListener('trellis-open-new-task', handleOpenModal);
+      window.removeEventListener('citadel:open-task', handleOpenTask);
+    };
   }, []);
+
+  // Open pending task from global search on mount or when tasks finish loading
+  React.useEffect(() => {
+    try {
+      const pendingTaskId = sessionStorage.getItem('citadel_pending_task_id');
+      if (pendingTaskId && tasks.some((t) => t.id === pendingTaskId)) {
+        setSelectedTaskId(pendingTaskId);
+        sessionStorage.removeItem('citadel_pending_task_id');
+      }
+    } catch {}
+    window.dispatchEvent(new CustomEvent('citadel:trellis-tasks-sync', { detail: tasks }));
+  }, [tasks]);
 
   // Filter states
   const [searchQuery, setSearchQuery] = useState('');

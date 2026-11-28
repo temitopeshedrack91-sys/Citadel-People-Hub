@@ -45,10 +45,38 @@ export const DirectoryView: React.FC = () => {
         } catch {}
       }
     };
+    const onSelectEmployee = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ employeeId?: string; fullName?: string }>).detail;
+      if (detail?.fullName) {
+        setSearch(detail.fullName);
+      }
+      if (detail?.employeeId) {
+        setSelectedEmployeeId(String(detail.employeeId));
+      }
+      try {
+        sessionStorage.removeItem('citadel_pending_search');
+        sessionStorage.removeItem('citadel_pending_employee_id');
+      } catch {}
+    };
     window.addEventListener('citadel:global-search', onGlobalSearch);
-    return () => window.removeEventListener('citadel:global-search', onGlobalSearch);
+    window.addEventListener('citadel:select-employee', onSelectEmployee);
+    return () => {
+      window.removeEventListener('citadel:global-search', onGlobalSearch);
+      window.removeEventListener('citadel:select-employee', onSelectEmployee);
+    };
   }, []);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(() => {
+    try {
+      const pendingId = sessionStorage.getItem('citadel_pending_employee_id');
+      if (pendingId) {
+        sessionStorage.removeItem('citadel_pending_employee_id');
+        return pendingId;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
   const [hierarchy, setHierarchy] = useState<EmployeeHierarchy | null>(null);
   const [hierarchyLoading, setHierarchyLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);

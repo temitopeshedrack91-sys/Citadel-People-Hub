@@ -18,7 +18,10 @@ import { SystemNotification } from '../../types';
 import { entitiesMatch, findMatchingEntity } from '../../utils/orgMatcher';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { ProfileEditModal } from '../profile/ProfileEditModal';
+import { GlobalSearchModal } from '../common/GlobalSearchModal';
 import { NavModule } from './Sidebar';
+import { canAccessModule } from '../../utils/rbac';
+import { resolveNotificationTargetModule } from '../../utils/hrisAuditHelpers';
 
 interface HeaderProps {
   onToggleSidebar?: () => void;
@@ -54,6 +57,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [notifications, setNotifications] = useState<SystemNotification[]>([]);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -149,12 +153,12 @@ export const Header: React.FC<HeaderProps> = ({
       ? 'All Citadel Entities'
       : matchedSelectedEntity?.name || (entitiesLoading ? 'Loading entities...' : 'All Citadel Entities');
 
-  // Shortcut: Cmd+K or Ctrl+K focuses the search input matching Pillio reference
+  // Shortcut: Cmd+K or Ctrl+K opens the global command search modal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        setIsGlobalSearchOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -163,14 +167,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const q = searchQuery.trim();
-    if (q) {
-      try {
-        sessionStorage.setItem('citadel_pending_search', q);
-      } catch {}
-      window.dispatchEvent(new CustomEvent('citadel:global-search', { detail: q }));
-      onNavigate('directory');
-    }
+    setIsGlobalSearchOpen(true);
   };
 
   return (
@@ -217,7 +214,7 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {/* Center: Global Search Bar */}
+          {/* Center: Global Search Bar (opens Cmd+K Command Palette) */}
           <form
             onSubmit={handleSearchSubmit}
             className="relative flex-1 max-w-md hidden sm:block mx-auto"
@@ -227,20 +224,40 @@ export const Header: React.FC<HeaderProps> = ({
               ref={searchInputRef}
               type="text"
               data-testid="header-search-input"
-              aria-label="Search employees, documents or resources"
-              placeholder="Search employees, documents, or records..."
+              aria-label="Search modules, employees, or project tasks (Cmd+K)"
+              placeholder="Search modules, employees, or project tasks..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-14 py-2 bg-[#F5F7FA] hover:bg-slate-100/70 border border-[#E5E7EB] rounded-lg text-xs text-[#111827] font-medium placeholder:text-[#64748B] focus:outline-none focus:border-[#174EA6] focus:bg-white focus:ring-2 focus:ring-[#174EA6]/15 transition"
+              onFocus={() => setIsGlobalSearchOpen(true)}
+              onClick={() => setIsGlobalSearchOpen(true)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setIsGlobalSearchOpen(true);
+              }}
+              className="w-full pl-9 pr-14 py-2 bg-[#F5F7FA] hover:bg-slate-100/70 border border-[#E5E7EB] rounded-lg text-xs text-[#111827] font-medium placeholder:text-[#64748B] focus:outline-none focus:border-[#174EA6] focus:bg-white focus:ring-2 focus:ring-[#174EA6]/15 transition cursor-pointer"
             />
-            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 text-[10px] font-mono font-semibold text-slate-500 bg-white border border-slate-200/90 px-1.5 py-0.5 rounded pointer-events-none">
+            <button
+              type="button"
+              onClick={() => setIsGlobalSearchOpen(true)}
+              aria-label="Open global search (Cmd+K)"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 text-[10px] font-mono font-semibold text-slate-500 bg-white border border-slate-200/90 px-1.5 py-0.5 rounded cursor-pointer hover:border-slate-300"
+            >
               <Command className="w-2.5 h-2.5" />
               <span>K</span>
-            </div>
+            </button>
           </form>
 
-          {/* Right Group: Entity Selector + Action Icons + Profile Pill */}
+          {/* Right Group: Mobile Search + Entity Selector + Action Icons + Profile Pill */}
           <div ref={rightActionsRef} className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsGlobalSearchOpen(true)}
+              data-testid="header-mobile-search-btn"
+              aria-label="Open global search"
+              title="Search (Cmd+K)"
+              className="sm:hidden w-9 h-9 rounded-lg border border-slate-200/90 bg-white hover:bg-slate-50 text-slate-600 flex items-center justify-center transition cursor-pointer"
+            >
+              <Search className="w-4 h-4 text-slate-600" />
+            </button>
             {/* Entity Selector Filter */}
             <div className="hidden md:flex items-center relative">
               <button
@@ -373,9 +390,10 @@ export const Header: React.FC<HeaderProps> = ({
                               void loadNotifications();
                             }
                             onNavigate(
-                              (n.category || '').toLowerCase().includes('leave')
-                                ? 'leave'
-                                : 'notifications'
+                              resolveNotificationTargetModule(
+                                currentUser,
+                                `${n.category || ''} ${n.type || ''} ${n.title || ''}`
+                              )
                             );
                           }}
                           className={`w-full text-left p-3.5 text-xs hover:bg-[#F5F7FA] cursor-pointer transition block ${
@@ -458,7 +476,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
                   </div>
                   <div className="text-[10px] text-slate-500 font-medium truncate max-w-[130px]">
-                    {currentUser.jobTitle || 'PCCM Super Admin'}
+                    {currentUser.jobTitle || currentPersona.badgeLabel || 'Staff Member'}
                   </div>
                 </div>
               </button>
@@ -484,7 +502,9 @@ export const Header: React.FC<HeaderProps> = ({
                     onClick={() => setIsProfileOpen(true)}
                     className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#F5F7FA] rounded-lg transition flex items-center gap-2 cursor-pointer"
                   >
-                    <span>Edit Profile Details</span>
+                    <span>
+                      {currentRole === 'VIEWER' ? 'View Profile Details' : 'Edit Profile Details'}
+                    </span>
                   </button>
 
                   <div className="my-1 border-t border-slate-100" />
@@ -502,25 +522,27 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
 
             {/* Secondary Header Utility Action: New Task */}
-            <button
-              type="button"
-              onClick={() => {
-                if (onOpenNewTask) {
-                  onOpenNewTask();
-                } else {
-                  onNavigate('projects');
-                  setTimeout(() => {
-                    window.dispatchEvent(new CustomEvent('trellis-open-new-task'));
-                  }, 50);
-                }
-              }}
-              data-testid="header-new-task-btn"
-              className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold flex items-center gap-1.5 transition active:scale-[0.98] cursor-pointer shrink-0 whitespace-nowrap min-h-[36px]"
-              title="Create New Task"
-            >
-              <Plus className="w-3.5 h-3.5 text-white stroke-[2.25] shrink-0" />
-              <span className="hidden sm:inline">New task</span>
-            </button>
+            {canAccessModule(currentUser, 'projects') && currentRole !== 'VIEWER' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onOpenNewTask) {
+                    onOpenNewTask();
+                  } else {
+                    onNavigate('projects');
+                    setTimeout(() => {
+                      window.dispatchEvent(new CustomEvent('trellis-open-new-task'));
+                    }, 50);
+                  }
+                }}
+                data-testid="header-new-task-btn"
+                className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold flex items-center gap-1.5 transition active:scale-[0.98] cursor-pointer shrink-0 whitespace-nowrap min-h-[36px]"
+                title="Create New Task"
+              >
+                <Plus className="w-3.5 h-3.5 text-white stroke-[2.25] shrink-0" />
+                <span className="hidden sm:inline">New task</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -529,6 +551,17 @@ export const Header: React.FC<HeaderProps> = ({
       <ProfileEditModal
         isOpen={isProfileOpen}
         onClose={() => setIsProfileOpen(false)}
+      />
+
+      {/* Global Command Search Modal (Cmd+K) */}
+      <GlobalSearchModal
+        isOpen={isGlobalSearchOpen}
+        initialQuery={searchQuery}
+        onClose={() => {
+          setIsGlobalSearchOpen(false);
+          setSearchQuery('');
+        }}
+        onNavigate={onNavigate}
       />
     </>
   );

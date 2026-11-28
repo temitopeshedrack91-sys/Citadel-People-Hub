@@ -1163,6 +1163,45 @@ export const AttendanceView: React.FC = () => {
               <span className="text-xs font-bold px-3 py-1.5 bg-slate-100 text-slate-800 rounded-xl">
                 {timesheets.length} Timesheets Logged
               </span>
+              {currentRole !== 'VIEWER' && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const today = new Date();
+                      const dayOfWeek = today.getDay() || 7;
+                      const monday = new Date(today);
+                      monday.setDate(today.getDate() - dayOfWeek + 1);
+                      const friday = new Date(monday);
+                      friday.setDate(monday.getDate() + 4);
+                      const periodStart = monday.toISOString().split('T')[0];
+                      const periodEnd = friday.toISOString().split('T')[0];
+
+                      const created = await timesheetRepository.saveDraftTimesheet({
+                        employeeId: Number(currentUser.employeeId || currentUser.id || 1),
+                        periodStart,
+                        periodEnd,
+                        items: [
+                          {
+                            date: periodStart,
+                            activityName: `${currentUser.departmentName || 'Department'} Operations & Deliverables`,
+                            durationHours: 40,
+                          },
+                        ],
+                      });
+                      await timesheetRepository.submitTimesheet(created.id);
+                      const updated = await timesheetRepository.getTimesheets();
+                      setTimesheets(updated);
+                      showToast(`Submitted weekly timesheet (${periodStart} to ${periodEnd}) for review.`);
+                    } catch (e: any) {
+                      showToast(e?.message || 'Unable to log weekly timesheet.');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold transition cursor-pointer"
+                >
+                  Submit Weekly Timesheet
+                </button>
+              )}
             </div>
           </div>
 
@@ -1172,7 +1211,12 @@ export const AttendanceView: React.FC = () => {
                 No timesheets recorded yet. Weekly timesheets submitted by staff will appear here for review.
               </div>
             ) : (
-              timesheets.map((ts) => (
+              timesheets.map((ts) => {
+                const actorId = String(currentUser.employeeId || currentUser.id || '');
+                const isOwnTimesheet =
+                  (actorId && String(ts.employeeId) === actorId) ||
+                  Boolean(currentUser.staffId && ts.employeeStaffId === currentUser.staffId);
+                return (
                 <div key={ts.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
                     <div>
@@ -1192,7 +1236,25 @@ export const AttendanceView: React.FC = () => {
                       <Badge variant={ts.status === 'APPROVED' ? 'success' : ts.status === 'SUBMITTED' ? 'info' : ts.status === 'REJECTED' ? 'danger' : 'warning'}>
                         {ts.status}
                       </Badge>
-                      {canApproveTimesheets && ts.status === 'SUBMITTED' && (
+                      {isOwnTimesheet && ts.status === 'DRAFT' && currentRole !== 'VIEWER' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await timesheetRepository.submitTimesheet(ts.id);
+                              showToast(`Timesheet #${ts.id} submitted for review.`);
+                              const updated = await timesheetRepository.getTimesheets();
+                              setTimesheets(updated);
+                            } catch (e: any) {
+                              showToast(e.message || 'Submission failed');
+                            }
+                          }}
+                          className="px-2.5 py-1 text-xs font-bold rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white transition cursor-pointer ml-2"
+                        >
+                          Submit
+                        </button>
+                      )}
+                      {canApproveTimesheets && !isOwnTimesheet && ts.status === 'SUBMITTED' && (
                         <div className="flex items-center gap-1.5 ml-2">
                           <button
                             onClick={async () => {
@@ -1252,7 +1314,8 @@ export const AttendanceView: React.FC = () => {
                     </div>
                   )}
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

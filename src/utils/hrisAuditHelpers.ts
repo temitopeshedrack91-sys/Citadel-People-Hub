@@ -9,6 +9,8 @@ import { canAccessModule, isHrOrAdminUser, isManagerUser, normalizeRole } from '
 
 export type PayrollTabId =
   | 'runs'
+  | 'worksheet'
+  | 'structures'
   | 'templates'
   | 'assignments'
   | 'payslips'
@@ -16,9 +18,14 @@ export type PayrollTabId =
   | 'deductions'
   | 'excel';
 
+export type PayrollTabKey = PayrollTabId;
+
 export interface PayrollUiPermissions {
   canManagePayroll: boolean;
   canViewAdminTabs: boolean;
+  canRequestLoan: boolean;
+  canApproveLoan: boolean;
+  canMarkPayslipPaid: boolean;
   isViewer: boolean;
   isSelfServiceOnly: boolean;
   allowedTabs: PayrollTabId[];
@@ -34,9 +41,22 @@ export function getPayrollUiPermissions(user?: User | null): PayrollUiPermission
     return {
       canManagePayroll: true,
       canViewAdminTabs: true,
+      canRequestLoan: true,
+      canApproveLoan: true,
+      canMarkPayslipPaid: true,
       isViewer: false,
       isSelfServiceOnly: false,
-      allowedTabs: ['runs', 'templates', 'assignments', 'payslips', 'loans', 'deductions', 'excel'],
+      allowedTabs: [
+        'runs',
+        'worksheet',
+        'structures',
+        'templates',
+        'assignments',
+        'payslips',
+        'loans',
+        'deductions',
+        'excel',
+      ],
       defaultTab: 'runs',
     };
   }
@@ -44,6 +64,9 @@ export function getPayrollUiPermissions(user?: User | null): PayrollUiPermission
   return {
     canManagePayroll: false,
     canViewAdminTabs: false,
+    canRequestLoan: Boolean(user) && !isViewer,
+    canApproveLoan: false,
+    canMarkPayslipPaid: false,
     isViewer,
     isSelfServiceOnly: true,
     allowedTabs: ['payslips', 'loans'],
@@ -55,12 +78,15 @@ export interface ClaimActionPermissions {
   canCreateClaim: boolean;
   canManageConfig: boolean;
   canViewAllClaimsTab: boolean;
-  defaultTab: 'all' | 'my-claims' | 'config';
+  canViewAllTab: boolean;
+  defaultTab: 'all' | 'my-claims';
   isOwner: boolean;
   canSubmit: boolean;
+  canSubmitDraft: boolean;
   canCancel: boolean;
   canApproveOrReject: boolean;
   canPay: boolean;
+  canMarkPaid: boolean;
 }
 
 export function isClaimOwnedByUser(
@@ -69,7 +95,7 @@ export function isClaimOwnedByUser(
 ): boolean {
   if (!user || !claim) return false;
   const claimEmpId = String(claim.employee_id ?? claim.employee?.id ?? '').trim();
-  const claimStaffId = String(claim.employee?.staff_id ?? '').trim().toLowerCase();
+  const claimStaffId = String(claim.employee?.staff_id ?? claim.employee?.staffId ?? '').trim().toLowerCase();
 
   const userIds = [user.employeeId, user.id]
     .filter((v): v is string => Boolean(v && String(v).trim()))
@@ -99,7 +125,7 @@ export function getClaimActionPermissions(
   const canCreateClaim = Boolean(user) && !isViewer;
   const canManageConfig = isHr;
   const canViewAllClaimsTab = isHr || isMgr;
-  const defaultTab: 'all' | 'my-claims' | 'config' = canViewAllClaimsTab ? 'all' : 'my-claims';
+  const defaultTab: 'all' | 'my-claims' = canViewAllClaimsTab ? 'all' : 'my-claims';
 
   const status = String(claim?.status || '').toUpperCase();
   const canSubmit = !isViewer && status === 'INITIATED' && (isOwner || isHr);
@@ -122,12 +148,15 @@ export function getClaimActionPermissions(
     canCreateClaim,
     canManageConfig,
     canViewAllClaimsTab,
+    canViewAllTab: canViewAllClaimsTab,
     defaultTab,
     isOwner,
     canSubmit,
+    canSubmitDraft: canSubmit,
     canCancel,
     canApproveOrReject,
     canPay,
+    canMarkPaid: canPay,
   };
 }
 
@@ -138,6 +167,7 @@ export function getClaimActionPermissions(
 export function getDefaultLeaveDateRange(referenceDate: Date = new Date()): {
   startDate: string;
   endDate: string;
+  daysRequested: number;
 } {
   const start = new Date(
     referenceDate.getFullYear(),
@@ -167,9 +197,12 @@ export function getDefaultLeaveDateRange(referenceDate: Date = new Date()): {
     return `${y}-${m}-${day}`;
   };
 
+  const diffDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
+
   return {
     startDate: fmt(start),
     endDate: fmt(end),
+    daysRequested: diffDays,
   };
 }
 

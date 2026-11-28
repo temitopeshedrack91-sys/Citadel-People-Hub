@@ -13,6 +13,7 @@ import { auditRepository, leaveRepository } from '../../services';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { isHrOrAdminUser, isManagerUser } from '../../utils/rbac';
+import { buildCalendarIcs } from '../../utils/hrisAuditHelpers';
 
 export interface CalendarEventItem {
   id: string;
@@ -196,29 +197,10 @@ export const CalendarView: React.FC = () => {
     return true;
   });
 
-  // Generates real RFC 5545 iCalendar .ics file
+  // Generates real RFC 5545 iCalendar .ics file using actual event date/time
   const handleSyncToOutlook = async (evt: CalendarEventItem) => {
     const safeTitle = evt.title.replace(/[^a-zA-Z0-9 ]/g, '').replace(/ /g, '_');
-    const dt = new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-
-    const icsContent = [
-      'BEGIN:VCALENDAR',
-      'VERSION:2.0',
-      'PRODID:-//Citadel People Hub//EN',
-      'CALSCALE:GREGORIAN',
-      'METHOD:PUBLISH',
-      'BEGIN:VEVENT',
-      `UID:${evt.id}-${Date.now()}@citadelcommunity.org`,
-      `DTSTAMP:${dt}`,
-      `DTSTART:${dt}`,
-      `DTEND:${dt}`,
-      `SUMMARY:${evt.title}`,
-      `DESCRIPTION:${evt.description}`,
-      'LOCATION:Citadel Community Campus\\, 30 Kudirat Abiola Way\\, Oregun\\, Ikeja\\, Lagos',
-      'STATUS:CONFIRMED',
-      'END:VEVENT',
-      'END:VCALENDAR',
-    ].join('\r\n');
+    const icsContent = buildCalendarIcs([evt]);
 
     const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
     const url = URL.createObjectURL(blob);
