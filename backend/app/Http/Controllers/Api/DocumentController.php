@@ -58,8 +58,17 @@ class DocumentController extends Controller
     {
         abort_unless($this->canViewEmployeeDocuments($request, $employee), 403);
 
+        $user = $request->user();
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        $canViewSensitive = RoleAuthorization::isGlobalHrOrAdmin($user)
+            || ($selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id);
+
         $documents = HubDocument::query()
             ->where('employee_id', $employee->id)
+            ->when(! $canViewSensitive, function ($query) {
+                $query->where('is_sensitive', false)
+                    ->whereNotIn('access_level', ['Restricted_PCCM_Only', 'PCCM_Only']);
+            })
             ->when($request->filled('category'), fn ($query) => $query->where('category', $request->category))
             ->with(['uploadedBy:id,name'])
             ->orderByDesc('created_at')
@@ -235,9 +244,8 @@ class DocumentController extends Controller
         }
 
         try {
-            $newDocument = DB::transaction(function () use ($data, $file, $path, $request, $employee, $document) {
-                Storage::disk($disk)->delete($document->storage_path);
-
+            $oldStoragePath = $document->storage_path;
+            $newDocument = DB::transaction(function () use ($data, $file, $path, $disk, $oldStoragePath, $request, $employee, $document) {
                 $newDocument = HubDocument::create([
                     'employee_id' => $employee->id,
                     'title' => $data['title'],
@@ -260,6 +268,12 @@ class DocumentController extends Controller
                 ]);
                 AuditLogger::record($request, 'Employee Documents', 'Replaced employee document', $newDocument->id, $newDocument->title, $document->file_name, $newDocument->category);
                 RealtimeEventService::publish('documents', 'UPDATE', $newDocument->id, ['employeeId' => $employee->id], (int) $request->user()->id);
+
+                if ($oldStoragePath !== '' && $oldStoragePath !== $path) {
+                    DB::afterCommit(function () use ($disk, $oldStoragePath): void {
+                        Storage::disk($disk)->delete($oldStoragePath);
+                    });
+                }
 
                 return $newDocument;
             });
@@ -342,7 +356,7 @@ class DocumentController extends Controller
                 return false;
             }
 
-            return $this->canViewEmployeeDocuments($request, $employee);
+            return $this->canAccessEmployeeDocument($request, $employee, $document);
         }
         if ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
             return false;
@@ -492,7 +506,21 @@ class DocumentController extends Controller
 
     private function canAccessEmployeeDocument(Request $request, Employee $employee, HubDocument $document): bool
     {
-        return $this->canViewEmployeeDocuments($request, $employee);
+        if (! $this->canViewEmployeeDocuments($request, $employee)) {
+            return false;
+        }
+
+        if ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
+            $user = $request->user();
+            if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
+                return true;
+            }
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+
+            return $selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id;
+        }
+
+        return true;
     }
 
     private function present(HubDocument $document): array

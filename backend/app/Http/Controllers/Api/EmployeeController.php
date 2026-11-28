@@ -152,6 +152,13 @@ class EmployeeController extends Controller
 
         DB::transaction(function () use ($request, $employee, $data): void {
             $lockedEmployee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
+            if (array_key_exists('managerId', $data)) {
+                $lockedManagerId = $data['managerId'] !== null ? (int) $data['managerId'] : null;
+                if ($lockedManagerId !== null) {
+                    Employee::query()->lockForUpdate()->find($lockedManagerId);
+                }
+                $this->hierarchy->assertNoCycle($lockedEmployee->id, $lockedManagerId);
+            }
             $previousStaffId = $lockedEmployee->staff_id;
             $previousName = $lockedEmployee->full_name;
             $previousManagerId = $lockedEmployee->manager_id;

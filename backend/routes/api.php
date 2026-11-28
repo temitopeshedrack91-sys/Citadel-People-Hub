@@ -47,6 +47,7 @@ Route::prefix('v1')->group(function () {
 
         Route::get('/dashboard/summary', [DashboardController::class, 'summary']);
         Route::get('/realtime/events', [RealtimeController::class, 'events']);
+        Route::post('/realtime/ticket', [RealtimeController::class, 'issueTicket']);
 
         Route::apiResource('employees', EmployeeController::class)->except(['destroy']);
         Route::get('/employees/{employee}/hierarchy', [EmployeeController::class, 'hierarchy']);

@@ -540,9 +540,25 @@ class AttendanceController extends Controller
         $role = RoleAuthorization::canonical($user->role);
         abort_if($role === null || $role === 'VIEWER', 403, 'You are not authorized to access attendance records.');
 
-        if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $query->whereIn('employee_id', RoleAuthorization::visibleEmployees($user)->select('id'));
+        if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            return;
         }
+
+        if (RoleAuthorization::isSupervisor($user)) {
+            $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
+            $query->whereIn('employee_id', $allowedIds === [] ? [-1] : $allowedIds);
+
+            return;
+        }
+
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        if ($selfEmployee === null) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $query->where('employee_id', (int) $selfEmployee->id);
     }
 
     private function ensureCanClock(Request $request, Employee $employee): void

@@ -141,7 +141,6 @@ class LeaveController extends Controller
             'relievingStaffId' => ['nullable', 'string', 'max:50'],
             'relievingStaffName' => ['nullable', 'string', 'max:180'],
             'handoverColleague' => ['nullable', 'string', 'max:180'],
-            'managerId' => ['nullable', 'exists:employees,id'],
             'managerName' => ['nullable', 'string', 'max:180'],
         ]);
 
@@ -233,11 +232,20 @@ class LeaveController extends Controller
         ]);
 
         $balance = DB::transaction(function () use ($request, $data) {
-            $balance = EmployeeLeaveBalance::query()->firstOrNew([
-                'employee_id' => $data['employeeId'],
-                'leave_category_id' => $data['leaveCategoryId'],
-                'year' => $data['year'],
-            ]);
+            $balance = EmployeeLeaveBalance::query()
+                ->where('employee_id', $data['employeeId'])
+                ->where('leave_category_id', $data['leaveCategoryId'])
+                ->where('year', $data['year'])
+                ->lockForUpdate()
+                ->first();
+
+            if ($balance === null) {
+                $balance = new EmployeeLeaveBalance([
+                    'employee_id' => $data['employeeId'],
+                    'leave_category_id' => $data['leaveCategoryId'],
+                    'year' => $data['year'],
+                ]);
+            }
 
             $balance->total_days = (float) $data['totalDays'];
             $balance->used_days = $balance->used_days ?? 0;

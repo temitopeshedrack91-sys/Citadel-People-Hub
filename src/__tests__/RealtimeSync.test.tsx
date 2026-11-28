@@ -388,6 +388,13 @@ describe('Citadel Realtime Synchronization & Layer Connection', () => {
 
       let pollCount = 0;
       const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes('/realtime/ticket')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ data: { ticket: 'sse-ticket-1', expiresIn: 30 } }),
+          };
+        }
         pollCount++;
         if (pollCount === 1) {
           // Initial cursor sync

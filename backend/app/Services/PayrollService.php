@@ -433,8 +433,41 @@ class PayrollService
                 throw new RuntimeException('No active employees found matching the payroll scope.');
             }
 
+            $employeeIds = $employees->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $defaultTemplate = SalaryTemplate::query()->where('is_active', true)->first();
+
+            $allAssignments = EmployeeSalaryTemplate::query()
+                ->whereIn('employee_id', $employeeIds)
+                ->orderByDesc('effective_from')
+                ->get()
+                ->groupBy('employee_id');
+
+            $bonusTotalsByEmployee = Bonus::query()
+                ->whereIn('employee_id', $employeeIds)
+                ->whereBetween('bonus_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+                ->selectRaw('employee_id, COALESCE(SUM(amount), 0) as total')
+                ->groupBy('employee_id')
+                ->pluck('total', 'employee_id');
+
+            $loanDeductionsByEmployee = LoanInstallment::query()
+                ->join('employee_loans', 'loan_installments.employee_loan_id', '=', 'employee_loans.id')
+                ->whereIn('employee_loans.employee_id', $employeeIds)
+                ->where('employee_loans.status', 'active')
+                ->whereBetween('loan_installments.due_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+                ->where('loan_installments.status', 'pending')
+                ->selectRaw('employee_loans.employee_id as employee_id, COALESCE(SUM(loan_installments.amount), 0) as total')
+                ->groupBy('employee_loans.employee_id')
+                ->pluck('total', 'employee_id');
+
+            $preloaded = [
+                'defaultTemplate' => $defaultTemplate,
+                'assignments' => $allAssignments,
+                'bonuses' => $bonusTotalsByEmployee,
+                'loans' => $loanDeductionsByEmployee,
+            ];
+
             foreach ($employees as $employee) {
-                $this->createPayrollItem($run, $employee, $periodStart, $periodEnd);
+                $this->createPayrollItem($run, $employee, $periodStart, $periodEnd, $preloaded);
             }
 
             $this->refreshRunTotals($run);
@@ -512,14 +545,30 @@ class PayrollService
     /**
      * Compute and create an individual payslip item for an employee within a run.
      */
-    private function createPayrollItem(PayrollRun $run, Employee $employee, CarbonImmutable $periodStart, CarbonImmutable $periodEnd): PayrollItem
+    /**
+     * @param  array<string, mixed>  $preloaded
+     */
+    private function createPayrollItem(PayrollRun $run, Employee $employee, CarbonImmutable $periodStart, CarbonImmutable $periodEnd, array $preloaded = []): PayrollItem
     {
-        $assignment = $this->activeSalaryAssignment($employee->id, $periodEnd);
-        if (! $assignment) {
-            $assignment = EmployeeSalaryTemplate::query()->where('employee_id', $employee->id)->latest('effective_from')->first();
+        $empAssignments = $preloaded['assignments'][$employee->id] ?? null;
+        if ($empAssignments !== null) {
+            $periodEndStr = $periodEnd->toDateString();
+            $assignment = $empAssignments->first(function (EmployeeSalaryTemplate $a) use ($periodEndStr) {
+                $from = $a->effective_from?->toDateString();
+                $to = $a->effective_to?->toDateString();
+
+                return ($from === null || $from <= $periodEndStr) && ($to === null || $to >= $periodEndStr);
+            }) ?? $empAssignments->first();
+        } else {
+            $assignment = $this->activeSalaryAssignment($employee->id, $periodEnd);
+            if (! $assignment) {
+                $assignment = EmployeeSalaryTemplate::query()->where('employee_id', $employee->id)->latest('effective_from')->first();
+            }
         }
         if (! $assignment) {
-            $defaultTmpl = SalaryTemplate::query()->where('is_active', true)->first();
+            $defaultTmpl = array_key_exists('defaultTemplate', $preloaded)
+                ? $preloaded['defaultTemplate']
+                : SalaryTemplate::query()->where('is_active', true)->first();
             if ($defaultTmpl) {
                 $assignment = new EmployeeSalaryTemplate([
                     'employee_id' => $employee->id,
@@ -548,16 +597,20 @@ class PayrollService
             ($assignment->other_allowance ?? 0)
         );
 
-        $bonusTotal = (float) Bonus::query()
-            ->where('employee_id', $employee->id)
-            ->whereBetween('bonus_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
-            ->sum('amount');
+        $bonusTotal = array_key_exists('bonuses', $preloaded)
+            ? (float) ($preloaded['bonuses'][$employee->id] ?? 0)
+            : (float) Bonus::query()
+                ->where('employee_id', $employee->id)
+                ->whereBetween('bonus_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+                ->sum('amount');
 
-        $loanDeduction = (float) LoanInstallment::query()
-            ->whereHas('loan', fn ($q) => $q->where('employee_id', $employee->id)->where('status', 'active'))
-            ->whereBetween('due_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
-            ->where('status', 'pending')
-            ->sum('amount');
+        $loanDeduction = array_key_exists('loans', $preloaded)
+            ? (float) ($preloaded['loans'][$employee->id] ?? 0)
+            : (float) LoanInstallment::query()
+                ->whereHas('loan', fn ($q) => $q->where('employee_id', $employee->id)->where('status', 'active'))
+                ->whereBetween('due_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+                ->where('status', 'pending')
+                ->sum('amount');
 
         $pf = $this->calculateProvidentFund($employee->id, $basicSalary, $assignment, $periodEnd);
         $pfDeduction = $pf['employee'];
@@ -651,6 +704,7 @@ class PayrollService
     private function settleLoanInstallments(PayrollRun $run, PayrollItem $item): void
     {
         $installments = LoanInstallment::query()
+            ->with('loan')
             ->whereHas('loan', fn ($q) => $q->where('employee_id', $item->employee_id)->where('status', 'active'))
             ->whereBetween('due_date', [$run->period_start, $run->period_end])
             ->where('status', 'pending')

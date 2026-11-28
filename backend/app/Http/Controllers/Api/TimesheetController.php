@@ -199,29 +199,32 @@ class TimesheetController extends Controller
     {
         $employee = Employee::query()->findOrFail($timesheet->employee_id);
         $this->ensureCanModifyEmployeeTimesheet($request, $employee);
-        abort_unless(in_array($timesheet->status, ['DRAFT', 'REJECTED'], true), 409, 'Only Draft or Rejected timesheets can be submitted.');
 
         $timesheet = DB::transaction(function () use ($request, $timesheet) {
+            $locked = Timesheet::query()->lockForUpdate()->findOrFail($timesheet->id);
+            abort_unless(in_array($locked->status, ['DRAFT', 'REJECTED'], true), 409, 'Only Draft or Rejected timesheets can be submitted.');
+
             $user = $request->user();
-            $timesheet->update([
+            $previousStatus = $locked->status;
+            $locked->update([
                 'status' => 'SUBMITTED',
                 'submitted_at' => now(),
             ]);
 
             TimesheetActionLog::create([
-                'timesheet_id' => $timesheet->id,
+                'timesheet_id' => $locked->id,
                 'action' => 'SUBMIT',
                 'performed_by' => $user->id,
                 'comments' => 'Timesheet submitted for supervisory approval.',
             ]);
 
-            AuditLogger::record($request, 'Timesheets', 'Submitted Timesheet', (string) $timesheet->id, "Timesheet #{$timesheet->id}", 'DRAFT', 'SUBMITTED');
-            RealtimeEventService::publish('timesheets', 'UPDATE', $timesheet->id, [
-                'employeeId' => $timesheet->employee_id,
+            AuditLogger::record($request, 'Timesheets', 'Submitted Timesheet', (string) $locked->id, "Timesheet #{$locked->id}", $previousStatus, 'SUBMITTED');
+            RealtimeEventService::publish('timesheets', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
                 'status' => 'SUBMITTED',
             ], (int) $user->id);
 
-            return $timesheet;
+            return $locked;
         });
 
         return response()->json(['data' => $this->present($timesheet->load(['employee', 'items', 'actionLogs']))]);
@@ -230,30 +233,35 @@ class TimesheetController extends Controller
     public function approve(Request $request, Timesheet $timesheet): JsonResponse
     {
         $this->authorizeApprover($request, $timesheet);
-        abort_unless($timesheet->status === 'SUBMITTED', 409, 'Only submitted timesheets can be approved.');
+        $data = $request->validate([
+            'comments' => ['sometimes', 'nullable', 'string', 'max:1000'],
+        ]);
 
-        $timesheet = DB::transaction(function () use ($request, $timesheet) {
+        $timesheet = DB::transaction(function () use ($request, $timesheet, $data) {
+            $locked = Timesheet::query()->lockForUpdate()->findOrFail($timesheet->id);
+            abort_unless($locked->status === 'SUBMITTED', 409, 'Only submitted timesheets can be approved.');
+
             $user = $request->user();
-            $timesheet->update([
+            $locked->update([
                 'status' => 'APPROVED',
                 'approved_by' => $user->id,
                 'approved_at' => now(),
             ]);
 
             TimesheetActionLog::create([
-                'timesheet_id' => $timesheet->id,
+                'timesheet_id' => $locked->id,
                 'action' => 'APPROVE',
                 'performed_by' => $user->id,
-                'comments' => $request->input('comments', 'Timesheet approved by supervisor.'),
+                'comments' => $data['comments'] ?? 'Timesheet approved by supervisor.',
             ]);
 
-            AuditLogger::record($request, 'Timesheets', 'Approved Timesheet', (string) $timesheet->id, "Timesheet #{$timesheet->id}", 'SUBMITTED', 'APPROVED');
-            RealtimeEventService::publish('timesheets', 'UPDATE', $timesheet->id, [
-                'employeeId' => $timesheet->employee_id,
+            AuditLogger::record($request, 'Timesheets', 'Approved Timesheet', (string) $locked->id, "Timesheet #{$locked->id}", 'SUBMITTED', 'APPROVED');
+            RealtimeEventService::publish('timesheets', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
                 'status' => 'APPROVED',
             ], (int) $user->id);
 
-            return $timesheet;
+            return $locked;
         });
 
         return response()->json(['data' => $this->present($timesheet->load(['employee', 'items', 'actionLogs']))]);
@@ -262,33 +270,35 @@ class TimesheetController extends Controller
     public function reject(Request $request, Timesheet $timesheet): JsonResponse
     {
         $this->authorizeApprover($request, $timesheet);
-        abort_unless($timesheet->status === 'SUBMITTED', 409, 'Only submitted timesheets can be rejected.');
 
         $data = $request->validate([
             'comments' => ['required', 'string', 'max:1000'],
         ]);
 
         $timesheet = DB::transaction(function () use ($request, $timesheet, $data) {
+            $locked = Timesheet::query()->lockForUpdate()->findOrFail($timesheet->id);
+            abort_unless($locked->status === 'SUBMITTED', 409, 'Only submitted timesheets can be rejected.');
+
             $user = $request->user();
-            $timesheet->update([
+            $locked->update([
                 'status' => 'REJECTED',
                 'comments' => $data['comments'],
             ]);
 
             TimesheetActionLog::create([
-                'timesheet_id' => $timesheet->id,
+                'timesheet_id' => $locked->id,
                 'action' => 'REJECT',
                 'performed_by' => $user->id,
                 'comments' => $data['comments'],
             ]);
 
-            AuditLogger::record($request, 'Timesheets', 'Rejected Timesheet', (string) $timesheet->id, "Timesheet #{$timesheet->id}", 'SUBMITTED', 'REJECTED');
-            RealtimeEventService::publish('timesheets', 'UPDATE', $timesheet->id, [
-                'employeeId' => $timesheet->employee_id,
+            AuditLogger::record($request, 'Timesheets', 'Rejected Timesheet', (string) $locked->id, "Timesheet #{$locked->id}", 'SUBMITTED', 'REJECTED');
+            RealtimeEventService::publish('timesheets', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
                 'status' => 'REJECTED',
             ], (int) $user->id);
 
-            return $timesheet;
+            return $locked;
         });
 
         return response()->json(['data' => $this->present($timesheet->load(['employee', 'items', 'actionLogs']))]);
@@ -298,29 +308,31 @@ class TimesheetController extends Controller
     {
         $employee = Employee::query()->findOrFail($timesheet->employee_id);
         $this->ensureCanModifyEmployeeTimesheet($request, $employee);
-        abort_unless(in_array($timesheet->status, ['SUBMITTED', 'REJECTED'], true), 409, 'Cannot reset an approved timesheet.');
 
         $timesheet = DB::transaction(function () use ($request, $timesheet) {
+            $locked = Timesheet::query()->lockForUpdate()->findOrFail($timesheet->id);
+            abort_unless(in_array($locked->status, ['SUBMITTED', 'REJECTED'], true), 409, 'Cannot reset an approved timesheet.');
+
             $user = $request->user();
-            $previousStatus = $timesheet->status;
-            $timesheet->update([
+            $previousStatus = $locked->status;
+            $locked->update([
                 'status' => 'DRAFT',
             ]);
 
             TimesheetActionLog::create([
-                'timesheet_id' => $timesheet->id,
+                'timesheet_id' => $locked->id,
                 'action' => 'RESET',
                 'performed_by' => $user->id,
                 'comments' => 'Reset to draft state for modifications.',
             ]);
 
-            AuditLogger::record($request, 'Timesheets', 'Reset Timesheet', (string) $timesheet->id, "Timesheet #{$timesheet->id}", $previousStatus, 'DRAFT');
-            RealtimeEventService::publish('timesheets', 'UPDATE', $timesheet->id, [
-                'employeeId' => $timesheet->employee_id,
+            AuditLogger::record($request, 'Timesheets', 'Reset Timesheet', (string) $locked->id, "Timesheet #{$locked->id}", $previousStatus, 'DRAFT');
+            RealtimeEventService::publish('timesheets', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
                 'status' => 'DRAFT',
             ], (int) $user->id);
 
-            return $timesheet;
+            return $locked;
         });
 
         return response()->json(['data' => $this->present($timesheet->load(['employee', 'items', 'actionLogs']))]);

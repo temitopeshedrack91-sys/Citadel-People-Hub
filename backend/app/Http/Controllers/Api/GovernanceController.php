@@ -56,11 +56,13 @@ class GovernanceController extends Controller
     public function indexProfileChanges(Request $request): JsonResponse
     {
         $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot access profile change requests.');
+
         $query = ProfileChangeRequest::query()->latest('created_at');
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id');
-            $query->whereIn('employee_id', $visibleIds);
+            $visibleIds = $this->scopedGovernanceEmployeeIds($user);
+            $query->whereIn('employee_id', $visibleIds === [] ? [-1] : $visibleIds);
         }
 
         return response()->json([
@@ -203,11 +205,13 @@ class GovernanceController extends Controller
     public function indexLifecycleEvents(Request $request): JsonResponse
     {
         $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot access employee lifecycle events.');
+
         $query = EmployeeLifecycleEvent::query()->latest('created_at');
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id');
-            $query->whereIn('employee_id', $visibleIds);
+            $visibleIds = $this->scopedGovernanceEmployeeIds($user);
+            $query->whereIn('employee_id', $visibleIds === [] ? [-1] : $visibleIds);
         }
 
         return response()->json([
@@ -236,8 +240,14 @@ class GovernanceController extends Controller
 
         $employee = Employee::query()->findOrFail($data['employeeId']);
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id')->all();
-            abort_unless(in_array($employee->id, $visibleIds, true), 403, 'Employee is outside your supervisory scope.');
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            abort_if(
+                $selfEmployee !== null && (int) $selfEmployee->id === (int) $employee->id,
+                403,
+                'Supervisors cannot initiate lifecycle events for themselves.'
+            );
+            $subordinateIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
+            abort_unless(in_array((int) $employee->id, $subordinateIds, true), 403, 'Employee is outside your supervisory scope.');
         }
 
         $record = DB::transaction(function () use ($request, $user, $employee, $data): EmployeeLifecycleEvent {
@@ -531,5 +541,17 @@ class GovernanceController extends Controller
             'approvedByName' => $item->approved_by_name,
             'approvedAt' => $item->approved_at?->toISOString(),
         ];
+    }
+
+    /** @return array<int, int> */
+    private function scopedGovernanceEmployeeIds($user): array
+    {
+        if (RoleAuthorization::isSupervisor($user)) {
+            return RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
+        }
+
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+
+        return $selfEmployee !== null ? [(int) $selfEmployee->id] : [];
     }
 }

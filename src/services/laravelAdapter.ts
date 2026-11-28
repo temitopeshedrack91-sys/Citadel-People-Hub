@@ -1208,7 +1208,7 @@ export class LaravelPerformanceRepository implements IPerformanceRepository {
   }
 
   async deleteKpi(id: number): Promise<void> {
-    await requestLaravelData(`/performance/kpis/${id}`, {
+    await requestLaravel(`/performance/kpis/${id}`, {
       method: 'DELETE',
     });
   }

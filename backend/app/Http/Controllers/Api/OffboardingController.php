@@ -55,9 +55,10 @@ class OffboardingController extends Controller
         }
 
         $records = $query->latest()->limit(200)->get();
+        $blockingLoansByEmployee = $this->findBlockingLoansBatch($records->pluck('employee_id')->unique()->map(fn ($id) => (int) $id)->all());
 
         return response()->json([
-            'data' => $records->map(fn (OffboardingRequest $req) => $this->present($req)),
+            'data' => $records->map(fn (OffboardingRequest $req) => $this->present($req, $blockingLoansByEmployee[(int) $req->employee_id] ?? [])),
         ]);
     }
 
@@ -337,6 +338,23 @@ class OffboardingController extends Controller
         $updated = DB::transaction(function () use ($request, $user, $offboardingRequest, $data): OffboardingRequest {
             $locked = OffboardingRequest::query()->with(['employee.entity', 'employee.department', 'employee.supervisor'])->lockForUpdate()->findOrFail($offboardingRequest->id);
 
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            abort_if(
+                $selfEmployee !== null && (int) $selfEmployee->id === (int) $locked->employee_id,
+                403,
+                'You cannot sign off your own offboarding clearance.'
+            );
+
+            if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+                $targetEmployee = $locked->employee;
+                $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
+                $inScope = $targetEmployee !== null && (
+                    RoleAuthorization::canManageEmployee($user, $targetEmployee)
+                    || in_array((int) $locked->employee_id, $allowedIds, true)
+                );
+                abort_unless($inScope, 403, 'You are not authorized to sign off clearance for an employee outside your scope.');
+            }
+
             $this->assertVersion($locked, $data['version'] ?? null);
             abort_unless(
                 $locked->manager_endorsed
@@ -509,43 +527,42 @@ class OffboardingController extends Controller
             : null;
         if ($candidateUser !== null) {
             $role = RoleAuthorization::canonical($candidateUser->role);
-            if (in_array($role, ['PCCM_SUPER_ADMIN', 'HR_STAFF', 'BUSINESS_HEAD', 'DEPARTMENT_HEAD', 'MANAGER'], true)) {
+            if (in_array($role, ['ADMIN', 'HR_STAFF', 'MANAGER'], true)) {
                 return true;
             }
         }
 
-        if (Employee::query()->where('manager_id', $candidate->id)->exists()) {
-            return true;
+        return Employee::query()->where('manager_id', $candidate->id)->exists();
+    }
+
+    /** @return array<int, array<int, string>> */
+    private function findBlockingLoansBatch(array $employeeIds): array
+    {
+        if ($employeeIds === []) {
+            return [];
         }
 
-        $title = strtolower((string) $candidate->job_title);
-        foreach (['manager', 'director', 'head', 'lead', 'chief', 'vp', 'president', 'principal', 'supervisor', 'coordinator', 'controller', 'admin', 'hr'] as $keyword) {
-            if (str_contains($title, $keyword)) {
-                return true;
+        $loans = EmployeeLoan::query()
+            ->with('installments')
+            ->whereIn('employee_id', $employeeIds)
+            ->whereNotIn('status', ['paid', 'closed', 'rejected', 'cancelled'])
+            ->get();
+
+        $grouped = [];
+        foreach ($loans as $loan) {
+            $remaining = (float) $loan->remaining_balance;
+            if ($remaining > 0.01) {
+                $grouped[(int) $loan->employee_id][] = sprintf('%s (Balance: %.2f)', $loan->loan_number, $remaining);
             }
         }
 
-        return false;
+        return $grouped;
     }
 
     /** @return array<int, string> */
     private function findBlockingLoans(int $employeeId): array
     {
-        $loans = EmployeeLoan::query()
-            ->with('installments')
-            ->where('employee_id', $employeeId)
-            ->whereNotIn('status', ['paid', 'closed', 'rejected', 'cancelled'])
-            ->get();
-
-        $blockers = [];
-        foreach ($loans as $loan) {
-            $remaining = (float) $loan->remaining_balance;
-            if ($remaining > 0.01) {
-                $blockers[] = sprintf('%s (Balance: %.2f)', $loan->loan_number, $remaining);
-            }
-        }
-
-        return $blockers;
+        return $this->findBlockingLoansBatch([$employeeId])[$employeeId] ?? [];
     }
 
     private function notifyManagersAndHr(Employee $employee, string $title, string $message): void
@@ -575,9 +592,9 @@ class OffboardingController extends Controller
         ]);
     }
 
-    private function present(OffboardingRequest $req): array
+    private function present(OffboardingRequest $req, ?array $preloadedBlockingLoans = null): array
     {
-        $blockingLoans = $this->findBlockingLoans($req->employee_id);
+        $blockingLoans = $preloadedBlockingLoans ?? $this->findBlockingLoans($req->employee_id);
         $clearances = array_merge([
             'it' => false,
             'facilities' => false,

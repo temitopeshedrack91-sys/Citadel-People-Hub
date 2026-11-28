@@ -112,29 +112,9 @@ class LeaveWorkflowService
             $directHrLeaveTypes = ['Exam Leave', 'Compassionate Leave'];
             $requiresDirectHrApproval = in_array($data['leaveType'], $directHrLeaveTypes, true);
 
-            $requestedManagerId = $data['managerId'] ?? null;
-            if ($requestedManagerId !== null && $requestedManagerId !== '') {
-                if ((string) $requestedManagerId === (string) $employee->id) {
-                    throw ValidationException::withMessages([
-                        'managerId' => ['You cannot select yourself as your own reviewing manager.'],
-                    ]);
-                }
-                $supervisor = $this->employees->findById((int) $requestedManagerId);
-                if ($supervisor === null) {
-                    throw ValidationException::withMessages([
-                        'managerId' => ['The selected reviewing manager could not be found.'],
-                    ]);
-                }
-                if (! $this->isEligibleSupervisor($supervisor, $employee)) {
-                    throw ValidationException::withMessages([
-                        'managerId' => ['The selected staff member does not hold supervisory or management approval authority.'],
-                    ]);
-                }
-            } else {
-                $supervisor = $employee->manager_id !== null && is_numeric($employee->manager_id)
-                    ? $this->employees->findById((int) $employee->manager_id)
-                    : null;
-            }
+            $supervisor = $employee->manager_id !== null && is_numeric($employee->manager_id)
+                ? $this->employees->findById((int) $employee->manager_id)
+                : null;
 
             $routeToManagerFirst = ! $requiresDirectHrApproval && $supervisor !== null;
             $initialStage = $routeToManagerFirst ? 'MANAGER' : 'HR';
@@ -490,17 +470,6 @@ class LeaveWorkflowService
             }
         }
 
-        if (Employee::query()->where('manager_id', (string) $candidate->id)->exists()) {
-            return true;
-        }
-
-        $title = strtolower((string) ($candidate->job_title ?? ''));
-        foreach (['head', 'manager', 'director', 'lead', 'supervisor', 'pastor', 'coordinator', 'chief', 'vp', 'executive', 'hr', 'pccm'] as $keyword) {
-            if (str_contains($title, $keyword)) {
-                return true;
-            }
-        }
-
-        return false;
+        return Employee::query()->where('manager_id', (string) $candidate->id)->exists();
     }
 }

@@ -196,12 +196,13 @@ class TrainingController extends Controller
         ]);
 
         $enrollment = DB::transaction(function () use ($request, $trainingSession, $data) {
-            if ($trainingSession->enrollments()->count() >= $trainingSession->max_capacity) {
+            $lockedSession = TrainingSession::query()->lockForUpdate()->findOrFail($trainingSession->id);
+            if ($lockedSession->enrollments()->count() >= $lockedSession->max_capacity) {
                 abort(422, 'This training session has reached maximum attendee capacity.');
             }
 
             $alreadyEnrolled = EmployeeTraining::query()
-                ->where('session_id', $trainingSession->id)
+                ->where('session_id', $lockedSession->id)
                 ->where('employee_id', $data['employeeId'])
                 ->exists();
 
@@ -210,13 +211,13 @@ class TrainingController extends Controller
             }
 
             $enrollment = EmployeeTraining::create([
-                'session_id' => $trainingSession->id,
+                'session_id' => $lockedSession->id,
                 'employee_id' => $data['employeeId'],
                 'status' => 'Enrolled',
             ]);
 
             $employee = Employee::query()->find($data['employeeId']);
-            AuditLogger::record($request, 'Training', 'Enrolled Employee', (string) $enrollment->id, "{$employee?->full_name} in {$trainingSession->session_name}", null, 'Enrolled');
+            AuditLogger::record($request, 'Training', 'Enrolled Employee', (string) $enrollment->id, "{$employee?->full_name} in {$lockedSession->session_name}", null, 'Enrolled');
 
             return $enrollment;
         });

@@ -226,9 +226,24 @@ class RealtimeSyncManager {
       return;
     }
 
+    void this.openSseWithTicket(apiBase);
+  }
+
+  private async openSseWithTicket(apiBase: string): Promise<void> {
     try {
+      const ticketRes = await requestLaravelData<{ ticket: string }>('/realtime/ticket', {
+        method: 'POST',
+      });
+      const ticket = ticketRes?.ticket;
+      if (!ticket || !this.isSseEnabled() || this.channels.size === 0) {
+        return;
+      }
+      if (this.eventSource && this.eventSource.readyState !== EventSource.CLOSED) {
+        return;
+      }
+
       const sinceParam = this.lastEventId !== null ? `&since=${this.lastEventId}` : '';
-      const streamUrl = `${apiBase}/api/v1/realtime/stream?token=${encodeURIComponent(token)}${sinceParam}`;
+      const streamUrl = `${apiBase}/api/v1/realtime/stream?ticket=${encodeURIComponent(ticket)}${sinceParam}`;
       const es = new EventSource(streamUrl);
       this.eventSource = es;
 

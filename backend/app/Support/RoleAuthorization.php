@@ -132,12 +132,17 @@ class RoleAuthorization
         $query = Employee::query();
         $rawRole = strtoupper(trim($user->role ?? ''));
 
-        if (self::isGlobalHrOrAdmin($user)
-            || in_array($rawRole, ['VIEWER', 'AUDITOR', 'READONLY', 'GUEST'], true)) {
+        if (self::isGlobalHrOrAdmin($user)) {
             return $query;
         }
 
         $selfEmployee = self::resolveEmployee($user);
+
+        if (in_array($rawRole, ['VIEWER', 'AUDITOR', 'READONLY', 'GUEST'], true)) {
+            return $selfEmployee !== null
+                ? $query->where('employees.id', $selfEmployee->id)
+                : $query->whereRaw('1 = 0');
+        }
 
         if ($rawRole === 'MANAGER') {
             if ($selfEmployee === null) {
@@ -150,7 +155,7 @@ class RoleAuthorization
                 $hierarchy->getSubtreeEmployeeIds((int) $selfEmployee->id)
             )));
 
-            return $query->whereIn('id', $allowedIds);
+            return $query->whereIn('employees.id', $allowedIds);
         }
 
         if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
@@ -158,38 +163,19 @@ class RoleAuthorization
 
             return $entityMatches === []
                 ? $query->whereRaw('1 = 0')
-                : $query->whereIn('entity_id', $entityMatches);
+                : $query->whereIn('employees.entity_id', $entityMatches);
         }
 
         if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-            return $query->where('department_id', $user->department_id);
+            return $query->where('employees.department_id', $user->department_id);
         }
 
         if (self::canonical($rawRole) === 'EMPLOYEE') {
-            $allowedIds = [];
-            if ($selfEmployee !== null) {
-                $hierarchy = app(EmployeeHierarchyService::class);
-                $allowedIds = array_merge(
-                    [(int) $selfEmployee->id],
-                    $hierarchy->getAncestorEmployeeIds((int) $selfEmployee->id),
-                    $hierarchy->getSubtreeEmployeeIds((int) $selfEmployee->id)
-                );
+            if ($selfEmployee === null) {
+                return $query->whereRaw('1 = 0');
             }
 
-            if ($user->department_id !== null) {
-                $deptIds = Employee::query()
-                    ->where('department_id', $user->department_id)
-                    ->pluck('id')
-                    ->map(fn ($id) => (int) $id)
-                    ->all();
-                $allowedIds = array_merge($allowedIds, $deptIds);
-            }
-
-            $allowedIds = array_values(array_unique($allowedIds));
-
-            return $allowedIds === []
-                ? $query->whereRaw('1 = 0')
-                : $query->whereIn('id', $allowedIds);
+            return $query->where('employees.id', (int) $selfEmployee->id);
         }
 
         return $query->whereRaw('1 = 0');

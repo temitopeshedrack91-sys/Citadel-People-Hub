@@ -9,7 +9,8 @@ use App\Models\User;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Laravel\Sanctum\PersonalAccessToken;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -53,19 +54,44 @@ class RealtimeController extends Controller
         $since = max(0, (int) $request->input('since', 0));
         $scope = $this->resolveUserScope($user);
 
-        $events = RealtimeEvent::query()
+        $batch = RealtimeEvent::query()
             ->where('id', '>', $since)
             ->orderBy('id')
             ->limit(100)
-            ->get()
+            ->get();
+
+        $batchMaxId = $batch->isNotEmpty() ? (int) $batch->last()->id : $since;
+
+        $events = $batch
             ->filter(fn (RealtimeEvent $ev) => $this->canReceiveEvent($user, $ev, $scope))
             ->values()
             ->map(fn (RealtimeEvent $ev) => $this->formatEventForUser($ev, $scope['isHr']));
 
         return response()->json([
             'data' => [
-                'latestId' => $latestId,
+                'latestId' => $batchMaxId,
                 'events' => $events,
+            ],
+        ]);
+    }
+
+    /**
+     * Issue a short-lived, single-use SSE connection ticket for authenticated users.
+     *
+     * POST /api/v1/realtime/ticket
+     */
+    public function issueTicket(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User && $user->is_active !== false, 401, 'Unauthenticated.');
+
+        $ticket = Str::random(48);
+        Cache::put('realtime_ticket:'.hash('sha256', $ticket), (int) $user->id, now()->addSeconds(30));
+
+        return response()->json([
+            'data' => [
+                'ticket' => $ticket,
+                'expiresIn' => 30,
             ],
         ]);
     }
@@ -73,19 +99,21 @@ class RealtimeController extends Controller
     /**
      * Server-Sent Events stream for real-time updates.
      *
-     * GET /api/v1/realtime/stream?since={id}
+     * GET /api/v1/realtime/stream?ticket={ticket}&since={id}
      */
     public function stream(Request $request): StreamedResponse
     {
-        $user = $request->user() ?? auth('sanctum')->user();
+        $user = $request->user() ?? auth()->user() ?? auth('sanctum')->user();
         if (! $user) {
-            $token = $request->bearerToken() ?: (string) $request->query('token', '');
-            $accessToken = $token !== '' ? PersonalAccessToken::findToken($token) : null;
-            if ($accessToken && (! $accessToken->expires_at || $accessToken->expires_at->isFuture())) {
-                $user = $accessToken->tokenable;
+            $ticket = (string) $request->query('ticket', '');
+            if ($ticket !== '') {
+                $userId = Cache::pull('realtime_ticket:'.hash('sha256', $ticket));
+                if ($userId !== null) {
+                    $user = User::query()->find((int) $userId);
+                }
             }
         }
-        abort_unless($user instanceof User, 401, 'Unauthenticated.');
+        abort_unless($user instanceof User && $user->is_active !== false, 401, 'Unauthenticated.');
 
         $scope = $this->resolveUserScope($user);
         $lastEventHeader = $request->header('Last-Event-ID');

@@ -504,8 +504,12 @@ class HierarchyAndTwoStageLeaveTest extends TestCase
         $this->assertContains('leave_requests', $tables);
         $this->assertContains('leave_balances', $tables);
 
-        $sse = $this->actingAs($this->managerUser)
-            ->get("/api/v1/realtime/stream?since={$initialLatest}&once=1");
+        $ticket = $this->actingAs($this->managerUser)
+            ->postJson('/api/v1/realtime/ticket')
+            ->assertOk()
+            ->json('data.ticket');
+
+        $sse = $this->get("/api/v1/realtime/stream?ticket={$ticket}&since={$initialLatest}&once=1");
         $sse->assertOk();
         $this->assertStringContainsString('text/event-stream', (string) $sse->headers->get('Content-Type'));
         $content = $sse->streamedContent();
@@ -513,9 +517,13 @@ class HierarchyAndTwoStageLeaveTest extends TestCase
         $this->assertStringContainsString('event: ping', $content);
 
         $latestId = (int) $eventsRes->json('data.latestId');
-        $resumed = $this->actingAs($this->managerUser)
-            ->withHeader('Last-Event-ID', (string) $latestId)
-            ->get('/api/v1/realtime/stream?once=1');
+        $resumeTicket = $this->actingAs($this->managerUser)
+            ->postJson('/api/v1/realtime/ticket')
+            ->assertOk()
+            ->json('data.ticket');
+
+        $resumed = $this->withHeader('Last-Event-ID', (string) $latestId)
+            ->get("/api/v1/realtime/stream?ticket={$resumeTicket}&once=1");
         $resumed->assertOk();
         $resumedContent = $resumed->streamedContent();
         $this->assertStringContainsString("id: {$latestId}\nevent: connected", $resumedContent);

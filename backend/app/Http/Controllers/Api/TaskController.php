@@ -244,7 +244,7 @@ class TaskController extends Controller
         $previous = $task->assignment_status;
         $task->update([
             'assignment_status' => $validated['status'],
-            'decline_reason' => $validated['status'] === 'declined' ? $validated['reason'] : null,
+            'decline_reason' => $validated['status'] === 'declined' ? ($validated['reason'] ?? null) : null,
         ]);
         AuditLogger::record($request, 'Tasks', 'Responded to task assignment', $task->id, $task->title, $previous, $task->assignment_status);
 
