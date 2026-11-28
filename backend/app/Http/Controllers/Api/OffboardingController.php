@@ -109,6 +109,11 @@ class OffboardingController extends Controller
         if (! empty($data['managerId'])) {
             abort_if((int) $data['managerId'] === (int) $targetEmployee->id, 422, 'You cannot select yourself as your reviewing manager.');
             $selectedManager = Employee::query()->find($data['managerId']);
+            abort_if(
+                $selectedManager && ! $this->isEligibleSupervisor($targetEmployee, $selectedManager),
+                422,
+                'Selected reviewing manager must hold a supervisory, managerial, or HR authority role.'
+            );
         }
 
         $managerId = $selectedManager
@@ -450,13 +455,20 @@ class OffboardingController extends Controller
 
     private function authorizeManagerStage(User $user, OffboardingRequest $exit): void
     {
+        $selfEmployee = $user->staff_id
+            ? Employee::query()->where('staff_id', $user->staff_id)->first()
+            : null;
+
+        abort_if(
+            $selfEmployee && (int) $selfEmployee->id === (int) $exit->employee_id,
+            403,
+            'You cannot endorse your own resignation request.'
+        );
+
         if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
             return;
         }
 
-        $selfEmployee = $user->staff_id
-            ? Employee::query()->where('staff_id', $user->staff_id)->first()
-            : null;
         if ($selfEmployee && $exit->manager_id && (int) $exit->manager_id === (int) $selfEmployee->id) {
             return;
         }
@@ -466,6 +478,40 @@ class OffboardingController extends Controller
         }
 
         abort(403, 'You are not authorized to endorse this employee\'s resignation.');
+    }
+
+    private function isEligibleSupervisor(Employee $applicant, Employee $candidate): bool
+    {
+        if ((int) $applicant->id === (int) $candidate->id) {
+            return false;
+        }
+
+        if ($applicant->manager_id !== null && (int) $applicant->manager_id === (int) $candidate->id) {
+            return true;
+        }
+
+        $candidateUser = $candidate->staff_id
+            ? User::query()->where('staff_id', $candidate->staff_id)->first()
+            : null;
+        if ($candidateUser !== null) {
+            $role = RoleAuthorization::canonical($candidateUser->role);
+            if (in_array($role, ['PCCM_SUPER_ADMIN', 'HR_STAFF', 'BUSINESS_HEAD', 'DEPARTMENT_HEAD', 'MANAGER'], true)) {
+                return true;
+            }
+        }
+
+        if (Employee::query()->where('manager_id', $candidate->id)->exists()) {
+            return true;
+        }
+
+        $title = strtolower((string) $candidate->job_title);
+        foreach (['manager', 'director', 'head', 'lead', 'chief', 'vp', 'president', 'principal', 'supervisor', 'coordinator', 'controller', 'admin', 'hr'] as $keyword) {
+            if (str_contains($title, $keyword)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array<int, string> */

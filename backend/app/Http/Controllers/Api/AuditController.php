@@ -15,17 +15,33 @@ class AuditController extends Controller
         abort_unless(RoleAuthorization::canonical($request->user()->role) === 'ADMIN', 403);
         $filters = $request->validate([
             'limit' => ['sometimes', 'integer', 'min:1', 'max:200'],
+            'cursor' => ['sometimes', 'integer', 'min:1'],
             'module' => ['sometimes', 'string', 'max:100'],
             'userId' => ['sometimes', 'integer', 'min:1'],
         ]);
-        $logs = AuditLog::query()
+        $limit = (int) ($filters['limit'] ?? 50);
+
+        $rows = AuditLog::query()
             ->when(isset($filters['module']) && $filters['module'] !== 'All', fn ($query) => $query->where('module', $filters['module']))
             ->when(isset($filters['userId']), fn ($query) => $query->where('user_id', $filters['userId']))
-            ->latest()
-            ->limit($filters['limit'] ?? 50)
+            ->when(isset($filters['cursor']), fn ($query) => $query->where('id', '<', (int) $filters['cursor']))
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit($limit + 1)
             ->get();
 
-        return response()->json(['data' => $logs->map(fn (AuditLog $log) => $this->present($log))]);
+        $hasMore = $rows->count() > $limit;
+        $logs = $hasMore ? $rows->slice(0, $limit)->values() : $rows;
+        $nextCursor = $hasMore && $logs->isNotEmpty() ? (int) $logs->last()->id : null;
+
+        return response()->json([
+            'data' => $logs->map(fn (AuditLog $log) => $this->present($log)),
+            'meta' => [
+                'limit' => $limit,
+                'has_more' => $hasMore,
+                'next_cursor' => $nextCursor,
+            ],
+        ]);
     }
 
     private function present(AuditLog $log): array

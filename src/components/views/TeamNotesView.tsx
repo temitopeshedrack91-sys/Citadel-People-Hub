@@ -10,10 +10,13 @@ import { ListDetailLayout, ListItem } from '../common/ListDetailLayout';
 import { useAuth } from '../../context/AuthContext';
 import {
   buildNoteAvatars,
+  createTeamNote,
+  fetchTeamNotes,
+  isTeamNotesApiEnabled,
   loadTeamNotes,
-  saveTeamNotes,
   type TeamNoteItem,
 } from '../../services/teamNotesStore';
+import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 
 export const TeamNotesView: React.FC = () => {
   const { currentUser } = useAuth();
@@ -24,14 +27,28 @@ export const TeamNotesView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    const sync = () => {
-      const latest = loadTeamNotes();
+  const refreshNotes = async () => {
+    try {
+      const latest = await fetchTeamNotes();
       setNotes(latest);
+      setSelectedNoteId((prev) => prev || latest[0]?.id || null);
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to load workspace team notes.');
+    }
+  };
+
+  useEffect(() => {
+    void refreshNotes();
+    const sync = () => {
+      void refreshNotes();
     };
     window.addEventListener('citadel:team-notes-updated', sync);
     return () => window.removeEventListener('citadel:team-notes-updated', sync);
   }, []);
+
+  useRealtimeTable('team_notes', () => {
+    void refreshNotes();
+  });
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -86,28 +103,32 @@ export const TeamNotesView: React.FC = () => {
     return true;
   });
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (currentUser.role === 'VIEWER') {
+      showToast('Read-only accounts cannot create team notes.');
+      return;
+    }
     if (!newTitle.trim()) return;
 
-    const note: TeamNoteItem = {
-      id: `note-${Date.now()}`,
-      title: newTitle.trim(),
-      category: newCat,
-      description: newDesc.trim(),
-      collaborators: newCollab.trim() ? `Collaborate with ${newCollab.trim()}` : `Posted by ${currentUser.name}`,
-      date: 'Just now',
-      avatars: buildNoteAvatars(currentUser.name, newCollab),
-    };
+    try {
+      const created = await createTeamNote({
+        title: newTitle.trim(),
+        category: newCat,
+        description: newDesc.trim(),
+        collaborators: newCollab.trim() ? `Collaborate with ${newCollab.trim()}` : `Posted by ${currentUser.name}`,
+        avatars: buildNoteAvatars(currentUser.name, newCollab),
+      });
 
-    const nextNotes = [note, ...notes];
-    setNotes(nextNotes);
-    saveTeamNotes(nextNotes);
-    setSelectedNoteId(note.id);
-    setIsModalOpen(false);
-    setNewTitle('');
-    setNewDesc('');
-    showToast('Team note saved and synced.');
+      setNotes((prev) => [created, ...prev.filter((n) => n.id !== created.id)]);
+      setSelectedNoteId(created.id);
+      setIsModalOpen(false);
+      setNewTitle('');
+      setNewDesc('');
+      showToast('Team note saved and synced.');
+    } catch (err: any) {
+      showToast(err?.message || 'Unable to save team note.');
+    }
   };
 
   const listItems: ListItem<TeamNoteItem>[] = filteredNotes.map((n) => ({
@@ -211,7 +232,9 @@ export const TeamNotesView: React.FC = () => {
         <div className="p-4 rounded-2xl bg-slate-50/50 border border-slate-200/70 text-xs text-slate-500 space-y-1.5">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
             <span>Governance &amp; Handover Status</span>
-            <span className="text-[#174EA6] font-bold">Saved locally</span>
+            <span className="text-[#174EA6] font-bold">
+              {isTeamNotesApiEnabled() ? 'Synced with Workspace' : 'Saved in Workspace'}
+            </span>
           </div>
           <p className="text-[11px] text-slate-500">
             Notes created here persist across sessions and stay synchronized with the Executive Dashboard team notes widget.

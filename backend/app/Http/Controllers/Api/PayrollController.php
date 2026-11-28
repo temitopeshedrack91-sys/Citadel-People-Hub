@@ -479,11 +479,40 @@ class PayrollController extends Controller
      */
     public function storeLoan(Request $request): JsonResponse
     {
-        $this->authorizeRole($request, self::HR_ROLES);
+        $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot submit loan applications.');
+
+        $isHR = RoleAuthorization::isGlobalHrOrAdmin($user) || in_array($user->role, self::HR_ROLES, true);
+        $selfEmployee = $this->resolveUserEmployee($user);
+
+        if (! $isHR) {
+            abort_unless($selfEmployee !== null, 403, 'No employee record is linked to your account.');
+            if ($request->filled('employee_id') && (int) $request->input('employee_id') !== (int) $selfEmployee->id) {
+                abort(403, 'You can only submit loan applications for your own employee record.');
+            }
+        }
 
         $input = $request->all();
+        if (! $isHR && $selfEmployee) {
+            $input['employee_id'] = $selfEmployee->id;
+        }
         if (empty($input['loan_reference'])) {
-            $input['loan_reference'] = 'LN-' . date('Ymd') . '-' . strtoupper(\Illuminate\Support\Str::random(6));
+            $year = date('Y');
+            $prefix = "LN-{$year}-";
+            $input['loan_reference'] = \App\Services\DocumentSequenceService::nextCode('LN', $year, 4, function () use ($prefix): int {
+                $latest = EmployeeLoan::query()
+                    ->where('loan_reference', 'like', $prefix.'%')
+                    ->orderByDesc('loan_reference')
+                    ->value('loan_reference');
+                if (is_string($latest) && preg_match('/^LN-\d{4}-(\d+)$/', $latest, $m)) {
+                    return (int) $m[1];
+                }
+
+                return 0;
+            });
+            while (EmployeeLoan::query()->where('loan_reference', $input['loan_reference'])->exists()) {
+                $input['loan_reference'] = \App\Services\DocumentSequenceService::nextCode('LN', $year, 4);
+            }
         }
         if (!isset($input['installment_count']) && isset($input['total_installments'])) {
             $input['installment_count'] = (int) $input['total_installments'];
@@ -507,8 +536,11 @@ class PayrollController extends Controller
             'remarks' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $loan = $this->payrollService->saveLoan($validated);
-        AuditLogger::record($request, 'Payroll', 'Created employee loan', $loan->id, $loan->loan_reference, null, 'Active');
+        $loan = $isHR
+            ? $this->payrollService->saveLoan($validated)
+            : $this->payrollService->applyLoan($validated, (int) $user->id);
+
+        AuditLogger::record($request, 'Payroll', $isHR ? 'Created employee loan' : 'Submitted staff loan application', $loan->id, $loan->loan_reference, null, $loan->status);
         RealtimeEventService::publish('employee_loans', 'INSERT', $loan->id, [
             'status' => $loan->status,
             'employeeId' => $loan->employee_id,
@@ -525,6 +557,13 @@ class PayrollController extends Controller
     public function approveLoan(Request $request, EmployeeLoan $loan): JsonResponse
     {
         $this->authorizeRole($request, self::HR_ROLES);
+
+        $selfEmployee = $this->resolveUserEmployee($request->user());
+        abort_if(
+            $selfEmployee && (int) $selfEmployee->id === (int) $loan->employee_id,
+            403,
+            'You cannot approve your own loan application.'
+        );
 
         $validated = $request->validate([
             'step' => ['required', Rule::in(['supervisor', 'final'])],

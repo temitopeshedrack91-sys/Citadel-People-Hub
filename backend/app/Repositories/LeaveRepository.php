@@ -70,7 +70,7 @@ class LeaveRepository
     }
 
     /** @return Collection<int, LeaveRequest> */
-    public function listScopedRequests(?array $allowedEmployeeIds, int $limit = 500, ?int $viewerEmployeeId = null): Collection
+    public function listScopedRequests(?array $allowedEmployeeIds, int $limit = 500, ?int $viewerEmployeeId = null, ?int $cursorId = null): Collection
     {
         $query = LeaveRequest::query()->with(['employee.supervisor']);
 
@@ -89,7 +89,11 @@ class LeaveRepository
             }
         }
 
-        return $query->latest('applied_date')->limit($limit)->get();
+        if ($cursorId !== null) {
+            $query->where('id', '<', $cursorId);
+        }
+
+        return $query->orderByDesc('applied_date')->orderByDesc('id')->limit($limit)->get();
     }
 
     /** @return Collection<int, LeaveRequest> */

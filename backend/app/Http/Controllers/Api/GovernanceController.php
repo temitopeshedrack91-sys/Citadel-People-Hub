@@ -84,9 +84,12 @@ class GovernanceController extends Controller
         ]);
 
         $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot submit profile change requests.');
+
         $employee = Employee::query()->findOrFail($data['employeeId']);
         $isHr = RoleAuthorization::isGlobalHrOrAdmin($user);
-        $isSelf = $user->staff_id !== null && $user->staff_id === $employee->staff_id;
+        $isSelf = ($user->staff_id !== null && $user->staff_id === $employee->staff_id)
+            || (! empty($user->email) && ! empty($employee->email) && strtolower((string) $user->email) === strtolower((string) $employee->email));
 
         abort_unless($isHr || $isSelf, 403, 'You can only submit profile change requests for your own record.');
 

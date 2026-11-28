@@ -23,6 +23,7 @@ use App\Http\Controllers\Api\RecruitmentPipelineController;
 use App\Http\Controllers\Api\ReportController;
 use App\Http\Controllers\Api\TalentController;
 use App\Http\Controllers\Api\TaskController;
+use App\Http\Controllers\Api\TeamNoteController;
 use App\Http\Controllers\Api\TimesheetController;
 use App\Http\Controllers\Api\TrainingController;
 use Illuminate\Support\Facades\Route;
@@ -229,5 +230,10 @@ Route::prefix('v1')->group(function () {
         Route::get('/governance/lifecycle-events', [GovernanceController::class, 'indexLifecycleEvents']);
         Route::post('/governance/lifecycle-events', [GovernanceController::class, 'storeLifecycleEvent'])->middleware('throttle:mutations');
         Route::patch('/governance/lifecycle-events/{employeeLifecycleEvent}/approve', [GovernanceController::class, 'approveLifecycleEvent'])->middleware('throttle:mutations');
+
+        // Shared Workspace Team Notes
+        Route::get('/team-notes', [TeamNoteController::class, 'index']);
+        Route::post('/team-notes', [TeamNoteController::class, 'store'])->middleware('throttle:mutations');
+        Route::delete('/team-notes/{teamNote}', [TeamNoteController::class, 'destroy'])->middleware('throttle:mutations');
     });
 });

@@ -40,14 +40,29 @@ class LeaveController extends Controller
         $user = $request->user();
         abort_unless(RoleAuthorization::canonical($user->role) !== 'VIEWER', 403, 'You are not authorized to access leave requests.');
 
+        $filters = $request->validate([
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:500'],
+            'cursor' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $limit = (int) ($filters['limit'] ?? 200);
+        $cursor = isset($filters['cursor']) ? (int) $filters['cursor'] : null;
+
         $allowedEmployeeIds = RoleAuthorization::visibleLeaveEmployeeIds($user);
         $viewerEmployeeId = $user->staff_id
             ? $this->employees->findByStaffId($user->staff_id)?->id
             : null;
-        $records = $this->leaves->listScopedRequests($allowedEmployeeIds, 500, $viewerEmployeeId ? (int) $viewerEmployeeId : null);
+        $rows = $this->leaves->listScopedRequests($allowedEmployeeIds, $limit + 1, $viewerEmployeeId ? (int) $viewerEmployeeId : null, $cursor);
+        $hasMore = $rows->count() > $limit;
+        $records = $hasMore ? $rows->slice(0, $limit)->values() : $rows;
+        $nextCursor = $hasMore && $records->isNotEmpty() ? (int) $records->last()->id : null;
 
         return response()->json([
             'data' => $records->map(fn (LeaveRecord $record) => $this->present($record)),
+            'meta' => [
+                'limit' => $limit,
+                'has_more' => $hasMore,
+                'next_cursor' => $nextCursor,
+            ],
         ]);
     }
 

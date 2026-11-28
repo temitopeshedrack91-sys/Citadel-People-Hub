@@ -36,7 +36,11 @@ export type RealtimeTable =
   | 'payroll_items'
   | 'employee_loans'
   | 'salary_templates'
-  | 'claim_requests';
+  | 'claim_requests'
+  | 'team_notes'
+  | 'timesheets'
+  | 'profile_change_requests'
+  | 'employee_lifecycle_events';
 
 export type RealtimeEventType = 'INSERT' | 'UPDATE' | 'DELETE' | '*';
 

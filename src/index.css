@@ -288,3 +288,38 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #111827 !important;
+  }
+
+  #citadel-hub-header,
+  #citadel-hub-sidebar,
+  .no-print {
+    display: none !important;
+  }
+
+  body:has(.citadel-payslip-print-root) main > *:not(:has(.citadel-payslip-print-root)) {
+    display: none !important;
+  }
+
+  .citadel-payslip-print-root {
+    position: static !important;
+    inset: auto !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  .citadel-payslip-print-card {
+    max-width: 100% !important;
+    width: 100% !important;
+    box-shadow: none !important;
+    border: 1px solid #CBD5E1 !important;
+    margin: 0 !important;
+    page-break-inside: avoid;
+  }
+}

@@ -1,3 +1,6 @@
+import { isLaravelApiConfigured, requestLaravelData } from './laravelClient';
+import { shouldUseLaravelBackend } from '../utils/authMode';
+
 export interface TeamNoteItem {
   id: string;
   title: string;
@@ -52,8 +55,13 @@ export const DEFAULT_CITADEL_TEAM_NOTES: TeamNoteItem[] = [
   },
 ];
 
+export function isTeamNotesApiEnabled(): boolean {
+  return shouldUseLaravelBackend(Boolean(import.meta.env.PROD), isLaravelApiConfigured());
+}
+
 export function loadTeamNotes(): TeamNoteItem[] {
   if (typeof window === 'undefined') return DEFAULT_CITADEL_TEAM_NOTES;
+  if (import.meta.env.PROD) return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_CITADEL_TEAM_NOTES;
@@ -65,13 +73,43 @@ export function loadTeamNotes(): TeamNoteItem[] {
 }
 
 export function saveTeamNotes(notes: TeamNoteItem[]): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || import.meta.env.PROD) return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
     window.dispatchEvent(new CustomEvent('citadel:team-notes-updated'));
   } catch {
     // Ignore storage quota exceptions
   }
+}
+
+export async function fetchTeamNotes(): Promise<TeamNoteItem[]> {
+  if (isTeamNotesApiEnabled()) {
+    const rows = await requestLaravelData<TeamNoteItem[]>('/team-notes');
+    return Array.isArray(rows) ? rows : [];
+  }
+  return loadTeamNotes();
+}
+
+export async function createTeamNote(
+  input: Omit<TeamNoteItem, 'id' | 'date'>
+): Promise<TeamNoteItem> {
+  if (isTeamNotesApiEnabled()) {
+    const created = await requestLaravelData<TeamNoteItem>('/team-notes', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    window.dispatchEvent(new CustomEvent('citadel:team-notes-updated'));
+    return created;
+  }
+
+  const note: TeamNoteItem = {
+    ...input,
+    id: `note-${Date.now()}`,
+    date: 'Just now',
+  };
+  const next = [note, ...loadTeamNotes()];
+  saveTeamNotes(next);
+  return note;
 }
 
 export function buildNoteAvatars(authorName?: string, collaboratorInput?: string): { initials: string; bg: string; name: string }[] {

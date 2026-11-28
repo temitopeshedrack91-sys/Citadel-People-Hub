@@ -206,15 +206,33 @@ class AttendanceController extends Controller
     {
         $filters = $request->validate([
             'limit' => ['sometimes', 'integer', 'min:1', 'max:200'],
+            'cursor' => ['sometimes', 'integer', 'min:1'],
             'date' => ['sometimes', 'date_format:Y-m-d'],
         ]);
+        $limit = (int) ($filters['limit'] ?? 50);
+
         $query = AttendanceRecord::query();
         $this->applyScope($query, $request->user());
         if (isset($filters['date'])) {
             $query->whereDate('date', $filters['date']);
         }
+        if (isset($filters['cursor'])) {
+            $query->where('id', '<', (int) $filters['cursor']);
+        }
 
-        return response()->json(['data' => $query->latest('date')->latest('clock_in_time')->limit($filters['limit'] ?? 50)->get()->map(fn (AttendanceRecord $record) => $this->present($record))]);
+        $rows = $query->orderByDesc('date')->orderByDesc('id')->limit($limit + 1)->get();
+        $hasMore = $rows->count() > $limit;
+        $slice = $hasMore ? $rows->slice(0, $limit)->values() : $rows;
+        $nextCursor = $hasMore && $slice->isNotEmpty() ? (int) $slice->last()->id : null;
+
+        return response()->json([
+            'data' => $slice->map(fn (AttendanceRecord $record) => $this->present($record)),
+            'meta' => [
+                'limit' => $limit,
+                'has_more' => $hasMore,
+                'next_cursor' => $nextCursor,
+            ],
+        ]);
     }
 
     /**

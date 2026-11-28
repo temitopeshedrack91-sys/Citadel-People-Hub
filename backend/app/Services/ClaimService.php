@@ -26,21 +26,22 @@ class ClaimService
 
             $year = Carbon::now()->year;
             $prefix = sprintf('CLM-%d-', $year);
-            $latestNumber = ClaimRequest::query()
-                ->where('claim_number', 'like', $prefix.'%')
-                ->lockForUpdate()
-                ->orderByDesc('claim_number')
-                ->value('claim_number');
+            $claimNumber = DocumentSequenceService::nextCode('CLM', (string) $year, 4, function () use ($prefix): int {
+                $latestNumber = ClaimRequest::query()
+                    ->where('claim_number', 'like', $prefix.'%')
+                    ->lockForUpdate()
+                    ->orderByDesc('claim_number')
+                    ->value('claim_number');
 
-            $nextSeq = 1;
-            if (is_string($latestNumber) && preg_match('/^CLM-\d{4}-(\d+)$/', $latestNumber, $matches)) {
-                $nextSeq = ((int) $matches[1]) + 1;
-            }
+                if (is_string($latestNumber) && preg_match('/^CLM-\d{4}-(\d+)$/', $latestNumber, $matches)) {
+                    return (int) $matches[1];
+                }
 
-            $claimNumber = sprintf('%s%04d', $prefix, $nextSeq);
+                return 0;
+            });
+
             while (ClaimRequest::query()->where('claim_number', $claimNumber)->exists()) {
-                $nextSeq++;
-                $claimNumber = sprintf('%s%04d', $prefix, $nextSeq);
+                $claimNumber = DocumentSequenceService::nextCode('CLM', (string) $year, 4);
             }
 
             $initialStatus = strtoupper($payload['status'] ?? ClaimRequest::STATUS_INITIATED);
