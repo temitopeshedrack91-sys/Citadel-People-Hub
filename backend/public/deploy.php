@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * Citadel People Hub — Browser Deployment & Maintenance Console for cPanel (No-SSH)
+ * Citadel People Hub — Browser Deployment & Cache Clearing Utility for cPanel
  *
  * Place at: backend/public/deploy.php  (file permission: 0644)
  * URL:      https://api.africabroadcastingacademy.com/deploy.php
@@ -11,8 +11,10 @@ declare(strict_types=1);
  * Security model:
  * - Requires DEPLOY_SECRET (minimum 24 characters) in backend/.env.
  * - Fails closed (HTTP 503) if DEPLOY_SECRET is unset or too short.
- * - All state-changing actions require HTTP POST + verified secret/HMAC session + CSRF token.
- * - Zero shell/exec calls: runs Laravel Artisan commands in-process via Console Kernel.
+ * - Middleware verifies DEPLOY_SECRET via HTTP header (DEPLOY_SECRET / X-Deploy-Secret),
+ *   query parameter (?DEPLOY_SECRET=... / ?secret=...), or authenticated POST session + CSRF.
+ * - Runs strictly allowlisted Artisan commands safely via exec() + escapeshellarg(),
+ *   with automatic fallback to in-process Laravel Console Kernel when exec() is disabled.
  * - Delete this file or clear DEPLOY_SECRET in .env once deployment is verified.
  */
 
@@ -398,7 +400,122 @@ function scrubSensitiveOutput(string $basePath, string $output): string
 }
 
 /**
- * Boot Laravel Console Kernel and run an allowlisted Artisan command in-process.
+ * Strictly allowlisted Artisan commands and fixed CLI arguments.
+ * User input NEVER enters exec() — only keys in this constant map can be executed.
+ */
+const CITADEL_ARTISAN_ALLOWLIST = [
+    'config:clear' => ['config:clear', '--no-interaction'],
+    'route:clear' => ['route:clear', '--no-interaction'],
+    'view:clear' => ['view:clear', '--no-interaction'],
+    'cache:clear' => ['cache:clear', '--no-interaction'],
+    'optimize:clear' => ['optimize:clear', '--no-interaction'],
+    'package:discover' => ['package:discover', '--no-interaction'],
+    'config:cache' => ['config:cache', '--no-interaction'],
+    'route:cache' => ['route:cache', '--no-interaction'],
+    'view:cache' => ['view:cache', '--no-interaction'],
+    'migrate' => ['migrate', '--force', '--no-interaction'],
+    'migrate:status' => ['migrate:status', '--no-interaction'],
+    'key:generate' => ['key:generate', '--force', '--no-interaction'],
+    'storage:link' => ['storage:link', '--no-interaction'],
+];
+
+/**
+ * Determine whether PHP's exec() function is available and not disabled in php.ini.
+ */
+function isExecAvailable(): bool
+{
+    if (! function_exists('exec')) {
+        return false;
+    }
+
+    $disabled = array_map(
+        static fn (string $fn): string => strtolower(trim($fn)),
+        explode(',', (string) ini_get('disable_functions'))
+    );
+
+    return ! in_array('exec', $disabled, true);
+}
+
+/**
+ * Resolve a safe PHP CLI binary from a fixed allowlist of cPanel / Linux paths.
+ * Avoids php-fpm, lsphp, and cgi binaries which cannot execute Artisan CLI commands.
+ */
+function resolvePhpCliBinary(): ?string
+{
+    $candidates = [
+        '/opt/cpanel/ea-php83/root/usr/bin/php',
+        '/opt/cpanel/ea-php82/root/usr/bin/php',
+        '/usr/local/bin/php',
+        '/usr/bin/php',
+    ];
+
+    if (defined('PHP_BINARY') && is_string(PHP_BINARY) && PHP_BINARY !== '') {
+        $base = strtolower(basename(PHP_BINARY));
+        if (! str_contains($base, 'fpm') && ! str_contains($base, 'cgi') && ! str_contains($base, 'lsphp')) {
+            array_unshift($candidates, PHP_BINARY);
+        }
+    }
+
+    foreach ($candidates as $path) {
+        if (is_file($path) && is_executable($path)) {
+            return $path;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Execute an allowlisted Artisan command safely via exec() using escapeshellarg().
+ *
+ * @return array{ok: bool, exitCode: int, output: string, engine: string}|null
+ */
+function runArtisanViaExec(string $basePath, string $command): ?array
+{
+    if (! isset(CITADEL_ARTISAN_ALLOWLIST[$command])) {
+        return [
+            'ok' => false,
+            'exitCode' => 1,
+            'output' => 'Command is not in the deployment allowlist.',
+            'engine' => 'exec',
+        ];
+    }
+
+    if (! isExecAvailable()) {
+        return null;
+    }
+
+    $phpBinary = resolvePhpCliBinary();
+    $artisanPath = $basePath . '/artisan';
+    if ($phpBinary === null || ! is_file($artisanPath)) {
+        return null;
+    }
+
+    $args = CITADEL_ARTISAN_ALLOWLIST[$command];
+    $escapedArgs = array_map('escapeshellarg', $args);
+    $shellCommand = escapeshellarg($phpBinary)
+        . ' ' . escapeshellarg($artisanPath)
+        . ' ' . implode(' ', $escapedArgs)
+        . ' 2>&1';
+
+    $outputLines = [];
+    $exitCode = 1;
+    @exec($shellCommand, $outputLines, $exitCode);
+
+    $rawOutput = trim(implode("\n", $outputLines));
+    $safeOutput = scrubSensitiveOutput($basePath, $rawOutput);
+
+    return [
+        'ok' => $exitCode === 0,
+        'exitCode' => (int) $exitCode,
+        'output' => ($safeOutput !== '' ? $safeOutput : ($exitCode === 0 ? 'Completed successfully.' : "Exited with code {$exitCode}.")) . "\n[engine: exec (" . basename($phpBinary) . ')]',
+        'engine' => 'exec',
+    ];
+}
+
+/**
+ * Run an allowlisted Artisan command: prefers safe exec() CLI subprocess,
+ * and falls back to in-process Laravel Console Kernel when cPanel disables exec().
  *
  * @param  array<string, mixed>  $parameters
  * @return array{ok: bool, exitCode: int, output: string}
@@ -407,8 +524,12 @@ function runArtisanCommand(string $basePath, string $command, array $parameters 
 {
     static $kernel = null;
 
-    if ($freshKernel) {
-        $kernel = null;
+    if (! isset(CITADEL_ARTISAN_ALLOWLIST[$command])) {
+        return [
+            'ok' => false,
+            'exitCode' => 1,
+            'output' => 'Command is not in the deployment allowlist.',
+        ];
     }
 
     $autoload = $basePath . '/vendor/autoload.php';
@@ -418,6 +539,21 @@ function runArtisanCommand(string $basePath, string $command, array $parameters 
             'exitCode' => 1,
             'output' => 'Missing vendor/autoload.php. Upload the production vendor/ folder (built locally with composer install --no-dev --optimize-autoloader) to the backend root first.',
         ];
+    }
+
+    // 1. Primary path: safe allowlisted exec() subprocess
+    $execResult = runArtisanViaExec($basePath, $command);
+    if ($execResult !== null) {
+        return [
+            'ok' => $execResult['ok'],
+            'exitCode' => $execResult['exitCode'],
+            'output' => $execResult['output'],
+        ];
+    }
+
+    // 2. Fallback path: in-process Laravel Console Kernel (for hosts where exec() is disabled)
+    if ($freshKernel) {
+        $kernel = null;
     }
 
     try {
@@ -438,7 +574,7 @@ function runArtisanCommand(string $basePath, string $command, array $parameters 
         return [
             'ok' => $exitCode === 0,
             'exitCode' => (int) $exitCode,
-            'output' => $safeText !== '' ? $safeText : ($exitCode === 0 ? 'Completed successfully.' : "Exited with code {$exitCode}."),
+            'output' => ($safeText !== '' ? $safeText : ($exitCode === 0 ? 'Completed successfully.' : "Exited with code {$exitCode}.")) . "\n[engine: in-process Artisan kernel fallback]",
         ];
     } catch (\Throwable $e) {
         return [
@@ -475,6 +611,9 @@ function runHealthCheck(string $basePath): array
     $phpOk = version_compare(PHP_VERSION, '8.2.0', '>=');
     $lines[] = ($phpOk ? '[OK] ' : '[FAIL] ') . 'PHP Version: ' . PHP_VERSION . ' (requires >= 8.2, recommended 8.3)';
     $allOk = $allOk && $phpOk;
+
+    $cliBin = isExecAvailable() ? resolvePhpCliBinary() : null;
+    $lines[] = '[INFO] Artisan execution engine: ' . ($cliBin !== null ? "exec ({$cliBin})" : 'in-process Artisan kernel fallback (exec disabled or CLI PHP not found)');
 
     $requiredExt = ['pdo', 'pdo_pgsql', 'pgsql', 'mbstring', 'openssl', 'fileinfo', 'xml', 'ctype', 'json', 'tokenizer'];
     $missingExt = array_values(array_filter($requiredExt, static fn (string $ext): bool => ! extension_loaded($ext)));
@@ -549,6 +688,18 @@ function executeAction(string $basePath, string $action): array
     };
 
     switch ($action) {
+        case 'clear_cache':
+            $add('1. Remove stale bootstrap/cache/*.php files', clearBootstrapCacheFiles($basePath));
+            $add('2. Clear config cache (config:clear)', runArtisanCommand($basePath, 'config:clear'));
+            $add('3. Clear route cache (route:clear)', runArtisanCommand($basePath, 'route:clear'));
+            $add('4. Clear view cache (view:clear)', runArtisanCommand($basePath, 'view:clear'));
+            $add('5. Clear application cache (cache:clear)', runArtisanCommand($basePath, 'cache:clear'));
+            if (function_exists('opcache_reset')) {
+                $resetOk = @opcache_reset();
+                $add('6. Reset PHP OPcache', ['ok' => $resetOk, 'output' => $resetOk ? 'OPcache cleared.' : 'OPcache reset returned false (may be disabled).']);
+            }
+            break;
+
         case 'full_deploy':
             $add('1. Ensure writable storage & cache directories (0755)', ensureWritableDirectories($basePath));
             $add('2. Remove stale bootstrap/cache/*.php files', clearBootstrapCacheFiles($basePath));
@@ -564,25 +715,18 @@ function executeAction(string $basePath, string $action): array
                 $add('3. Verify APP_KEY', ['ok' => true, 'output' => 'APP_KEY is already configured (preserved).']);
             }
 
-            $add('4. Clear Laravel caches (optimize:clear)', runArtisanCommand($basePath, 'optimize:clear', [], $regeneratedKey));
-            $add('5. Discover packages (package:discover)', runArtisanCommand($basePath, 'package:discover'));
-            $add('6. Cache configuration (config:cache)', runArtisanCommand($basePath, 'config:cache'));
-            $add('7. Cache routes (route:cache)', runArtisanCommand($basePath, 'route:cache'));
-            $add('8. Cache views (view:cache)', runArtisanCommand($basePath, 'view:cache'));
-            $add('9. Run database migrations (migrate --force)', runArtisanCommand($basePath, 'migrate', ['--force' => true]));
-            $add('10. Link public storage (public/storage)', ensureStorageLink($basePath));
+            $add('4. Clear config cache (config:clear)', runArtisanCommand($basePath, 'config:clear', [], $regeneratedKey));
+            $add('5. Clear route cache (route:clear)', runArtisanCommand($basePath, 'route:clear'));
+            $add('6. Clear view cache (view:clear)', runArtisanCommand($basePath, 'view:clear'));
+            $add('7. Discover packages (package:discover)', runArtisanCommand($basePath, 'package:discover'));
+            $add('8. Cache configuration (config:cache)', runArtisanCommand($basePath, 'config:cache'));
+            $add('9. Cache routes (route:cache)', runArtisanCommand($basePath, 'route:cache'));
+            $add('10. Cache views (view:cache)', runArtisanCommand($basePath, 'view:cache'));
+            $add('11. Run database migrations (migrate --force)', runArtisanCommand($basePath, 'migrate', ['--force' => true]));
+            $add('12. Link public storage (public/storage)', ensureStorageLink($basePath));
             if (function_exists('opcache_reset')) {
                 $resetOk = @opcache_reset();
-                $add('11. Reset PHP OPcache', ['ok' => $resetOk, 'output' => $resetOk ? 'OPcache cleared.' : 'OPcache reset returned false (may be disabled).']);
-            }
-            break;
-
-        case 'clear_cache':
-            $add('1. Remove stale bootstrap/cache/*.php files', clearBootstrapCacheFiles($basePath));
-            $add('2. Clear Laravel caches (optimize:clear)', runArtisanCommand($basePath, 'optimize:clear'));
-            if (function_exists('opcache_reset')) {
-                $resetOk = @opcache_reset();
-                $add('3. Reset PHP OPcache', ['ok' => $resetOk, 'output' => $resetOk ? 'OPcache cleared.' : 'OPcache reset returned false (may be disabled).']);
+                $add('13. Reset PHP OPcache', ['ok' => $resetOk, 'output' => $resetOk ? 'OPcache cleared.' : 'OPcache reset returned false (may be disabled).']);
             }
             break;
 
@@ -637,6 +781,52 @@ function executeAction(string $basePath, string $action): array
     return $steps;
 }
 
+/**
+ * Security middleware: verify DEPLOY_SECRET from HTTP header (DEPLOY_SECRET / X-Deploy-Secret)
+ * or URL query parameter (?DEPLOY_SECRET=... / ?secret=...) with IP rate limiting and constant-time comparison.
+ *
+ * @return array{attempted: bool, authorized: bool, source: string, status: int, error: ?string}
+ */
+function verifyDeploySecretMiddleware(string $basePath, string $deploySecret): array
+{
+    $headerSecret = (string) ($_SERVER['HTTP_DEPLOY_SECRET'] ?? $_SERVER['HTTP_X_DEPLOY_SECRET'] ?? '');
+    $querySecret = (string) ($_GET['DEPLOY_SECRET'] ?? $_GET['secret'] ?? '');
+
+    if ($headerSecret === '' && $querySecret === '') {
+        return ['attempted' => false, 'authorized' => false, 'source' => 'none', 'status' => 200, 'error' => null];
+    }
+
+    $source = $headerSecret !== '' ? 'header' : 'query';
+    $provided = $headerSecret !== '' ? $headerSecret : $querySecret;
+
+    $rl = checkRateLimit($basePath);
+    if ($rl['locked']) {
+        return [
+            'attempted' => true,
+            'authorized' => false,
+            'source' => $source,
+            'status' => 429,
+            'error' => "Too many failed attempts. Retry in {$rl['remainingSeconds']} seconds.",
+        ];
+    }
+
+    if (hash_equals($deploySecret, $provided)) {
+        clearRateLimit($basePath);
+
+        return ['attempted' => true, 'authorized' => true, 'source' => $source, 'status' => 200, 'error' => null];
+    }
+
+    recordFailedAttempt($basePath);
+
+    return [
+        'attempted' => true,
+        'authorized' => false,
+        'source' => $source,
+        'status' => 403,
+        'error' => 'Unauthorized: invalid DEPLOY_SECRET.',
+    ];
+}
+
 // -----------------------------------------------------------------------------
 // Request handling
 // -----------------------------------------------------------------------------
@@ -668,34 +858,50 @@ $authError = null;
 $actionResults = null;
 $lastAction = null;
 
-// Support non-browser automation via X-Deploy-Secret header on POST
-$headerSecret = (string) ($_SERVER['HTTP_X_DEPLOY_SECRET'] ?? '');
-$authenticatedViaHeader = false;
-if ($method === 'POST' && $headerSecret !== '') {
-    $rl = checkRateLimit($basePath);
-    if ($rl['locked']) {
-        http_response_code(429);
+// Run DEPLOY_SECRET security middleware (checks DEPLOY_SECRET / X-Deploy-Secret header or ?DEPLOY_SECRET= / ?secret= query param)
+$middlewareAuth = verifyDeploySecretMiddleware($basePath, $deploySecret);
+if ($middlewareAuth['attempted'] && ! $middlewareAuth['authorized']) {
+    $isAuthenticated = false;
+    http_response_code($middlewareAuth['status']);
+    if ($wantsJson || $middlewareAuth['source'] === 'header') {
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['ok' => false, 'error' => "Too many failed attempts. Retry in {$rl['remainingSeconds']} seconds."]);
+        echo json_encode(['ok' => false, 'error' => $middlewareAuth['error']], JSON_PRETTY_PRINT);
         exit;
     }
-    if (hash_equals($deploySecret, $headerSecret)) {
-        clearRateLimit($basePath);
-        $isAuthenticated = true;
-        $authenticatedViaHeader = true;
-    } else {
-        recordFailedAttempt($basePath);
-        http_response_code(403);
+    $authError = $middlewareAuth['error'];
+} elseif ($middlewareAuth['authorized']) {
+    $isAuthenticated = true;
+    if ($middlewareAuth['source'] === 'query' && $csrfToken === '') {
+        $csrfToken = issueSessionCookie($deploySecret);
+    }
+
+    // Directly execute the requested allowlisted action (default: clear_cache for config, route, and view cache)
+    $requestedAction = trim((string) ($_POST['action'] ?? $_GET['action'] ?? 'clear_cache'));
+    if ($requestedAction === '' || $requestedAction === 'login' || $requestedAction === 'logout') {
+        $requestedAction = 'clear_cache';
+    }
+
+    $lastAction = $requestedAction;
+    $actionResults = executeAction($basePath, $requestedAction);
+
+    if ($wantsJson || $middlewareAuth['source'] === 'header') {
+        $allPassed = ! in_array(false, array_column($actionResults, 'ok'), true);
+        http_response_code($allPassed ? 200 : 500);
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['ok' => false, 'error' => 'Invalid deployment secret.']);
+        echo json_encode([
+            'ok' => $allPassed,
+            'action' => $requestedAction,
+            'timestamp' => gmdate('c'),
+            'steps' => $actionResults,
+        ], JSON_PRETTY_PRINT);
         exit;
     }
 }
 
-if ($method === 'POST') {
+if ($method === 'POST' && ! $middlewareAuth['authorized']) {
     $postAction = (string) ($_POST['action'] ?? '');
 
-    if ($postAction === 'login' && ! $authenticatedViaHeader) {
+    if ($postAction === 'login') {
         $rl = checkRateLimit($basePath);
         if ($rl['locked']) {
             $authError = "Too many failed attempts. Locked for {$rl['remainingSeconds']} seconds.";
@@ -714,7 +920,7 @@ if ($method === 'POST') {
         }
     } elseif ($postAction === 'logout') {
         $postedCsrf = (string) ($_POST['_csrf'] ?? '');
-        if ($authenticatedViaHeader || ($isAuthenticated && $postedCsrf !== '' && hash_equals($csrfToken, $postedCsrf))) {
+        if ($isAuthenticated && $postedCsrf !== '' && hash_equals($csrfToken, $postedCsrf)) {
             clearSessionCookie();
             $isAuthenticated = false;
             $csrfToken = '';
@@ -723,20 +929,18 @@ if ($method === 'POST') {
             $authError = 'Invalid session security token.';
         }
     } elseif ($isAuthenticated && $postAction !== '') {
-        if (! $authenticatedViaHeader) {
-            $postedCsrf = (string) ($_POST['_csrf'] ?? '');
-            if ($postedCsrf === '' || ! hash_equals($csrfToken, $postedCsrf)) {
-                http_response_code(403);
-                $authError = 'Session security token expired. Please refresh and try again.';
-                $isAuthenticated = false;
-                clearSessionCookie();
-            }
+        $postedCsrf = (string) ($_POST['_csrf'] ?? '');
+        if ($postedCsrf === '' || ! hash_equals($csrfToken, $postedCsrf)) {
+            http_response_code(403);
+            $authError = 'Session security token expired. Please refresh and try again.';
+            $isAuthenticated = false;
+            clearSessionCookie();
         }
 
         if ($isAuthenticated) {
             $lastAction = $postAction;
             $actionResults = executeAction($basePath, $postAction);
-            if ($wantsJson || $authenticatedViaHeader) {
+            if ($wantsJson) {
                 $allPassed = ! in_array(false, array_column($actionResults, 'ok'), true);
                 http_response_code($allPassed ? 200 : 500);
                 header('Content-Type: application/json; charset=utf-8');
