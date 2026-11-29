@@ -190,6 +190,9 @@ class ProjectsAndTasksApiTest extends TestCase
             'entity_id' => $this->entity->id,
             'is_active' => true,
         ]);
+        $this->actingAs($assigneeUser)->patchJson("/api/v1/tasks/{$taskId}/assignment", ['status' => 'declined'])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['reason']);
         $this->actingAs($assigneeUser)->patchJson("/api/v1/tasks/{$taskId}/assignment", ['status' => 'accepted'])
             ->assertOk()
             ->assertJsonPath('data.assignment_status', 'accepted');

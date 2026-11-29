@@ -15,7 +15,13 @@ class TeamNoteController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $notes = TeamNote::query()
+        $user = $request->user();
+        $query = TeamNote::query();
+        if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $query->where('entity_id', $user->entity_id ?? '')
+                ->where('department_id', $user->department_id ?? 0);
+        }
+        $notes = $query
             ->orderByDesc('created_at')
             ->limit(100)
             ->get();

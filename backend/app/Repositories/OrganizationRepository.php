@@ -70,9 +70,7 @@ class OrganizationRepository
     public function assertDepartmentBelongsToEntity(int|string $departmentId, string $entityId): Department
     {
         $department = $this->findDepartment($departmentId);
-        $normalizedEntityId = Entity::normalizeEntityId($entityId) ?? $entityId;
-
-        if ($department === null || (string) $department->entity_id !== (string) $normalizedEntityId) {
+        if ($department === null || ! Entity::sameEntity((string) $department->entity_id, $entityId)) {
             throw ValidationException::withMessages([
                 'departmentId' => ['The selected department does not belong to the selected entity.'],
             ]);

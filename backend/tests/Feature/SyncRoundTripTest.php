@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\Entity;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
@@ -161,6 +162,8 @@ class SyncRoundTripTest extends TestCase
 
     public function test_attendance_clock_in_and_clock_out_calculates_duration(): void
     {
+        $shiftCheckIn = now()->startOfDay()->setTime(9, 5);
+        Carbon::setTestNow($shiftCheckIn);
         $employee = Employee::create([
             'staff_id' => 'CGCC-103',
             'full_name' => 'Samuel Ade',
@@ -179,7 +182,7 @@ class SyncRoundTripTest extends TestCase
                 'staffId' => $employee->staff_id,
                 'employeeName' => $employee->full_name,
                 'entity' => $this->entity->name,
-                'department' => $this->department->name,
+                'department' => 'Facilities',
             ]);
 
         $clockInResponse->assertCreated()
@@ -187,6 +190,7 @@ class SyncRoundTripTest extends TestCase
             ->assertJsonPath('data.status', 'Present');
 
         $recordId = $clockInResponse->json('data.id');
+        Carbon::setTestNow($shiftCheckIn->copy()->addHours(8));
 
         $clockOutResponse = $this->actingAs($this->adminUser)
             ->postJson("/api/v1/attendance/{$recordId}/clock-out", [
@@ -195,6 +199,7 @@ class SyncRoundTripTest extends TestCase
 
         $clockOutResponse->assertOk();
         $this->assertNotNull($clockOutResponse->json('data.clockOutTime'));
+        Carbon::setTestNow();
     }
 
     public function test_validation_boundary_blocks_invalid_data(): void

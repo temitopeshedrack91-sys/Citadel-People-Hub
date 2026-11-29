@@ -427,7 +427,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     <input
                       type="email"
                       required
-                      placeholder="e.g. dr.adeleke@citadel.ng"
+                      placeholder="name@citadel.ng"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs sm:text-sm text-slate-900 focus:border-[#174EA6] focus:ring-2 focus:ring-[#174EA6]/15 focus:outline-none"
@@ -437,7 +437,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-semibold text-slate-700">Password</label>
-                      {localDemoAuthenticationEnabled && <span className="text-[11px] text-slate-400">Default: Password123!</span>}
+                      {import.meta.env.DEV && localDemoAuthenticationEnabled && <span className="text-[11px] text-slate-400">Default: Password123!</span>}
                     </div>
                     <div className="relative">
                       <input
@@ -471,7 +471,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </form>
 
               {/* Development-only demo credential fill selector */}
-              {localDemoAuthenticationEnabled && (
+              {import.meta.env.DEV && localDemoAuthenticationEnabled && (
               <div className="pt-4 border-t border-slate-100 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
@@ -577,7 +577,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           {/* ======================================================== */}
           {/* TAB 3: DEMO USERS (7+ ACCOUNTS WITH ROLE PERMISSIONS)    */}
           {/* ======================================================== */}
-          {tab === 'personas' && localDemoAuthenticationEnabled && (
+          {tab === 'personas' && import.meta.env.DEV && localDemoAuthenticationEnabled && (
             <div className="space-y-3">
               <div className="flex items-center justify-between pb-1">
                 <div>

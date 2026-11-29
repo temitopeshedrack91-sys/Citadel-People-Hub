@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use App\Models\Entity;
 
 class AttendancePenaltyRule extends Model
 {
@@ -35,6 +36,6 @@ class AttendancePenaltyRule extends Model
 
     public function entity(): BelongsTo
     {
-        return $this->belongsTo(CitadelEntity::class, 'entity_id', 'id');
+        return $this->belongsTo(Entity::class, 'entity_id', 'id');
     }
 }

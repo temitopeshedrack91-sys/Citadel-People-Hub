@@ -142,6 +142,10 @@ class OrganizationController extends Controller
                 Rule::unique('departments', 'code')->where('entity_id', $request->input('entityId')),
             ],
             'headOfDepartmentName' => ['nullable', 'string', 'max:180'],
+            'businessHeadName' => ['nullable', 'string', 'max:180'],
+            'headEmail' => ['nullable', 'email:rfc', 'max:254'],
+            'reportsTo' => ['nullable', 'string', 'max:180'],
+            'isGecSharedService' => ['sometimes', 'boolean'],
             'description' => ['nullable', 'string', 'max:2000'],
             'isActive' => ['sometimes', 'boolean'],
         ]);
@@ -151,6 +155,10 @@ class OrganizationController extends Controller
                 'name' => $data['name'],
                 'code' => strtoupper($data['code']),
                 'head_of_department_name' => $data['headOfDepartmentName'] ?? null,
+                'business_head_name' => $data['businessHeadName'] ?? null,
+                'head_email' => $data['headEmail'] ?? null,
+                'reports_to' => $data['reportsTo'] ?? null,
+                'is_gec_shared_service' => $data['isGecSharedService'] ?? false,
                 'description' => $data['description'] ?? null,
                 'is_active' => $data['isActive'] ?? true,
             ]);
@@ -170,11 +178,19 @@ class OrganizationController extends Controller
             'name' => ['sometimes', 'string', 'max:180'],
             'code' => ['sometimes', 'string', 'max:30', 'alpha_dash', Rule::unique('departments', 'code')->where('entity_id', $department->entity_id)->ignore($department->id)],
             'headOfDepartmentName' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'businessHeadName' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'headEmail' => ['sometimes', 'nullable', 'email:rfc', 'max:254'],
+            'reportsTo' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'isGecSharedService' => ['sometimes', 'boolean'],
             'description' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'isActive' => ['sometimes', 'boolean'],
         ]);
         $map = [
             'headOfDepartmentName' => 'head_of_department_name',
+            'businessHeadName' => 'business_head_name',
+            'headEmail' => 'head_email',
+            'reportsTo' => 'reports_to',
+            'isGecSharedService' => 'is_gec_shared_service',
             'isActive' => 'is_active',
         ];
         DB::transaction(function () use ($request, $department, $data, $map): void {
@@ -199,6 +215,10 @@ class OrganizationController extends Controller
             'code' => $department->code,
             'headOfDepartment' => $department->head_of_department_name,
             'headOfDepartmentName' => $department->head_of_department_name,
+            'businessHeadName' => $department->business_head_name,
+            'headEmail' => $department->head_email,
+            'reportsTo' => $department->reports_to,
+            'isGecSharedService' => (bool) $department->is_gec_shared_service,
             'description' => $department->description,
             'isActive' => $department->is_active,
             'employeeCount' => $employeeCount ?? 0,
@@ -207,6 +227,19 @@ class OrganizationController extends Controller
 
     private function authorizeAdmin(Request $request): void
     {
-        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR or administrators can manage organizational records.');
+        $role = strtoupper(trim($request->user()->role));
+        abort_unless(
+            in_array($role, [
+                'ADMIN',
+                'SYSTEM_ADMIN',
+                'SYSADMIN',
+                'SUPER_ADMIN',
+                'HR_STAFF',
+                'HR',
+                'PCCM_SUPER_ADMIN',
+            ], true),
+            403,
+            'Only HR or system administrators can manage organizational records.'
+        );
     }
 }

@@ -334,6 +334,18 @@ class OffboardingController extends Controller
         if (in_array($data['department'], ['hr', 'finance'], true) && ! RoleAuthorization::isGlobalHrOrAdmin($user)) {
             abort(403, 'Only HR/Admin or Finance-authorized personnel can sign off Finance or HR clearance.');
         }
+        if (in_array($data['department'], ['it', 'facilities'], true) && ! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $actor = RoleAuthorization::resolveEmployee($user);
+            $target = Employee::query()->findOrFail($offboardingRequest->employee_id);
+            $isInHierarchy = $actor !== null && collect(
+                app(\App\Services\EmployeeHierarchyService::class)->getSupervisorChain($target)
+            )->contains(fn (Employee $supervisor) => (int) $supervisor->id === (int) $actor->id);
+            abort_unless(
+                $isInHierarchy && RoleAuthorization::isSupervisor($user),
+                403,
+                'Only a supervisor in the employee reporting hierarchy may sign off IT or Facilities clearance.'
+            );
+        }
 
         $updated = DB::transaction(function () use ($request, $user, $offboardingRequest, $data): OffboardingRequest {
             $locked = OffboardingRequest::query()->with(['employee.entity', 'employee.department', 'employee.supervisor'])->lockForUpdate()->findOrFail($offboardingRequest->id);
@@ -518,21 +530,15 @@ class OffboardingController extends Controller
             return false;
         }
 
-        if ($applicant->manager_id !== null && (int) $applicant->manager_id === (int) $candidate->id) {
-            return true;
-        }
-
         $candidateUser = $candidate->staff_id
             ? User::query()->where('staff_id', $candidate->staff_id)->first()
             : null;
-        if ($candidateUser !== null) {
-            $role = RoleAuthorization::canonical($candidateUser->role);
-            if (in_array($role, ['ADMIN', 'HR_STAFF', 'MANAGER'], true)) {
-                return true;
-            }
+        if ($candidateUser !== null && $candidateUser->is_active && RoleAuthorization::isGlobalHrOrAdmin($candidateUser)) {
+            return true;
         }
 
-        return Employee::query()->where('manager_id', $candidate->id)->exists();
+        return collect(app(\App\Services\EmployeeHierarchyService::class)->getSupervisorChain($applicant))
+            ->contains(fn (Employee $supervisor) => (int) $supervisor->id === (int) $candidate->id);
     }
 
     /** @return array<int, array<int, string>> */

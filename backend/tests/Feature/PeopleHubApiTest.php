@@ -157,7 +157,7 @@ class PeopleHubApiTest extends TestCase
         $this->actingAs($user)->getJson('/api/v1/employees')->assertOk()->assertJsonPath('data', []);
     }
 
-    public function test_employee_directory_is_limited_to_the_users_department(): void
+    public function test_employee_directory_is_limited_to_the_employee_own_record(): void
     {
         $entity = Entity::create(['name' => 'Citadel', 'short_code' => 'CIT']);
         $people = Department::create(['entity_id' => $entity->id, 'name' => 'People', 'code' => 'PPL']);
@@ -168,16 +168,25 @@ class PeopleHubApiTest extends TestCase
             'job_title' => 'Officer', 'status' => 'Active', 'bank_payroll' => ['accountNumber' => 'SECRET'],
         ]);
         Employee::create([
+            'staff_id' => 'PPL-2', 'full_name' => 'People Colleague', 'first_name' => 'People',
+            'last_name' => 'Colleague', 'entity_id' => $entity->id, 'department_id' => $people->id,
+            'job_title' => 'Officer', 'status' => 'Active',
+        ]);
+        Employee::create([
             'staff_id' => 'TECH-1', 'full_name' => 'Technology Colleague', 'first_name' => 'Technology',
             'last_name' => 'Colleague', 'entity_id' => $entity->id, 'department_id' => $tech->id,
             'job_title' => 'Engineer', 'status' => 'Active',
         ]);
-        $user = User::factory()->create(['role' => 'EMPLOYEE', 'department_id' => $people->id]);
+        $user = User::factory()->create([
+            'role' => 'EMPLOYEE',
+            'staff_id' => $visible->staff_id,
+            'department_id' => $people->id,
+        ]);
 
         $this->actingAs($user)->getJson('/api/v1/employees')->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.id', $visible->id)
-            ->assertJsonPath('data.0.bankPayroll.accountNumber', '');
+            ->assertJsonPath('data.0.bankPayroll.accountNumber', 'SECRET');
     }
 
     public function test_viewer_can_read_the_directory_without_sensitive_fields_or_mutations(): void
@@ -192,9 +201,7 @@ class PeopleHubApiTest extends TestCase
         $viewer = User::factory()->create(['role' => 'AUDITOR']);
 
         $this->actingAs($viewer)->getJson('/api/v1/employees')->assertOk()
-            ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.id', $employee->id)
-            ->assertJsonPath('data.0.bankPayroll.accountNumber', '');
+            ->assertJsonCount(0, 'data');
 
         $this->actingAs($viewer)->postJson('/api/v1/employees', [])->assertForbidden();
     }
@@ -322,9 +329,9 @@ class PeopleHubApiTest extends TestCase
         $this->actingAs($employeeUser)
             ->getJson("/api/v1/employees/{$employee->id}")
             ->assertOk()
-            ->assertJsonPath('data.bankPayroll.accountNumber', '')
-            ->assertJsonPath('data.nextOfKin.name', '')
-            ->assertJsonMissing(['Private home address']);
+            ->assertJsonPath('data.bankPayroll.accountNumber', '1234567890')
+            ->assertJsonPath('data.nextOfKin.name', 'Private Relative')
+            ->assertJsonPath('data.address', 'Private home address');
 
         $hrUser = User::factory()->create(['role' => 'PCCM_SUPER_ADMIN']);
         $this->actingAs($hrUser)

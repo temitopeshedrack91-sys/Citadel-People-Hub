@@ -44,9 +44,9 @@ class ClaimService
                 $claimNumber = DocumentSequenceService::nextCode('CLM', (string) $year, 4);
             }
 
-            $initialStatus = strtoupper($payload['status'] ?? ClaimRequest::STATUS_INITIATED);
-            if (! in_array($initialStatus, [ClaimRequest::STATUS_INITIATED, ClaimRequest::STATUS_SUBMITTED], true)) {
-                $initialStatus = ClaimRequest::STATUS_INITIATED;
+            $requestedStatus = strtoupper($payload['status'] ?? ClaimRequest::STATUS_INITIATED);
+            if (! in_array($requestedStatus, [ClaimRequest::STATUS_INITIATED, ClaimRequest::STATUS_SUBMITTED], true)) {
+                $requestedStatus = ClaimRequest::STATUS_INITIATED;
             }
 
             $claim = ClaimRequest::create([
@@ -56,8 +56,8 @@ class ClaimService
                 'currency' => $payload['currency'] ?? 'NGN',
                 'description' => $payload['description'] ?? null,
                 'remarks' => $payload['remarks'] ?? null,
-                'status' => $initialStatus,
-                'submitted_at' => $initialStatus === ClaimRequest::STATUS_SUBMITTED ? now() : null,
+                'status' => ClaimRequest::STATUS_INITIATED,
+                'submitted_at' => null,
                 'total_amount' => 0,
             ]);
 
@@ -65,6 +65,12 @@ class ClaimService
                 foreach ($payload['expenses'] as $expData) {
                     $this->addExpenseItem($claim, $expData);
                 }
+            }
+            if ($requestedStatus === ClaimRequest::STATUS_SUBMITTED) {
+                $claim->update([
+                    'status' => ClaimRequest::STATUS_SUBMITTED,
+                    'submitted_at' => now(),
+                ]);
             }
 
             return $claim->fresh(['employee', 'claimEvent', 'expenses.expenseType']);
@@ -78,7 +84,7 @@ class ClaimService
     {
         return \Illuminate\Support\Facades\DB::transaction(function () use ($claim, $payload): ClaimExpense {
             $lockedClaim = ClaimRequest::query()->lockForUpdate()->findOrFail($claim->id);
-            if (in_array($lockedClaim->status, [ClaimRequest::STATUS_APPROVED, ClaimRequest::STATUS_PAID, ClaimRequest::STATUS_CANCELLED], true)) {
+            if ($lockedClaim->status !== ClaimRequest::STATUS_INITIATED) {
                 throw new RuntimeException("Cannot add expenses to a claim in '{$lockedClaim->status}' status.");
             }
 
@@ -107,7 +113,7 @@ class ClaimService
     {
         \Illuminate\Support\Facades\DB::transaction(function () use ($expense): void {
             $lockedClaim = ClaimRequest::query()->lockForUpdate()->findOrFail($expense->claim_request_id);
-            if (in_array($lockedClaim->status, [ClaimRequest::STATUS_APPROVED, ClaimRequest::STATUS_PAID, ClaimRequest::STATUS_CANCELLED], true)) {
+            if ($lockedClaim->status !== ClaimRequest::STATUS_INITIATED) {
                 throw new RuntimeException("Cannot modify expenses for a claim in '{$lockedClaim->status}' status.");
             }
 

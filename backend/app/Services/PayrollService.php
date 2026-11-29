@@ -442,6 +442,26 @@ class PayrollService
                 ->get()
                 ->groupBy('employee_id');
 
+            $providentFundsByEmployee = EmployeeProvidentFund::query()
+                ->whereIn('employee_id', $employeeIds)
+                ->where(fn ($query) => $query->whereNull('effective_from')->orWhere('effective_from', '<=', $periodEnd->toDateString()))
+                ->orderByDesc('effective_from')
+                ->get()
+                ->groupBy('employee_id');
+
+            $deductionsByEmployee = EmployeeDeduction::query()
+                ->whereIn('employee_id', $employeeIds)
+                ->where('is_active', true)
+                ->where('effective_from', '<=', $periodEnd->toDateString())
+                ->where(fn ($query) => $query->whereNull('effective_to')->orWhere('effective_to', '>=', $periodStart->toDateString()))
+                ->where(fn ($query) => $query
+                    ->where('frequency', $payFrequency)
+                    ->orWhere(fn ($oneTime) => $oneTime
+                        ->where('frequency', 'one_time')
+                        ->whereBetween('effective_from', [$periodStart->toDateString(), $periodEnd->toDateString()])))
+                ->get()
+                ->groupBy('employee_id');
+
             $bonusTotalsByEmployee = Bonus::query()
                 ->whereIn('employee_id', $employeeIds)
                 ->whereBetween('bonus_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
@@ -462,6 +482,8 @@ class PayrollService
             $preloaded = [
                 'defaultTemplate' => $defaultTemplate,
                 'assignments' => $allAssignments,
+                'providentFunds' => $providentFundsByEmployee,
+                'deductions' => $deductionsByEmployee,
                 'bonuses' => $bonusTotalsByEmployee,
                 'loans' => $loanDeductionsByEmployee,
             ];
@@ -612,7 +634,11 @@ class PayrollService
                 ->where('status', 'pending')
                 ->sum('amount');
 
-        $pf = $this->calculateProvidentFund($employee->id, $basicSalary, $assignment, $periodEnd);
+        $hasPreloadedFunds = array_key_exists('providentFunds', $preloaded);
+        $fund = $hasPreloadedFunds
+            ? ($preloaded['providentFunds'][$employee->id] ?? collect())->first()
+            : null;
+        $pf = $this->calculateProvidentFund($employee->id, $basicSalary, $assignment, $periodEnd, $fund, $hasPreloadedFunds);
         $pfDeduction = $pf['employee'];
         $pfEmployer = $pf['employer'];
 
@@ -634,7 +660,18 @@ class PayrollService
         ]);
 
         $gross = $basicSalary + $allowanceTotal + $bonusTotal;
-        $otherDeduction = $this->attachActiveDeductions($item, $employee->id, $periodStart, $periodEnd, $basicSalary, $run->pay_frequency);
+        $preloadedDeductions = array_key_exists('deductions', $preloaded)
+            ? ($preloaded['deductions'][$employee->id] ?? collect())
+            : null;
+        $otherDeduction = $this->attachActiveDeductions(
+            $item,
+            $employee->id,
+            $periodStart,
+            $periodEnd,
+            $basicSalary,
+            $run->pay_frequency,
+            $preloadedDeductions
+        );
         $totalDeduction = $loanDeduction + $otherDeduction + $pfDeduction + $taxDeduction;
 
         $item->update([
@@ -732,14 +769,23 @@ class PayrollService
      *
      * @return array{employee: float, employer: float}
      */
-    private function calculateProvidentFund(int $employeeId, float $basicSalary, $assignment, CarbonImmutable $periodEnd): array
+    private function calculateProvidentFund(
+        int $employeeId,
+        float $basicSalary,
+        $assignment,
+        CarbonImmutable $periodEnd,
+        ?EmployeeProvidentFund $preloadedFund = null,
+        bool $hasPreloadedFund = false
+    ): array
     {
-        $fund = EmployeeProvidentFund::query()
-            ->where('employee_id', $employeeId)
-            ->where(function ($query) use ($periodEnd) {
-                $query->whereNull('effective_from')->orWhere('effective_from', '<=', $periodEnd->toDateString());
-            })
-            ->first();
+        $fund = $hasPreloadedFund
+            ? $preloadedFund
+            : EmployeeProvidentFund::query()
+                ->where('employee_id', $employeeId)
+                ->where(function ($query) use ($periodEnd) {
+                    $query->whereNull('effective_from')->orWhere('effective_from', '<=', $periodEnd->toDateString());
+                })
+                ->first();
 
         $fallback = (float) ($assignment->provident_fund_percent ?? 0);
         $empPercent = (float) ($fund?->employee_contribution_percent ?? $fallback);
@@ -790,9 +836,17 @@ class PayrollService
         );
     }
 
-    private function attachActiveDeductions(PayrollItem $item, int $employeeId, CarbonImmutable $start, CarbonImmutable $end, float $basicSalary, string $payFrequency): float
+    private function attachActiveDeductions(
+        PayrollItem $item,
+        int $employeeId,
+        CarbonImmutable $start,
+        CarbonImmutable $end,
+        float $basicSalary,
+        string $payFrequency,
+        ?iterable $preloaded = null
+    ): float
     {
-        $deductions = EmployeeDeduction::query()
+        $deductions = $preloaded ?? EmployeeDeduction::query()
             ->where('employee_id', $employeeId)
             ->where('is_active', true)
             ->where('effective_from', '<=', $end->toDateString())

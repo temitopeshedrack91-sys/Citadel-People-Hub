@@ -89,6 +89,27 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/provident-funds', [PayrollController::class, 'providentFunds']);
             Route::post('/provident-funds', [PayrollController::class, 'storeProvidentFund'])->middleware('throttle:mutations');
+
+            Route::get('/excel-templates', [PayrollController::class, 'excelTemplates']);
+            Route::post('/excel-templates', [PayrollController::class, 'storeExcelTemplate'])->middleware('throttle:mutations');
+            Route::get('/excel-templates/{template}', [PayrollController::class, 'showExcelTemplate']);
+            Route::patch('/excel-templates/{template}', [PayrollController::class, 'updateExcelTemplate'])->middleware('throttle:mutations');
+            Route::delete('/excel-templates/{template}', [PayrollController::class, 'destroyExcelTemplate'])->middleware('throttle:mutations');
+
+            Route::get('/import-batches', [PayrollController::class, 'importBatches']);
+            Route::get('/import-batches/{batch}', [PayrollController::class, 'showImportBatch']);
+            Route::post('/import-batches/{batch}/process', [PayrollController::class, 'processImportBatch'])->middleware('throttle:payroll');
+            Route::patch('/import-rows/{row}', [PayrollController::class, 'updateImportRow'])->middleware('throttle:mutations');
+            Route::post('/excel-preview', [PayrollController::class, 'previewExcel'])->middleware('throttle:payroll');
+            Route::post('/excel-import', [PayrollController::class, 'importExcel'])->middleware('throttle:payroll');
+
+            Route::get('/adjustments', [PayrollController::class, 'adjustments']);
+            Route::post('/adjustments', [PayrollController::class, 'storeAdjustment'])->middleware('throttle:mutations');
+            Route::get('/penalty-rules', [PayrollController::class, 'penaltyRules']);
+            Route::post('/penalty-rules', [PayrollController::class, 'storePenaltyRule'])->middleware('throttle:mutations');
+            Route::patch('/penalty-rules/{rule}', [PayrollController::class, 'updatePenaltyRule'])->middleware('throttle:mutations');
+            Route::delete('/penalty-rules/{rule}', [PayrollController::class, 'destroyPenaltyRule'])->middleware('throttle:mutations');
+            Route::get('/proration-records', [PayrollController::class, 'prorationRecords']);
         });
 
         // Projects & Tasks (Trellis)

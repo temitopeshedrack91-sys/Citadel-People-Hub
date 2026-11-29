@@ -120,6 +120,10 @@ class EmployeeController extends Controller
         ), 403, 'You are not authorized to create an employee in this organization scope.');
 
         $employee = DB::transaction(function () use ($request, $data) {
+            if (array_key_exists('managerId', $data) && $data['managerId'] !== null) {
+                Employee::query()->lockForUpdate()->findOrFail((int) $data['managerId']);
+                $this->hierarchy->assertNoCycle(null, (int) $data['managerId']);
+            }
             $employee = Employee::create($this->toDatabase($data));
             $this->seedDefaultLeaveBalances($employee);
             AuditLogger::record($request, 'Employee Records', 'Created employee', $employee->id, $employee->full_name, null, 'Created');
@@ -413,8 +417,6 @@ class EmployeeController extends Controller
         // Enforce acyclic supervisor hierarchy and sync supervisor name from Phase 1 record
         if (array_key_exists('managerId', $data)) {
             $managerId = $data['managerId'] !== null ? (int) $data['managerId'] : null;
-            $this->hierarchy->assertNoCycle($employee?->id, $managerId);
-
             if ($managerId !== null) {
                 $supervisor = $this->employees->findById($managerId);
                 $data['managerId'] = (string) $managerId;
@@ -482,7 +484,6 @@ class EmployeeController extends Controller
             'firstName' => $employee->first_name,
             'lastName' => $employee->last_name,
             'profilePhoto' => $employee->profile_photo,
-            'dateOfBirth' => '',
             'gender' => $employee->gender,
             'phone' => $employee->phone,
             'email' => $employee->email,
@@ -516,7 +517,7 @@ class EmployeeController extends Controller
 
         if (RoleAuthorization::canViewSensitiveEmployeeData($request->user()) || $isSelf) {
             $data = array_merge($data, [
-                'dateOfBirth' => $employee->date_of_birth,
+                'dateOfBirth' => $employee->date_of_birth?->format('Y-m-d'),
                 'biometricDeviceId' => $employee->biometric_device_id,
                 'address' => $employee->address,
                 'emergencyContact' => $employee->emergency_contact,

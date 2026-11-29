@@ -41,8 +41,9 @@ class DocumentController extends Controller
             ->when($request->filled('accessLevel'), fn ($query) => $query->where('access_level', $request->accessLevel))
             ->when($request->filled('employeeId'), fn ($query) => $query->where('employee_id', $request->employeeId))
             ->with(['uploadedBy:id,name', 'employee:id,staff_id,full_name'])
-            ->orderByDesc('created_at')->limit(500)->get()
+            ->orderByDesc('created_at')->get()
             ->filter(fn (HubDocument $document) => $this->canAccess($request, $document))
+            ->take(500)
             ->values()
             ->map(fn (HubDocument $document) => $this->present($document));
 
@@ -59,9 +60,7 @@ class DocumentController extends Controller
         abort_unless($this->canViewEmployeeDocuments($request, $employee), 403);
 
         $user = $request->user();
-        $selfEmployee = RoleAuthorization::resolveEmployee($user);
-        $canViewSensitive = RoleAuthorization::isGlobalHrOrAdmin($user)
-            || ($selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id);
+        $canViewSensitive = RoleAuthorization::isGlobalHrOrAdmin($user);
 
         $documents = HubDocument::query()
             ->where('employee_id', $employee->id)
@@ -347,6 +346,12 @@ class DocumentController extends Controller
     {
         $user = $request->user();
         if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $isUnlinkedAdmin = $user->entity_id === null
+                && $user->department_id === null
+                && $user->staff_id === null;
+            if ($isUnlinkedAdmin && ($document->employee_id !== null || $document->entity_scope !== null || $document->department_scope !== null)) {
+                return false;
+            }
             return true;
         }
         // Individual employee compliance documents must strictly follow employee-document ownership/scoping
@@ -512,12 +517,7 @@ class DocumentController extends Controller
 
         if ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
             $user = $request->user();
-            if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
-                return true;
-            }
-            $selfEmployee = RoleAuthorization::resolveEmployee($user);
-
-            return $selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id;
+            return RoleAuthorization::isGlobalHrOrAdmin($user);
         }
 
         return true;

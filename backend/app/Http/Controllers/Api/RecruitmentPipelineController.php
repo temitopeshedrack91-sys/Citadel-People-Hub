@@ -39,7 +39,8 @@ class RecruitmentPipelineController extends Controller
 
     public function vacancies(Request $request): JsonResponse
     {
-        $query = JobVacancy::query()->with(['jobTitle', 'department', 'hiringManager']);
+        abort_unless(RoleAuthorization::canonical($request->user()->role) !== 'VIEWER', 403, 'View-only users cannot access recruitment vacancies.');
+        $query = JobVacancy::query()->with(['jobTitle', 'department', 'hiringManager'])->withCount('candidates');
         if ($request->boolean('activeOnly', true)) {
             $query->where('status', 'Active');
         }
@@ -61,7 +62,7 @@ class RecruitmentPipelineController extends Controller
                 'positionsCount' => $v->positions_count,
                 'description' => $v->description,
                 'status' => $v->status,
-                'candidateCount' => $v->candidates()->count(),
+                'candidateCount' => $v->candidates_count,
                 'createdAt' => $v->created_at->toISOString(),
             ]),
         ]);
@@ -221,42 +222,40 @@ class RecruitmentPipelineController extends Controller
         ]);
 
         $newStatus = $data['status'];
-        $currentStatus = $candidate->status;
-
-        // OrangeHRM WorkflowStateMachine transition rules
-        $allowedTransitions = [
-            'Application Initiated' => ['Shortlisted', 'Rejected'],
-            'Shortlisted' => ['Interview Scheduled', 'Rejected'],
-            'Interview Scheduled' => ['Interview Passed', 'Interview Failed', 'Rejected'],
-            'Interview Passed' => ['Job Offered', 'Interview Scheduled', 'Rejected'],
-            'Interview Failed' => ['Rejected', 'Interview Scheduled'],
-            'Job Offered' => ['Offer Accepted', 'Offer Declined', 'Rejected'],
-            'Offer Accepted' => ['Hired', 'Rejected'],
-            'Offer Declined' => ['Rejected'],
-            'Rejected' => ['Application Initiated', 'Shortlisted'], // Can reopen
-            'Hired' => [],
-        ];
-
-        if (! in_array($newStatus, $allowedTransitions[$currentStatus] ?? [], true) && $newStatus !== $currentStatus) {
-            abort(422, "Cannot transition candidate from '{$currentStatus}' to '{$newStatus}'.");
-        }
-
-        $candidate = DB::transaction(function () use ($request, $candidate, $newStatus, $data, $currentStatus) {
+        $candidate = DB::transaction(function () use ($request, $candidate, $newStatus, $data) {
             $user = $request->user();
-            $candidate->update([
+            $lockedCandidate = Candidate::query()->lockForUpdate()->findOrFail($candidate->id);
+            $currentStatus = $lockedCandidate->status;
+            $allowedTransitions = [
+                'Application Initiated' => ['Shortlisted', 'Rejected'],
+                'Shortlisted' => ['Interview Scheduled', 'Rejected'],
+                'Interview Scheduled' => ['Interview Passed', 'Interview Failed', 'Rejected'],
+                'Interview Passed' => ['Job Offered', 'Interview Scheduled', 'Rejected'],
+                'Interview Failed' => ['Rejected', 'Interview Scheduled'],
+                'Job Offered' => ['Offer Accepted', 'Offer Declined', 'Rejected'],
+                'Offer Accepted' => ['Hired', 'Rejected'],
+                'Offer Declined' => ['Rejected'],
+                'Rejected' => ['Application Initiated', 'Shortlisted'],
+                'Hired' => [],
+            ];
+            if (! in_array($newStatus, $allowedTransitions[$currentStatus] ?? [], true) && $newStatus !== $currentStatus) {
+                abort(422, "Cannot transition candidate from '{$currentStatus}' to '{$newStatus}'.");
+            }
+
+            $lockedCandidate->update([
                 'status' => $newStatus,
             ]);
 
             CandidateHistory::create([
-                'candidate_id' => $candidate->id,
+                'candidate_id' => $lockedCandidate->id,
                 'action' => strtoupper($newStatus),
                 'performed_by' => $user->id,
                 'notes' => $data['notes'] ?? null,
             ]);
 
-            AuditLogger::record($request, 'Recruitment', "Candidate {$newStatus}", (string) $candidate->id, $candidate->full_name, $currentStatus, $newStatus);
+            AuditLogger::record($request, 'Recruitment', "Candidate {$newStatus}", (string) $lockedCandidate->id, $lockedCandidate->full_name, $currentStatus, $newStatus);
 
-            return $candidate;
+            return $lockedCandidate;
         });
 
         return response()->json(['data' => $this->presentCandidate($candidate->load(['vacancy', 'histories.performer', 'interviews']))]);
@@ -276,9 +275,11 @@ class RecruitmentPipelineController extends Controller
 
         $interview = DB::transaction(function () use ($request, $candidate, $data) {
             $user = $request->user();
+            $lockedCandidate = Candidate::query()->lockForUpdate()->findOrFail($candidate->id);
+            abort_if(in_array($lockedCandidate->status, ['Hired', 'Rejected'], true), 409, 'Terminal candidates cannot be scheduled for another interview.');
 
             $interview = CandidateInterview::create([
-                'candidate_id' => $candidate->id,
+                'candidate_id' => $lockedCandidate->id,
                 'interview_title' => $data['interviewTitle'],
                 'interviewer_id' => $data['interviewerId'] ?? null,
                 'scheduled_date' => $data['scheduledDate'],
@@ -287,10 +288,10 @@ class RecruitmentPipelineController extends Controller
                 'result' => 'Pending',
             ]);
 
-            $candidate->update(['status' => 'Interview Scheduled']);
+            $lockedCandidate->update(['status' => 'Interview Scheduled']);
 
             CandidateHistory::create([
-                'candidate_id' => $candidate->id,
+                'candidate_id' => $lockedCandidate->id,
                 'action' => 'INTERVIEW SCHEDULED',
                 'performed_by' => $user->id,
                 'notes' => "Interview scheduled for {$data['scheduledDate']}: {$data['interviewTitle']}",
@@ -315,12 +316,14 @@ class RecruitmentPipelineController extends Controller
 
         $updated = DB::transaction(function () use ($request, $candidateInterview, $data) {
             $user = $request->user();
-            $candidateInterview->update([
+            $lockedInterview = CandidateInterview::query()->lockForUpdate()->findOrFail($candidateInterview->id);
+            $candidate = Candidate::query()->lockForUpdate()->findOrFail($lockedInterview->candidate_id);
+            abort_if(in_array($candidate->status, ['Hired', 'Rejected'], true), 409, 'Terminal candidate outcomes cannot be overwritten.');
+            $lockedInterview->update([
                 'result' => $data['result'],
-                'notes' => $data['notes'] ?? $candidateInterview->notes,
+                'notes' => $data['notes'] ?? $lockedInterview->notes,
             ]);
 
-            $candidate = $candidateInterview->candidate;
             $newStatus = $data['result'] === 'Passed' ? 'Interview Passed' : 'Interview Failed';
             $candidate->update(['status' => $newStatus]);
 
@@ -331,9 +334,9 @@ class RecruitmentPipelineController extends Controller
                 'notes' => "Interview '{$candidateInterview->interview_title}' marked as {$data['result']}.",
             ]);
 
-            AuditLogger::record($request, 'Recruitment', "Interview {$data['result']}", (string) $candidateInterview->id, $candidateInterview->interview_title, 'Pending', $data['result']);
+            AuditLogger::record($request, 'Recruitment', "Interview {$data['result']}", (string) $lockedInterview->id, $lockedInterview->interview_title, 'Pending', $data['result']);
 
-            return $candidateInterview;
+            return $lockedInterview;
         });
 
         return response()->json(['data' => $updated->load(['candidate', 'interviewer'])]);

@@ -200,6 +200,7 @@ class AttendanceController extends Controller
             &$touchedEmployeeDates,
         ): int {
             $stored = 0;
+            $lockedEmployeeIds = [];
             foreach ($data['punches'] as $punch) {
                 $deviceId = trim(str_replace("\u{00A0}", ' ', $punch['deviceId']));
                 $timestamp = $punch['timestamp'];
@@ -207,6 +208,11 @@ class AttendanceController extends Controller
                 $match = $this->matchBiometricDevice($deviceId, $visibleEmployees);
                 if ($match['employee']) {
                     $matchedRecords++;
+                    $matchedEmployeeId = (int) $match['employee']->id;
+                    if (! isset($lockedEmployeeIds[$matchedEmployeeId])) {
+                        Employee::query()->lockForUpdate()->findOrFail($matchedEmployeeId);
+                        $lockedEmployeeIds[$matchedEmployeeId] = true;
+                    }
                     $identity = 'staff:'.trim($match['employee']->staff_id).'|'.$timestamp;
                     $touchedEmployeeDates[$match['employee']->id.'|'.$punchDate] = [
                         'employee' => $match['employee'],
@@ -283,6 +289,7 @@ class AttendanceController extends Controller
                     ->where('employee_id', $emp->id)
                     ->whereDate('date', $punchDate)
                     ->where('verification_source', 'Biometric_ZKTeco')
+                    ->lockForUpdate()
                     ->first();
 
                 $attributes = [
@@ -456,7 +463,6 @@ class AttendanceController extends Controller
             'staffId' => ['required', 'string', 'max:50'],
             'entity' => ['required', 'string', 'max:180'],
             'department' => ['required', 'string', 'max:180'],
-            'shiftStart' => ['sometimes', 'nullable', 'regex:/^\d{2}:\d{2}$/'],
         ]);
         $record = DB::transaction(function () use ($request, $data) {
             $employee = Employee::query()->lockForUpdate()->findOrFail($data['employeeId']);
@@ -474,11 +480,11 @@ class AttendanceController extends Controller
             );
 
             $clockInTime = now();
-            $deptLower = strtolower((string) ($employee->department()->value('name') ?? $data['department'] ?? ''));
+            $deptLower = strtolower((string) ($employee->department()->value('name') ?? ''));
             $defaultShiftStart = (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance'))
                 ? '07:00'
                 : '09:00';
-            $shiftStart = $data['shiftStart'] ?? $defaultShiftStart;
+            $shiftStart = $defaultShiftStart;
             [$shiftHour, $shiftMinute] = array_map('intval', explode(':', $shiftStart));
             $graceCutoff = $clockInTime->copy()->setTime($shiftHour, $shiftMinute, 0)->addMinutes(10);
             $isLate = $clockInTime->gt($graceCutoff);
@@ -548,6 +554,16 @@ class AttendanceController extends Controller
             $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
             $query->whereIn('employee_id', $allowedIds === [] ? [-1] : $allowedIds);
 
+            return;
+        }
+
+        if (RoleAuthorization::canonical($user->role) === 'EMPLOYEE' && $user->department_id !== null) {
+            $departmentIds = Employee::query()
+                ->where('department_id', $user->department_id)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $query->whereIn('employee_id', $departmentIds === [] ? [-1] : $departmentIds);
             return;
         }
 

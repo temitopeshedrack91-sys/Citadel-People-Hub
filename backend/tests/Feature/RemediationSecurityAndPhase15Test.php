@@ -11,6 +11,7 @@ use App\Models\EmployeeLoan;
 use App\Models\Entity;
 use App\Models\ExpenseType;
 use App\Models\HubDocument;
+use App\Models\OffboardingRequest;
 use App\Models\RealtimeEvent;
 use App\Models\TeamNote;
 use App\Models\Timesheet;
@@ -109,6 +110,8 @@ class RemediationSecurityAndPhase15Test extends TestCase
             'password' => Hash::make('Password123!'),
             'role' => 'MANAGER',
             'staff_id' => $this->managerEmp->staff_id,
+            'entity_id' => $this->entity->id,
+            'department_id' => $this->department->id,
         ]);
 
         $this->employee1User = User::factory()->create([
@@ -116,6 +119,8 @@ class RemediationSecurityAndPhase15Test extends TestCase
             'password' => Hash::make('Password123!'),
             'role' => 'EMPLOYEE',
             'staff_id' => $this->employee1->staff_id,
+            'entity_id' => $this->entity->id,
+            'department_id' => $this->department->id,
         ]);
 
         $this->employee2User = User::factory()->create([
@@ -123,6 +128,8 @@ class RemediationSecurityAndPhase15Test extends TestCase
             'password' => Hash::make('Password123!'),
             'role' => 'EMPLOYEE',
             'staff_id' => $this->employee2->staff_id,
+            'entity_id' => $this->entity->id,
+            'department_id' => $this->department->id,
         ]);
 
         $this->hrUser = User::factory()->create([
@@ -268,6 +275,71 @@ class RemediationSecurityAndPhase15Test extends TestCase
                 'managerComments' => 'Handover confirmed.',
             ])
             ->assertOk();
+    }
+
+    public function test_it_clearance_is_limited_to_a_supervisor_in_the_employee_hierarchy(): void
+    {
+        $unrelatedManagerEmployee = Employee::create([
+            'staff_id' => 'CGCC-099',
+            'first_name' => 'Unrelated',
+            'last_name' => 'Manager',
+            'full_name' => 'Unrelated Manager',
+            'entity_id' => $this->entity->id,
+            'department_id' => $this->department->id,
+            'job_title' => 'Manager',
+            'status' => 'Active',
+        ]);
+        $unrelatedManager = User::create([
+            'name' => 'Unrelated Manager',
+            'email' => 'unrelated-manager@citadel.ng',
+            'password' => Hash::make('SecretPassword123!'),
+            'role' => 'MANAGER',
+            'staff_id' => $unrelatedManagerEmployee->staff_id,
+            'is_active' => true,
+        ]);
+        $exit = OffboardingRequest::create([
+            'employee_id' => $this->employee1->id,
+            'manager_id' => $this->managerEmp->id,
+            'manager_name' => $this->managerEmp->full_name,
+            'resignation_date' => '2026-12-01',
+            'proposed_last_day' => '2027-01-05',
+            'notice_period_days' => 35,
+            'notice_compliant' => true,
+            'reason' => 'Personal reasons.',
+            'manager_endorsed' => true,
+            'hr_verified' => true,
+            'status' => 'INTERVIEW_SCHEDULED',
+            'exit_interview' => ['completedAt' => now()->toISOString()],
+            'clearances' => ['it' => false, 'facilities' => false, 'finance' => false, 'hr' => false],
+            'clearance_notes' => [],
+            'version' => 1,
+        ]);
+
+        $this->actingAs($unrelatedManager)
+            ->patchJson("/api/v1/offboarding/requests/{$exit->id}/clearance", [
+                'department' => 'it',
+                'cleared' => true,
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($this->managerUser)
+            ->patchJson("/api/v1/offboarding/requests/{$exit->id}/clearance", [
+                'department' => 'it',
+                'cleared' => true,
+                'version' => 1,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.clearances.it', true);
+    }
+
+    public function test_report_date_and_year_filters_reject_invalid_values(): void
+    {
+        $this->actingAs($this->hrUser)
+            ->getJson('/api/v1/reports/attendance-summary?startDate=not-a-date')
+            ->assertUnprocessable();
+        $this->actingAs($this->hrUser)
+            ->getJson('/api/v1/reports/leave-utilization?year=2101')
+            ->assertUnprocessable();
     }
 
     public function test_governance_blocks_viewer_and_audit_logs_support_cursor_pagination(): void

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Employee;
 use App\Repositories\EmployeeRepository;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -30,48 +31,50 @@ class EmployeeHierarchyService
             return;
         }
 
-        if ($employeeId !== null && $employeeId === $managerId) {
-            throw ValidationException::withMessages([
-                'managerId' => ['An employee cannot be assigned as their own supervisor.'],
-            ]);
-        }
-
-        $supervisor = $this->employees->findById($managerId);
-        if ($supervisor === null) {
-            throw ValidationException::withMessages([
-                'managerId' => ['The selected supervisor does not exist.'],
-            ]);
-        }
-
-        if ($employeeId === null) {
-            return;
-        }
-
-        $visited = [$employeeId => true];
-        $currentId = $supervisor->manager_id;
-        $depth = 0;
-
-        while ($currentId !== null && $currentId !== '' && is_numeric($currentId) && $depth < 200) {
-            $ancestorId = (int) $currentId;
-            if ($ancestorId === $employeeId) {
+        DB::transaction(function () use ($employeeId, $managerId): void {
+            if ($employeeId !== null && $employeeId === $managerId) {
                 throw ValidationException::withMessages([
-                    'managerId' => ['Circular reporting lines are not allowed: an employee cannot become their own ancestor.'],
+                    'managerId' => ['An employee cannot be assigned as their own supervisor.'],
                 ]);
             }
 
-            if (isset($visited[$ancestorId])) {
-                break;
-            }
-            $visited[$ancestorId] = true;
-
-            $ancestor = $this->employees->findById($ancestorId);
-            if ($ancestor === null) {
-                break;
+            $supervisor = Employee::query()->lockForUpdate()->find($managerId);
+            if ($supervisor === null) {
+                throw ValidationException::withMessages([
+                    'managerId' => ['The selected supervisor does not exist.'],
+                ]);
             }
 
-            $currentId = $ancestor->manager_id;
-            $depth++;
-        }
+            if ($employeeId === null) {
+                return;
+            }
+
+            $visited = [$employeeId => true];
+            $currentId = $supervisor->manager_id;
+            $depth = 0;
+
+            while ($currentId !== null && $currentId !== '' && is_numeric($currentId) && $depth < 200) {
+                $ancestorId = (int) $currentId;
+                if ($ancestorId === $employeeId) {
+                    throw ValidationException::withMessages([
+                        'managerId' => ['Circular reporting lines are not allowed: an employee cannot become their own ancestor.'],
+                    ]);
+                }
+
+                if (isset($visited[$ancestorId])) {
+                    break;
+                }
+                $visited[$ancestorId] = true;
+
+                $ancestor = Employee::query()->lockForUpdate()->find($ancestorId);
+                if ($ancestor === null) {
+                    break;
+                }
+
+                $currentId = $ancestor->manager_id;
+                $depth++;
+            }
+        });
     }
 
     /**

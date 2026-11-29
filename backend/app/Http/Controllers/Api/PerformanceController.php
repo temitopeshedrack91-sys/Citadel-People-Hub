@@ -22,6 +22,9 @@ class PerformanceController extends Controller
 {
     public function kpis(Request $request): JsonResponse
     {
+        $role = RoleAuthorization::canonical($request->user()->role);
+        abort_unless(in_array($role, ['ADMIN', 'HR_STAFF', 'MANAGER', 'EMPLOYEE'], true), 403, 'Unauthorized.');
+
         $query = Kpi::query()->with('jobTitle');
         if ($request->filled('jobTitleId')) {
             $query->where('job_title_id', $request->input('jobTitleId'));
@@ -213,6 +216,12 @@ class PerformanceController extends Controller
         ]);
 
         $employee = Employee::query()->findOrFail($data['employeeId']);
+        $actorEmployee = RoleAuthorization::resolveEmployee($user);
+        abort_unless(
+            $actorEmployee === null || (int) $actorEmployee->id !== (int) $employee->id,
+            422,
+            'An employee cannot initiate or evaluate their own performance review.'
+        );
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
             $actorEmployee = RoleAuthorization::resolveEmployee($user);
@@ -237,10 +246,14 @@ class PerformanceController extends Controller
 
         $preparedKpis = [];
         if (! empty($data['kpis'])) {
+            $kpiIds = collect($data['kpis'])->pluck('kpiId')->filter()->unique()->values();
+            $kpisById = $kpiIds->isEmpty()
+                ? collect()
+                : Kpi::query()->whereIn('id', $kpiIds)->get()->keyBy('id');
             $totalWeight = 0.0;
             $seenKeys = [];
             foreach ($data['kpis'] as $kpiItem) {
-                $kpiModel = ! empty($kpiItem['kpiId']) ? Kpi::query()->find($kpiItem['kpiId']) : null;
+                $kpiModel = ! empty($kpiItem['kpiId']) ? $kpisById->get($kpiItem['kpiId']) : null;
                 if ($kpiModel && ! $kpiModel->is_active) {
                     abort(422, "KPI '{$kpiModel->indicator}' is inactive and cannot be assigned.");
                 }
@@ -311,10 +324,11 @@ class PerformanceController extends Controller
         $data = $request->validate([
             'ratings' => ['required', 'array', 'min:1'],
             'ratings.*.kpiId' => ['nullable', 'exists:kpis,id'],
-            'ratings.*.kpiTitle' => ['required', 'string', 'max:250'],
+            'ratings.*.kpiTitle' => ['sometimes', 'required', 'string', 'max:250'],
             'ratings.*.weight' => ['nullable', 'numeric', 'min:0.01', 'max:100'],
             'ratings.*.rating' => ['required', 'numeric', 'min:0', 'max:100'],
             'ratings.*.comment' => ['nullable', 'string', 'max:1000'],
+            'ratings.*.comments' => ['nullable', 'string', 'max:1000'],
             'reviewerComments' => ['nullable', 'string', 'max:2000'],
             'employeeComments' => ['nullable', 'string', 'max:2000'],
             'version' => ['sometimes', 'integer', 'min:1'],
@@ -330,6 +344,10 @@ class PerformanceController extends Controller
             }
 
             $assignedRatings = $locked->ratings;
+            $submittedKpiIds = collect($data['ratings'])->pluck('kpiId')->filter()->unique()->values();
+            $kpisById = $submittedKpiIds->isEmpty()
+                ? collect()
+                : Kpi::query()->whereIn('id', $submittedKpiIds)->get()->keyBy('id');
             $assignedByKpiId = [];
             $assignedByTitle = [];
             foreach ($assignedRatings as $existing) {
@@ -345,16 +363,18 @@ class PerformanceController extends Controller
             $totalWeight = 0.0;
 
             foreach ($data['ratings'] as $item) {
-                $title = trim((string) $item['kpiTitle']);
                 $kpiId = ! empty($item['kpiId']) ? (int) $item['kpiId'] : null;
+                $kpi = $kpiId !== null ? $kpisById->get($kpiId) : null;
+                $title = trim((string) ($item['kpiTitle'] ?? ($kpi?->indicator ?? 'KPI')));
 
-                // Resolve matching assigned row if kpiId was omitted or needs canonical reference
                 $assignedRow = $kpiId !== null
                     ? ($assignedByKpiId[$kpiId] ?? null)
                     : ($assignedByTitle[strtolower($title)] ?? null);
                 if ($kpiId === null && $assignedRow && $assignedRow->kpi_id !== null) {
                     $kpiId = (int) $assignedRow->kpi_id;
+                    $kpi = $kpisById->get($kpiId) ?? $assignedRow->kpi;
                 }
+                $title = trim((string) ($item['kpiTitle'] ?? ($kpi?->indicator ?? $assignedRow?->kpi_title ?? 'KPI')));
 
                 $dedupeKey = $kpiId !== null ? 'id:'.$kpiId : 'title:'.strtolower($title);
                 if (isset($submittedKeys[$dedupeKey])) {
@@ -362,7 +382,6 @@ class PerformanceController extends Controller
                 }
                 $submittedKeys[$dedupeKey] = true;
 
-                $kpi = $kpiId !== null ? Kpi::query()->find($kpiId) : null;
                 $weight = isset($item['weight'])
                     ? (float) $item['weight']
                     : ($assignedRow ? (float) $assignedRow->weight : ($kpi ? (float) $kpi->weight : 100.0));
@@ -380,7 +399,7 @@ class PerformanceController extends Controller
                     'kpi_title' => $title,
                     'weight' => round($weight, 2),
                     'rating' => $ratingVal,
-                    'comment' => $item['comment'] ?? null,
+                    'comment' => $item['comments'] ?? $item['comment'] ?? null,
                 ];
 
                 $totalWeightedScore += ($ratingVal * $weight);
@@ -509,6 +528,11 @@ class PerformanceController extends Controller
         }
 
         $employee = RoleAuthorization::resolveEmployee($user);
+        abort_if(
+            $employee !== null && (int) $employee->id === (int) $review->employee_id,
+            403,
+            'An employee cannot evaluate their own performance review.'
+        );
         if ($employee && $employee->id === $review->reviewer_id) {
             return;
         }

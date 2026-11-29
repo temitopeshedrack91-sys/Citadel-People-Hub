@@ -35,7 +35,7 @@ interface DemoAccount {
   password: string;
 }
 
-const DEMO_ACCOUNTS: DemoAccount[] = [
+const DEMO_ACCOUNTS: DemoAccount[] = import.meta.env.DEV ? [
   {
     label: 'System Admin',
     name: 'Engr. Tunde Afolabi',
@@ -99,16 +99,16 @@ const DEMO_ACCOUNTS: DemoAccount[] = [
     role: 'Read-Only Viewer',
     password: 'Password123!',
   },
-];
+] : [];
 
-const KELVORA_ALIASES: Record<string, string> = {
+const KELVORA_ALIASES: Record<string, string> = import.meta.env.DEV ? {
   'admin@kelvora.com': 'dr.adeleke@citadel.ng',
   'requester@kelvora.com': 'femi.olatunji@citadel.ng',
   'approver@kelvora.com': 'pastor.bakare@citadel.ng',
   'procurement@kelvora.com': 'nadia@citadel.ng',
   'finance@kelvora.com': 'bayu@citadel.ng',
   'executive@kelvora.com': 'jonathan@citadel.ng',
-};
+} : {};
 
 export const AuthPage: React.FC = () => {
   const { login, register, switchPersona, backendEnabled } = useAuth();
@@ -121,8 +121,8 @@ export const AuthPage: React.FC = () => {
   const showDevSeededAccounts = DEMO_ACCOUNTS.length > 0;
 
   const [activeTab, setActiveTab] = useState<'signin' | 'register'>('signin');
-  const [email, setEmail] = useState(localDemoAuthenticationEnabled ? 'dr.adeleke@citadel.ng' : '');
-  const [password, setPassword] = useState(localDemoAuthenticationEnabled ? 'Password123!' : '');
+  const [email, setEmail] = useState(import.meta.env.DEV && localDemoAuthenticationEnabled ? 'dr.adeleke@citadel.ng' : '');
+  const [password, setPassword] = useState(import.meta.env.DEV && localDemoAuthenticationEnabled ? 'Password123!' : '');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
 
@@ -131,7 +131,7 @@ export const AuthPage: React.FC = () => {
 
   // UI state
   const [isDemoAccordionOpen, setIsDemoAccordionOpen] = useState(showDevSeededAccounts);
-  const [selectedDemoEmail, setSelectedDemoEmail] = useState<string>(localDemoAuthenticationEnabled ? 'dr.adeleke@citadel.ng' : '');
+  const [selectedDemoEmail, setSelectedDemoEmail] = useState<string>(import.meta.env.DEV && localDemoAuthenticationEnabled ? 'dr.adeleke@citadel.ng' : '');
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -218,7 +218,7 @@ export const AuthPage: React.FC = () => {
   };
 
   const handleGoogleSignIn = () => {
-    if (!localDemoAuthenticationEnabled) {
+    if (!import.meta.env.DEV || !localDemoAuthenticationEnabled) {
       setErrorMessage('Google sign-in is not configured for this deployment. Use your work email and password.');
       return;
     }
@@ -601,7 +601,7 @@ export const AuthPage: React.FC = () => {
             </form>
           </div>
 
-          {showDevSeededAccounts && (
+          {import.meta.env.DEV && showDevSeededAccounts && (
             <div className="border border-slate-200/90 rounded-2xl bg-white p-4 space-y-3">
               <button
                 type="button"

@@ -19,6 +19,7 @@ class PayGradeController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR/Admin can view salary bands.');
         $query = PayGrade::query()->orderBy('name');
         if ($request->boolean('activeOnly', true)) {
             $query->where('is_active', true);

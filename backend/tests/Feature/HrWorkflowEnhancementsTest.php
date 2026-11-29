@@ -212,7 +212,7 @@ class HrWorkflowEnhancementsTest extends TestCase
         $forbiddenResponse->assertStatus(403);
     }
 
-    public function test_employee_can_select_reviewing_manager_on_leave_and_self_selection_is_rejected(): void
+    public function test_leave_selection_rejects_self_and_ignores_alternate_manager_override(): void
     {
         // Self-selection rejected with 422
         $selfSelect = $this->actingAs($this->reportUser, 'sanctum')
@@ -228,7 +228,7 @@ class HrWorkflowEnhancementsTest extends TestCase
 
         $selfSelect->assertStatus(422);
 
-        // Selecting an alternate reviewing manager routes Stage 1 to them
+        // Selecting an alternate reviewing manager is ignored; routing uses the actual supervisor
         $submit = $this->actingAs($this->reportUser, 'sanctum')
             ->postJson('/api/v1/leave-requests', [
                 'employeeId' => $this->reportEmp->id,
@@ -242,12 +242,12 @@ class HrWorkflowEnhancementsTest extends TestCase
 
         $submit->assertStatus(201)
             ->assertJsonPath('data.approvalStage', 'MANAGER')
-            ->assertJsonPath('data.managerId', (string) $this->altManagerEmp->id);
+            ->assertJsonPath('data.managerId', (string) $this->managerEmp->id);
 
         $leaveId = $submit->json('data.id');
 
-        // Selected manager can see the leave request in their scoped index
-        $list = $this->actingAs($this->altManagerUser, 'sanctum')
+        // Actual supervisor can see the leave request in their scoped index
+        $list = $this->actingAs($this->managerUser, 'sanctum')
             ->getJson('/api/v1/leave-requests');
 
         $list->assertStatus(200);
@@ -255,7 +255,7 @@ class HrWorkflowEnhancementsTest extends TestCase
         $this->assertContains($leaveId, $ids);
 
         // Selected manager approves Stage 1 -> advances to HR Stage 2
-        $approve = $this->actingAs($this->altManagerUser, 'sanctum')
+        $approve = $this->actingAs($this->managerUser, 'sanctum')
             ->patchJson("/api/v1/leave-requests/{$leaveId}/status", [
                 'status' => 'Approved',
                 'comments' => 'Approved by selected reviewing manager.',

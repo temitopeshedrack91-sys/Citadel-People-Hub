@@ -970,7 +970,8 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     const queryParams = new URLSearchParams();
     if (params?.active_only !== undefined) queryParams.set('active_only', String(params.active_only));
     if (params?.entity_id) queryParams.set('entity_id', params.entity_id);
-    return requestLaravelData(`/payroll/excel-templates${queryParams.size ? `?${queryParams}` : ''}`);
+    return requestLaravelData<PayrollExcelTemplate[]>(`/payroll/excel-templates${queryParams.size ? `?${queryParams}` : ''}`)
+      .then((data) => ({ data }));
   }
 
   async createExcelTemplate(template: any): Promise<PayrollExcelTemplate> {
@@ -997,7 +998,8 @@ export class LaravelPayrollRepository implements IPayrollRepository {
   }
 
   async getImportBatches(): Promise<{ data: PayrollImportBatch[] }> {
-    return requestLaravelData('/payroll/import-batches');
+    const data = await requestLaravelData<PayrollImportBatch[]>('/payroll/import-batches');
+    return { data };
   }
 
   // Excel Upload & Import
@@ -1048,7 +1050,8 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     const params = new URLSearchParams();
     if (filter?.payroll_run_id) params.set('payroll_run_id', filter.payroll_run_id);
     if (filter?.employee_id) params.set('employee_id', filter.employee_id);
-    return requestLaravelData(`/payroll/adjustments${params.size ? `?${params}` : ''}`);
+    return requestLaravelData<PayrollAdjustment[]>(`/payroll/adjustments${params.size ? `?${params}` : ''}`)
+      .then((data) => ({ data }));
   }
 
   async createAdjustment(adjustment: Omit<PayrollAdjustment, 'id' | 'created_at' | 'updated_at' | 'employee' | 'adjuster' | 'difference'>): Promise<PayrollAdjustment> {
@@ -1089,7 +1092,8 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     const params = new URLSearchParams();
     if (filter?.payroll_run_id) params.set('payroll_run_id', filter.payroll_run_id);
     if (filter?.employee_id) params.set('employee_id', filter.employee_id);
-    return requestLaravelData(`/payroll/proration-records${params.size ? `?${params}` : ''}`);
+    return requestLaravelData<EmployeeProrationRecord[]>(`/payroll/proration-records${params.size ? `?${params}` : ''}`)
+      .then((data) => ({ data }));
   }
 }
 

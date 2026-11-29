@@ -18,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Manages leave requests, balances, categories, team calendar, and two-stage approval workflow.
@@ -127,6 +128,12 @@ class LeaveController extends Controller
             $request->merge(['employeeStaffId' => $resolvedEmp->staff_id]);
         }
 
+        if ($resolvedEmp && $request->filled('managerId') && (string) $request->input('managerId') === (string) $resolvedEmp->id) {
+            throw ValidationException::withMessages([
+                'managerId' => ['An employee cannot select themselves as the reviewing manager.'],
+            ]);
+        }
+
         $data = $request->validate([
             'employeeId' => ['required', 'exists:employees,id'],
             'employeeStaffId' => ['sometimes', 'string', 'max:50'],
@@ -232,6 +239,7 @@ class LeaveController extends Controller
         ]);
 
         $balance = DB::transaction(function () use ($request, $data) {
+            Employee::query()->lockForUpdate()->findOrFail($data['employeeId']);
             $balance = EmployeeLeaveBalance::query()
                 ->where('employee_id', $data['employeeId'])
                 ->where('leave_category_id', $data['leaveCategoryId'])

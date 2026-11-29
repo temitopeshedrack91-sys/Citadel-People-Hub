@@ -130,6 +130,7 @@ class TimesheetController extends Controller
             'employeeId' => ['required', 'exists:employees,id'],
             'periodStart' => ['required', 'date_format:Y-m-d'],
             'periodEnd' => ['required', 'date_format:Y-m-d', 'after_or_equal:periodStart'],
+            'comments' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.projectId' => ['nullable', 'exists:projects,id'],
             'items.*.activityName' => ['required', 'string', 'max:180'],

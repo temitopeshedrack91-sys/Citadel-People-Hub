@@ -81,7 +81,8 @@ class ReportController extends Controller
     public function leaveUtilization(Request $request): JsonResponse
     {
         $user = $this->authorizeReportsAccess($request);
-        $year = (int) $request->input('year', date('Y'));
+        $filters = $request->validate(['year' => ['sometimes', 'integer', 'between:1900,2100']]);
+        $year = (int) ($filters['year'] ?? date('Y'));
         $scopedIds = $this->scopedEmployeeIds($user);
 
         // Totals across leave balances
@@ -149,17 +150,21 @@ class ReportController extends Controller
     public function attendanceSummary(Request $request): JsonResponse
     {
         $user = $this->authorizeReportsAccess($request);
+        $filters = $request->validate([
+            'startDate' => ['sometimes', 'date'],
+            'endDate' => ['sometimes', 'date', 'after_or_equal:startDate'],
+        ]);
         $scopedIds = $this->scopedEmployeeIds($user);
 
         $query = AttendanceRecord::query();
         if ($scopedIds !== null) {
             $query->whereIn('employee_id', $scopedIds);
         }
-        if ($request->filled('startDate')) {
-            $query->whereDate('date', '>=', $request->input('startDate'));
+        if (isset($filters['startDate'])) {
+            $query->whereDate('date', '>=', $filters['startDate']);
         }
-        if ($request->filled('endDate')) {
-            $query->whereDate('date', '<=', $request->input('endDate'));
+        if (isset($filters['endDate'])) {
+            $query->whereDate('date', '<=', $filters['endDate']);
         }
 
         $totalRecords = (clone $query)->count();
@@ -218,8 +223,10 @@ class ReportController extends Controller
     {
         $user = $request->user();
         abort_unless($user !== null, 401);
+        $role = strtoupper(trim($user->role));
         abort_unless(
-            RoleAuthorization::isGlobalHrOrAdmin($user) || RoleAuthorization::isSupervisor($user),
+            RoleAuthorization::isGlobalHrOrAdmin($user)
+                || in_array($role, ['BUSINESS_HEAD', 'DEPARTMENT_HEAD'], true),
             403,
             'Only HR, Admin, Business Head, and Department Head roles can access HR reporting.'
         );

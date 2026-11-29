@@ -10,9 +10,7 @@ const CHANGE_REQ_STORAGE_KEY = 'citadel_workbook_profile_change_requests';
 const LIFECYCLE_STORAGE_KEY = 'citadel_workbook_lifecycle_events';
 
 function shouldUseGovernanceApi(): boolean {
-  if (import.meta.env.MODE === 'test') {
-    return isLaravelApiConfigured();
-  }
+  if (import.meta.env.MODE === 'test') return false;
   return shouldUseLaravelBackend(import.meta.env.PROD, isLaravelApiConfigured());
 }
 

@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use App\Models\Entity;
 
 class PayrollExcelTemplate extends Model
 {
@@ -42,7 +43,7 @@ class PayrollExcelTemplate extends Model
 
     public function entity(): BelongsTo
     {
-        return $this->belongsTo(CitadelEntity::class, 'entity_id', 'id');
+        return $this->belongsTo(Entity::class, 'entity_id', 'id');
     }
 
     public function mappings(): HasMany

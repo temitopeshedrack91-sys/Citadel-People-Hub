@@ -7,9 +7,15 @@ use App\Models\Employee;
 use App\Models\EmployeeDeduction;
 use App\Models\EmployeeLoan;
 use App\Models\EmployeeProvidentFund;
+use App\Models\EmployeeProrationRecord;
 use App\Models\EmployeeSalaryTemplate;
+use App\Models\AttendancePenaltyRule;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
+use App\Models\PayrollAdjustment;
+use App\Models\PayrollExcelTemplate;
+use App\Models\PayrollImportBatch;
+use App\Models\PayrollImportRow;
 use App\Models\SalaryTemplate;
 use App\Services\PayrollService;
 use App\Services\RealtimeEventService;
@@ -17,7 +23,12 @@ use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\Exception as SpreadsheetReaderException;
 use InvalidArgumentException;
 use RuntimeException;
 
@@ -31,6 +42,12 @@ use RuntimeException;
 class PayrollController extends Controller
 {
     private const HR_ROLES = ['PCCM_SUPER_ADMIN', 'HR_STAFF', 'ADMIN'];
+    private const PAYROLL_IMPORT_FIELDS = [
+        'staff_id', 'employee_id', 'email', 'full_name', 'basic_salary', 'house_rent',
+        'medical_allowance', 'conveyance_allowance', 'other_allowance', 'leave_allowance',
+        'bonus', 'overtime', 'tax_deduction', 'provident_fund_deduction', 'loan_deduction',
+        'other_deduction', 'attendance_penalty',
+    ];
 
     public function __construct(
         private readonly PayrollService $payrollService
@@ -671,6 +688,857 @@ class PayrollController extends Controller
         AuditLogger::record($request, 'Payroll', 'Configured employee provident fund', $fund->id, "Employee {$fund->employee_id}", null, 'Configured');
 
         return response()->json(['data' => $fund], 201);
+    }
+
+    public function excelTemplates(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $filters = $request->validate([
+            'active_only' => ['sometimes', 'boolean'],
+            'entity_id' => ['sometimes', 'nullable', 'string', 'exists:entities,id'],
+        ]);
+        $templates = PayrollExcelTemplate::query()
+            ->with(['creator:id,name,email', 'entity:id,name,short_code'])
+            ->when(($filters['active_only'] ?? false), fn ($query) => $query->where('is_active', true))
+            ->when(! empty($filters['entity_id']), fn ($query) => $query->where('entity_id', $filters['entity_id']))
+            ->latest()
+            ->get()
+            ->map(fn (PayrollExcelTemplate $template) => $this->presentExcelTemplate($template));
+
+        return response()->json(['data' => $templates]);
+    }
+
+    public function storeExcelTemplate(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'original_filename' => ['nullable', 'string', 'max:255'],
+            'columns' => ['sometimes', 'array'],
+            'columns.*' => ['string', 'max:180'],
+            'mappings' => ['sometimes', 'array'],
+            'mappings.*.excel_column' => ['required_with:mappings', 'string', 'max:180'],
+            'mappings.*.payroll_field' => ['required_with:mappings', Rule::in(self::PAYROLL_IMPORT_FIELDS)],
+            'mappings.*.field_type' => ['sometimes', Rule::in(['earning', 'deduction', 'identifier', 'info'])],
+            'mappings.*.calculation_type' => ['nullable', Rule::in(['fixed', 'percentage', 'formula'])],
+            'mappings.*.default_value' => ['nullable', 'numeric'],
+            'mappings.*.is_required' => ['sometimes', 'boolean'],
+            'mappings.*.is_identifier' => ['sometimes', 'boolean'],
+            'mappings.*.sort_order' => ['sometimes', 'integer', 'min:0'],
+            'sample_data' => ['nullable', 'array'],
+            'is_active' => ['sometimes', 'boolean'],
+            'is_default' => ['sometimes', 'boolean'],
+            'entity_id' => ['nullable', 'string', 'exists:entities,id'],
+        ]);
+        $template = DB::transaction(function () use ($request, $data): PayrollExcelTemplate {
+            $mappings = array_values($data['mappings'] ?? []);
+            if (! empty($data['is_default'])) {
+                PayrollExcelTemplate::query()
+                    ->where('entity_id', $data['entity_id'] ?? null)
+                    ->where('is_default', true)
+                    ->update(['is_default' => false]);
+            }
+            $template = PayrollExcelTemplate::query()->create([
+                'name' => trim($data['name']),
+                'description' => $data['description'] ?? null,
+                'original_filename' => $data['original_filename'] ?? null,
+                'created_by' => $request->user()->id,
+                'columns' => array_values($data['columns'] ?? []),
+                'mappings' => $mappings,
+                'sample_data' => $data['sample_data'] ?? null,
+                'is_active' => $data['is_active'] ?? true,
+                'is_default' => $data['is_default'] ?? false,
+                'entity_id' => $data['entity_id'] ?? null,
+            ]);
+            foreach ($mappings as $index => $mapping) {
+                $template->mappings()->create([
+                    'excel_column' => $mapping['excel_column'],
+                    'payroll_field' => $mapping['payroll_field'],
+                    'field_type' => $mapping['field_type'] ?? 'info',
+                    'calculation_type' => $mapping['calculation_type'] ?? null,
+                    'default_value' => $mapping['default_value'] ?? null,
+                    'is_required' => $mapping['is_required'] ?? false,
+                    'is_identifier' => $mapping['is_identifier'] ?? false,
+                    'sort_order' => $mapping['sort_order'] ?? $index,
+                ]);
+            }
+
+            return $template->load(['creator:id,name,email', 'entity:id,name,short_code']);
+        });
+        AuditLogger::record($request, 'Payroll', 'Created payroll import template', $template->id, $template->name, null, 'Created');
+
+        return response()->json(['data' => $this->presentExcelTemplate($template)], 201);
+    }
+
+    public function showExcelTemplate(Request $request, string $template): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $record = PayrollExcelTemplate::query()
+            ->with(['creator:id,name,email', 'entity:id,name,short_code'])
+            ->findOrFail($template);
+
+        return response()->json(['data' => $this->presentExcelTemplate($record)]);
+    }
+
+    public function updateExcelTemplate(Request $request, string $template): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $record = PayrollExcelTemplate::query()->findOrFail($template);
+        $data = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:150'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'columns' => ['sometimes', 'array'],
+            'columns.*' => ['string', 'max:180'],
+            'mappings' => ['sometimes', 'array'],
+            'mappings.*.excel_column' => ['required_with:mappings', 'string', 'max:180'],
+            'mappings.*.payroll_field' => ['required_with:mappings', Rule::in(self::PAYROLL_IMPORT_FIELDS)],
+            'mappings.*.field_type' => ['sometimes', Rule::in(['earning', 'deduction', 'identifier', 'info'])],
+            'mappings.*.calculation_type' => ['nullable', Rule::in(['fixed', 'percentage', 'formula'])],
+            'mappings.*.default_value' => ['nullable', 'numeric'],
+            'mappings.*.is_required' => ['sometimes', 'boolean'],
+            'mappings.*.is_identifier' => ['sometimes', 'boolean'],
+            'mappings.*.sort_order' => ['sometimes', 'integer', 'min:0'],
+            'sample_data' => ['sometimes', 'nullable', 'array'],
+            'is_active' => ['sometimes', 'boolean'],
+            'is_default' => ['sometimes', 'boolean'],
+            'entity_id' => ['sometimes', 'nullable', 'string', 'exists:entities,id'],
+        ]);
+        $updated = DB::transaction(function () use ($record, $data): PayrollExcelTemplate {
+            $locked = PayrollExcelTemplate::query()->lockForUpdate()->findOrFail($record->id);
+            if (! empty($data['is_default'])) {
+                PayrollExcelTemplate::query()
+                    ->where('entity_id', $data['entity_id'] ?? $locked->entity_id)
+                    ->where('is_default', true)
+                    ->where('id', '!=', $locked->id)
+                    ->update(['is_default' => false]);
+            }
+            $attributes = collect($data)->except('mappings')->all();
+            if (isset($attributes['name'])) {
+                $attributes['name'] = trim($attributes['name']);
+            }
+            $locked->update($attributes);
+            if (array_key_exists('mappings', $data)) {
+                $mappings = array_values($data['mappings']);
+                $locked->mappings()->delete();
+                foreach ($mappings as $index => $mapping) {
+                    $locked->mappings()->create([
+                        'excel_column' => $mapping['excel_column'],
+                        'payroll_field' => $mapping['payroll_field'],
+                        'field_type' => $mapping['field_type'] ?? 'info',
+                        'calculation_type' => $mapping['calculation_type'] ?? null,
+                        'default_value' => $mapping['default_value'] ?? null,
+                        'is_required' => $mapping['is_required'] ?? false,
+                        'is_identifier' => $mapping['is_identifier'] ?? false,
+                        'sort_order' => $mapping['sort_order'] ?? $index,
+                    ]);
+                }
+                $locked->update(['mappings' => $mappings]);
+            }
+
+            return $locked->fresh()->load(['creator:id,name,email', 'entity:id,name,short_code']);
+        });
+
+        return response()->json(['data' => $this->presentExcelTemplate($updated)]);
+    }
+
+    public function destroyExcelTemplate(Request $request, string $template): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $record = PayrollExcelTemplate::query()->findOrFail($template);
+        $record->delete();
+
+        return response()->json([], 204);
+    }
+
+    public function importBatches(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $batches = PayrollImportBatch::query()
+            ->with(['template', 'uploader:id,name,email', 'payrollRun'])
+            ->latest()
+            ->limit(200)
+            ->get();
+
+        return response()->json(['data' => $batches]);
+    }
+
+    public function showImportBatch(Request $request, string $batch): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $record = PayrollImportBatch::query()
+            ->with(['template', 'uploader:id,name,email', 'payrollRun', 'rows.employee:id,staff_id,full_name,email'])
+            ->findOrFail($batch);
+
+        return response()->json(['data' => $record]);
+    }
+
+    public function previewExcel(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $data = $request->validate([
+            'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:20480'],
+            'template_id' => ['nullable', 'integer', 'exists:payroll_excel_templates,id'],
+        ]);
+        $file = $data['file'];
+        $parsed = $this->parsePayrollSpreadsheet($file);
+        $template = ! empty($data['template_id'])
+            ? PayrollExcelTemplate::query()->findOrFail($data['template_id'])
+            : null;
+
+        return response()->json([
+            'data' => [
+                'headers' => $parsed['headers'],
+                'total_rows' => count($parsed['rows']),
+                'preview_rows' => array_slice($parsed['rows'], 0, 10),
+                'suggested_mappings' => $this->suggestPayrollMappings($parsed['headers']),
+                'template' => $template ? $this->presentExcelTemplate($template) : null,
+            ],
+        ]);
+    }
+
+    public function importExcel(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        if ($request->has('save_as_template')) {
+            $request->merge(['save_as_template' => $request->boolean('save_as_template')]);
+        }
+        $data = $request->validate([
+            'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:20480'],
+            'template_id' => ['nullable', 'integer', 'exists:payroll_excel_templates,id'],
+            'mappings' => ['nullable', 'string', 'max:50000'],
+            'save_as_template' => ['sometimes', 'boolean'],
+            'template_name' => ['nullable', 'string', 'max:150'],
+            'import_options' => ['nullable', 'string', 'max:10000'],
+        ]);
+        $file = $data['file'];
+        $parsed = $this->parsePayrollSpreadsheet($file);
+        $template = ! empty($data['template_id'])
+            ? PayrollExcelTemplate::query()->findOrFail($data['template_id'])
+            : null;
+        $mappings = [];
+        if (! empty($data['mappings'])) {
+            $decoded = json_decode($data['mappings'], true);
+            if (! is_array($decoded)) {
+                throw ValidationException::withMessages(['mappings' => ['Mappings must be valid JSON containing an array.']]);
+            }
+            $mappings = $decoded;
+        } elseif ($template !== null) {
+            $mappings = $template->mappings ?? [];
+        }
+        $mappings = validator(['mappings' => $mappings], [
+            'mappings' => ['required', 'array', 'min:1'],
+            'mappings.*.excel_column' => ['required', 'string', 'max:180'],
+            'mappings.*.payroll_field' => ['required', Rule::in(self::PAYROLL_IMPORT_FIELDS)],
+            'mappings.*.field_type' => ['sometimes', Rule::in(['earning', 'deduction', 'identifier', 'info'])],
+            'mappings.*.default_value' => ['nullable', 'numeric'],
+            'mappings.*.is_required' => ['sometimes', 'boolean'],
+            'mappings.*.is_identifier' => ['sometimes', 'boolean'],
+        ])->validate()['mappings'];
+        $importOptions = [];
+        if (! empty($data['import_options'])) {
+            $decodedOptions = json_decode($data['import_options'], true);
+            if (! is_array($decodedOptions)) {
+                throw ValidationException::withMessages(['import_options' => ['Import options must be a valid JSON object.']]);
+            }
+            $importOptions = $decodedOptions;
+        }
+        $rowResults = $this->mapPayrollImportRows($parsed, $mappings);
+
+        $batch = DB::transaction(function () use ($request, $data, $file, $template, $mappings, $importOptions, $parsed, $rowResults): PayrollImportBatch {
+            $templateId = $template?->id;
+            if (! empty($data['save_as_template'])) {
+                $templateRecord = PayrollExcelTemplate::query()->create([
+                    'name' => $data['template_name'] ?: pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME),
+                    'description' => null,
+                    'original_filename' => $file->getClientOriginalName(),
+                    'created_by' => $request->user()->id,
+                    'columns' => $parsed['headers'],
+                    'mappings' => $mappings,
+                    'sample_data' => array_slice($parsed['rows'], 0, 5),
+                    'is_active' => true,
+                    'is_default' => false,
+                ]);
+                $templateId = $templateRecord->id;
+            }
+
+            $validRows = collect($rowResults)->whereIn('status', ['matched', 'warning'])->count();
+            $errorRows = collect($rowResults)->whereIn('status', ['error', 'unmatched'])->count();
+            $batch = PayrollImportBatch::query()->create([
+                'template_id' => $templateId,
+                'original_filename' => $file->getClientOriginalName(),
+                'uploaded_by' => $request->user()->id,
+                'status' => 'preview',
+                'total_rows' => count($rowResults),
+                'valid_rows' => $validRows,
+                'error_rows' => $errorRows,
+                'warning_rows' => collect($rowResults)->where('status', 'warning')->count(),
+                'validation_errors' => collect($rowResults)
+                    ->filter(fn (array $row) => $row['errors'] !== [])
+                    ->map(fn (array $row) => ['row' => $row['row_number'], 'errors' => $row['errors']])
+                    ->values()
+                    ->all(),
+                'validation_warnings' => [],
+                'import_options' => $importOptions,
+            ]);
+            foreach ($rowResults as $row) {
+                $batch->rows()->create([
+                    'row_number' => $row['row_number'],
+                    'raw_data' => $row['raw_data'],
+                    'mapped_data' => $row['mapped_data'],
+                    'employee_id' => $row['employee_id'],
+                    'match_method' => $row['match_method'],
+                    'match_confidence' => $row['match_confidence'],
+                    'status' => $row['status'],
+                    'errors' => $row['errors'],
+                    'warnings' => [],
+                    'calculated_fields' => [],
+                ]);
+            }
+
+            return $batch->load('rows');
+        });
+        AuditLogger::record($request, 'Payroll', 'Imported payroll spreadsheet preview', $batch->id, $file->getClientOriginalName(), null, 'Preview');
+
+        return response()->json(['data' => $batch], 201);
+    }
+
+    public function updateImportRow(Request $request, string $row): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $data = $request->validate([
+            'employee_id' => ['sometimes', 'nullable', 'integer', 'exists:employees,id'],
+            'mapped_data' => ['sometimes', 'array'],
+            'status' => ['sometimes', Rule::in(['matched', 'unmatched', 'error', 'warning'])],
+        ]);
+        $updated = DB::transaction(function () use ($row, $data): PayrollImportRow {
+            $record = PayrollImportRow::query()->lockForUpdate()->findOrFail($row);
+            $batch = PayrollImportBatch::query()->lockForUpdate()->findOrFail($record->batch_id);
+            abort_unless(in_array($batch->status, ['preview', 'validated'], true), 409, 'Rows can only be edited while an import batch is awaiting processing.');
+            $attributes = $data;
+            if (array_key_exists('employee_id', $data) && $data['employee_id'] !== null) {
+                $attributes['match_method'] = 'manual';
+                $attributes['match_confidence'] = 'high';
+                $attributes['status'] = $data['status'] ?? 'matched';
+            }
+            $record->update($attributes);
+            $this->refreshImportBatchCounts($batch);
+
+            return $record->fresh()->load('employee:id,staff_id,full_name,email');
+        });
+
+        return response()->json(['data' => $updated]);
+    }
+
+    public function processImportBatch(Request $request, string $batch): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $data = $request->validate([
+            'payroll_run_id' => ['sometimes', 'nullable', 'integer', 'exists:payroll_runs,id'],
+            'create_payroll_run' => ['sometimes', 'boolean'],
+            'period_start' => ['required_if:create_payroll_run,true', 'date_format:Y-m-d'],
+            'period_end' => ['required_if:create_payroll_run,true', 'date_format:Y-m-d', 'after_or_equal:period_start'],
+            'pay_date' => ['nullable', 'date_format:Y-m-d'],
+            'pay_frequency' => ['sometimes', Rule::in(['monthly', 'weekly'])],
+            'period_label' => ['nullable', 'string', 'max:100'],
+        ]);
+        $processed = DB::transaction(function () use ($request, $batch, $data): PayrollImportBatch {
+            $lockedBatch = PayrollImportBatch::query()->lockForUpdate()->findOrFail($batch);
+            abort_unless(in_array($lockedBatch->status, ['preview', 'validated'], true), 409, 'This import batch has already been processed.');
+
+            $run = null;
+            if (! empty($data['payroll_run_id'])) {
+                $run = PayrollRun::query()->lockForUpdate()->findOrFail($data['payroll_run_id']);
+            } elseif (! empty($data['create_payroll_run'])) {
+                $start = $data['period_start'];
+                $end = $data['period_end'];
+                $frequency = $data['pay_frequency'] ?? ($lockedBatch->import_options['pay_frequency'] ?? 'monthly');
+                $run = PayrollRun::query()
+                    ->where('pay_frequency', $frequency)
+                    ->whereDate('period_start', $start)
+                    ->whereDate('period_end', $end)
+                    ->lockForUpdate()
+                    ->first();
+                if ($run === null) {
+                    $run = PayrollRun::query()->create([
+                        'pay_frequency' => $frequency,
+                        'payroll_year' => (int) date('Y', strtotime($start)),
+                        'payroll_month' => (int) date('n', strtotime($start)),
+                        'period_label' => $data['period_label'] ?? null,
+                        'period_start' => $start,
+                        'period_end' => $end,
+                        'pay_date' => $data['pay_date'] ?? null,
+                        'status' => 'draft',
+                    ]);
+                }
+            }
+            abort_if($run === null, 422, 'Select an existing draft payroll run or provide a period to create one.');
+            abort_unless($run->status === 'draft', 409, 'Imported payroll rows can only be applied to a draft payroll run.');
+
+            $rows = $lockedBatch->rows()->whereIn('status', ['matched', 'warning'])->whereNotNull('employee_id')->orderBy('row_number')->get();
+            abort_if($rows->isEmpty(), 422, 'The import batch has no matched employee rows to process.');
+            $duplicateEmployeeIds = $rows->pluck('employee_id')->duplicates();
+            abort_if($duplicateEmployeeIds->isNotEmpty(), 422, 'An employee appears more than once in this import batch.');
+
+            foreach ($rows as $row) {
+                abort_if(
+                    PayrollItem::query()->where('payroll_run_id', $run->id)->where('employee_id', $row->employee_id)->exists(),
+                    409,
+                    "Employee {$row->employee_id} already has a payslip in this payroll run."
+                );
+                $mapped = is_array($row->mapped_data) ? $row->mapped_data : [];
+                $basic = (float) ($mapped['basic_salary'] ?? 0);
+                $allowances = array_sum(array_map(
+                    fn (string $field): float => (float) ($mapped[$field] ?? 0),
+                    ['house_rent', 'medical_allowance', 'conveyance_allowance', 'other_allowance', 'leave_allowance', 'overtime']
+                ));
+                $bonus = (float) ($mapped['bonus'] ?? 0);
+                $loan = (float) ($mapped['loan_deduction'] ?? 0);
+                $tax = (float) ($mapped['tax_deduction'] ?? 0);
+                $pf = (float) ($mapped['provident_fund_deduction'] ?? 0);
+                $other = (float) ($mapped['other_deduction'] ?? 0) + (float) ($mapped['attendance_penalty'] ?? 0);
+                $totalDeduction = $loan + $tax + $pf + $other;
+                PayrollItem::query()->create([
+                    'payroll_run_id' => $run->id,
+                    'employee_id' => $row->employee_id,
+                    'pay_frequency' => $run->pay_frequency,
+                    'basic_salary' => $basic,
+                    'allowance_total' => $allowances,
+                    'bonus_total' => $bonus,
+                    'loan_deduction' => $loan,
+                    'other_deduction' => $other,
+                    'provident_fund_deduction' => $pf,
+                    'tax_deduction' => $tax,
+                    'total_deduction' => $totalDeduction,
+                    'net_payable' => max(0, $basic + $allowances + $bonus - $totalDeduction),
+                    'payment_status' => 'pending',
+                ]);
+            }
+
+            $items = PayrollItem::query()->where('payroll_run_id', $run->id);
+            $run->update([
+                'gross_total' => (clone $items)->selectRaw('COALESCE(SUM(basic_salary + allowance_total + bonus_total), 0) as total')->value('total'),
+                'deduction_total' => (clone $items)->sum('total_deduction'),
+                'net_total' => (clone $items)->sum('net_payable'),
+            ]);
+            $lockedBatch->update([
+                'status' => 'completed',
+                'payroll_run_id' => $run->id,
+                'processed_at' => now(),
+            ]);
+
+            return $lockedBatch->fresh()->load(['template', 'uploader:id,name,email', 'payrollRun', 'rows.employee:id,staff_id,full_name,email']);
+        });
+        AuditLogger::record($request, 'Payroll', 'Processed payroll import batch', $processed->id, $processed->original_filename, 'preview', 'completed');
+        RealtimeEventService::publish('payroll_runs', 'UPDATE', $processed->payroll_run_id, ['status' => 'draft'], (int) $request->user()->id);
+
+        return response()->json([
+            'data' => [
+                'batch' => $processed,
+                'payroll_run' => $processed->payrollRun,
+                'processed_count' => $processed->valid_rows,
+            ],
+        ]);
+    }
+
+    public function adjustments(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $filters = $request->validate([
+            'payroll_run_id' => ['sometimes', 'integer', 'exists:payroll_runs,id'],
+            'employee_id' => ['sometimes', 'integer', 'exists:employees,id'],
+        ]);
+        $adjustments = PayrollAdjustment::query()
+            ->with(['employee:id,staff_id,full_name', 'adjuster:id,name,email'])
+            ->when(isset($filters['payroll_run_id']), fn ($query) => $query->where('payroll_run_id', $filters['payroll_run_id']))
+            ->when(isset($filters['employee_id']), fn ($query) => $query->where('employee_id', $filters['employee_id']))
+            ->latest('adjusted_at')
+            ->limit(500)
+            ->get();
+
+        return response()->json(['data' => $adjustments]);
+    }
+
+    public function storeAdjustment(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $fields = [
+            'basic_salary' => 'earning',
+            'allowance_total' => 'earning',
+            'bonus_total' => 'earning',
+            'loan_deduction' => 'deduction',
+            'other_deduction' => 'deduction',
+            'provident_fund_deduction' => 'deduction',
+            'tax_deduction' => 'deduction',
+            'employer_pf_contribution' => 'other',
+        ];
+        $data = $request->validate([
+            'payroll_item_id' => ['required', 'integer', 'exists:payroll_items,id'],
+            'field_name' => ['required', Rule::in(array_keys($fields))],
+            'adjusted_value' => ['required', 'numeric', 'min:0'],
+            'reason' => ['required', 'string', 'min:3', 'max:1000'],
+        ]);
+        $adjustment = DB::transaction(function () use ($request, $data, $fields): PayrollAdjustment {
+            $item = PayrollItem::query()->lockForUpdate()->findOrFail($data['payroll_item_id']);
+            $run = PayrollRun::query()->lockForUpdate()->findOrFail($item->payroll_run_id);
+            abort_unless($run->status === 'draft', 409, 'Payroll adjustments are only allowed for draft runs.');
+            $field = $data['field_name'];
+            $original = (float) $item->{$field};
+            $updatedValue = (float) $data['adjusted_value'];
+            $item->update([$field => $updatedValue]);
+            $gross = (float) $item->basic_salary + (float) $item->allowance_total + (float) $item->bonus_total;
+            $deduction = (float) $item->loan_deduction + (float) $item->other_deduction + (float) $item->provident_fund_deduction + (float) $item->tax_deduction;
+            $item->update(['total_deduction' => $deduction, 'net_payable' => max(0, $gross - $deduction)]);
+            $record = PayrollAdjustment::query()->create([
+                'payroll_item_id' => $item->id,
+                'payroll_run_id' => $run->id,
+                'employee_id' => $item->employee_id,
+                'field_name' => $field,
+                'field_category' => $fields[$field],
+                'original_value' => $original,
+                'adjusted_value' => $updatedValue,
+                'difference' => $updatedValue - $original,
+                'reason' => trim($data['reason']),
+                'adjusted_by' => $request->user()->id,
+                'adjusted_at' => now(),
+                'is_system_generated' => false,
+            ]);
+            $run->update([
+                'gross_total' => $run->items()->sum(DB::raw('basic_salary + allowance_total + bonus_total')),
+                'deduction_total' => $run->items()->sum('total_deduction'),
+                'net_total' => $run->items()->sum('net_payable'),
+            ]);
+
+            return $record->load(['employee:id,staff_id,full_name', 'adjuster:id,name,email']);
+        });
+        AuditLogger::record($request, 'Payroll', 'Created payroll adjustment', $adjustment->id, $adjustment->field_name, (string) $adjustment->original_value, (string) $adjustment->adjusted_value);
+
+        return response()->json(['data' => $adjustment], 201);
+    }
+
+    public function penaltyRules(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $filters = $request->validate([
+            'entity_id' => ['sometimes', 'nullable', 'string', 'exists:entities,id'],
+            'active_only' => ['sometimes', 'boolean'],
+        ]);
+        $rules = AttendancePenaltyRule::query()
+            ->with('entity:id,name,short_code')
+            ->when(! empty($filters['entity_id']), fn ($query) => $query->where('entity_id', $filters['entity_id']))
+            ->when(($filters['active_only'] ?? false), fn ($query) => $query->where('is_active', true))
+            ->orderBy('name')
+            ->get();
+
+        return response()->json(['data' => $rules]);
+    }
+
+    public function storePenaltyRule(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $data = $request->validate($this->penaltyRuleRules());
+        $rule = AttendancePenaltyRule::query()->create($data)->load('entity:id,name,short_code');
+        AuditLogger::record($request, 'Payroll', 'Created attendance penalty rule', $rule->id, $rule->name, null, 'Active');
+
+        return response()->json(['data' => $rule], 201);
+    }
+
+    public function updatePenaltyRule(Request $request, string $rule): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $record = AttendancePenaltyRule::query()->findOrFail($rule);
+        $data = $request->validate($this->penaltyRuleRules(true));
+        $updated = DB::transaction(function () use ($record, $data): AttendancePenaltyRule {
+            $locked = AttendancePenaltyRule::query()->lockForUpdate()->findOrFail($record->id);
+            $locked->update($data);
+
+            return $locked->fresh()->load('entity:id,name,short_code');
+        });
+
+        return response()->json(['data' => $updated]);
+    }
+
+    public function destroyPenaltyRule(Request $request, string $rule): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $record = AttendancePenaltyRule::query()->findOrFail($rule);
+        $record->delete();
+
+        return response()->json([], 204);
+    }
+
+    public function prorationRecords(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $filters = $request->validate([
+            'payroll_run_id' => ['sometimes', 'integer', 'exists:payroll_runs,id'],
+            'employee_id' => ['sometimes', 'integer', 'exists:employees,id'],
+        ]);
+        $records = EmployeeProrationRecord::query()
+            ->with('employee:id,staff_id,full_name')
+            ->when(isset($filters['payroll_run_id']), fn ($query) => $query->where('payroll_run_id', $filters['payroll_run_id']))
+            ->when(isset($filters['employee_id']), fn ($query) => $query->where('employee_id', $filters['employee_id']))
+            ->latest()
+            ->limit(500)
+            ->get();
+
+        return response()->json(['data' => $records]);
+    }
+
+    /** @return array{name: array<int, string>, description: array<int, string>, entity_id: array<int, string>, penalty_type: array<int, string>, calculation_method: array<int, string>, amount_per_incident: array<int, string>, percentage_of_daily_rate: array<int, string>, tiered_rules: array<int, string>, grace_period_minutes: array<int, string>, max_incidents_per_period: array<int, string>, apply_to_gross: array<int, string>, is_active: array<int, string>} */
+    private function penaltyRuleRules(bool $partial = false): array
+    {
+        $required = $partial ? 'sometimes' : 'required';
+
+        return [
+            'name' => [$required, 'string', 'max:150'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'entity_id' => ['sometimes', 'nullable', 'string', 'exists:entities,id'],
+            'penalty_type' => [$required, Rule::in(['lateness', 'unapproved_absence', 'unpaid_leave'])],
+            'calculation_method' => [$required, Rule::in(['fixed_per_incident', 'percentage_of_daily_rate', 'tiered'])],
+            'amount_per_incident' => ['sometimes', 'numeric', 'min:0'],
+            'percentage_of_daily_rate' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'tiered_rules' => ['sometimes', 'nullable', 'array'],
+            'tiered_rules.*.threshold_minutes' => ['required_with:tiered_rules', 'integer', 'min:0'],
+            'tiered_rules.*.amount' => ['required_with:tiered_rules', 'numeric', 'min:0'],
+            'grace_period_minutes' => ['sometimes', 'integer', 'min:0', 'max:1440'],
+            'max_incidents_per_period' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'apply_to_gross' => ['sometimes', 'boolean'],
+            'is_active' => ['sometimes', 'boolean'],
+        ];
+    }
+
+    /**
+     * @return array{headers: array<int, string>, rows: array<int, array<string, mixed>>}
+     */
+    private function parsePayrollSpreadsheet(UploadedFile $file): array
+    {
+        try {
+            $spreadsheet = IOFactory::load($file->getRealPath());
+        } catch (SpreadsheetReaderException|\PhpOffice\PhpSpreadsheet\Exception $exception) {
+            throw ValidationException::withMessages(['file' => ['The uploaded spreadsheet could not be read.']]);
+        }
+
+        $matrix = $spreadsheet->getActiveSheet()->toArray(null, true, true, false);
+        $spreadsheet->disconnectWorksheets();
+        if ($matrix === []) {
+            throw ValidationException::withMessages(['file' => ['The uploaded spreadsheet is empty.']]);
+        }
+
+        $headerRow = array_shift($matrix);
+        $headers = [];
+        foreach (array_values($headerRow) as $index => $header) {
+            $value = trim((string) $header);
+            $headers[] = $value !== '' ? $value : 'Column '.($index + 1);
+        }
+        $rows = [];
+        foreach ($matrix as $row) {
+            $values = array_values($row);
+            $values = array_pad(array_slice($values, 0, count($headers)), count($headers), null);
+            if (count(array_filter($values, fn ($value) => $value !== null && trim((string) $value) !== '')) === 0) {
+                continue;
+            }
+            $rows[] = array_combine($headers, $values);
+            if (count($rows) > 10000) {
+                throw ValidationException::withMessages(['file' => ['Payroll uploads may contain at most 10,000 data rows.']]);
+            }
+        }
+
+        return ['headers' => $headers, 'rows' => $rows];
+    }
+
+    /** @param array<int, string> $headers
+     *  @return array<int, array{excel_column: string, suggested_field: string|null, confidence: string}>
+     */
+    private function suggestPayrollMappings(array $headers): array
+    {
+        $aliases = [
+            'staff_id' => ['staff id', 'staff_id', 'employee code', 'employee number', 'staff number'],
+            'employee_id' => ['employee id', 'employee_id'],
+            'email' => ['email', 'email address'],
+            'full_name' => ['name', 'full name', 'employee name'],
+            'basic_salary' => ['basic salary', 'basic_salary', 'basic pay'],
+            'house_rent' => ['housing allowance', 'house rent', 'house_rent', 'hra'],
+            'medical_allowance' => ['medical allowance', 'medical_allowance'],
+            'conveyance_allowance' => ['transport allowance', 'conveyance allowance', 'conveyance_allowance'],
+            'other_allowance' => ['other allowance', 'other_allowance'],
+            'bonus' => ['bonus', 'bonus amount'],
+            'tax_deduction' => ['tax', 'tax deduction', 'paye', 'tax_deduction'],
+            'loan_deduction' => ['loan deduction', 'loan repayment', 'loan_deduction'],
+            'provident_fund_deduction' => ['provident fund', 'pension', 'pf deduction'],
+        ];
+
+        return array_map(function (string $header) use ($aliases): array {
+            $normalized = strtolower(trim(preg_replace('/[^a-z0-9]+/i', ' ', $header) ?? ''));
+            $suggested = null;
+            foreach ($aliases as $field => $names) {
+                if (in_array($normalized, $names, true)) {
+                    $suggested = $field;
+                    break;
+                }
+            }
+
+            return [
+                'excel_column' => $header,
+                'suggested_field' => $suggested,
+                'confidence' => $suggested === null ? 'low' : 'high',
+            ];
+        }, $headers);
+    }
+
+    /**
+     * @param  array{headers: array<int, string>, rows: array<int, array<string, mixed>>}  $parsed
+     * @param  array<int, array<string, mixed>>  $mappings
+     * @return array<int, array<string, mixed>>
+     */
+    private function mapPayrollImportRows(array $parsed, array $mappings): array
+    {
+        $mappedRows = [];
+        foreach ($parsed['rows'] as $index => $rawData) {
+            $mapped = [];
+            $errors = [];
+            foreach ($mappings as $mapping) {
+                $field = (string) $mapping['payroll_field'];
+                $column = (string) $mapping['excel_column'];
+                $value = $this->payrollSpreadsheetValue($rawData, $parsed['headers'], $column);
+                if (($value === null || trim((string) $value) === '') && isset($mapping['default_value'])) {
+                    $value = $mapping['default_value'];
+                }
+                if (($value === null || trim((string) $value) === '') && ! empty($mapping['is_required'])) {
+                    $errors[] = "Required field '{$field}' is missing.";
+                    continue;
+                }
+                if ($value !== null && in_array($field, array_diff(self::PAYROLL_IMPORT_FIELDS, ['staff_id', 'employee_id', 'email', 'full_name']), true)) {
+                    if (! is_numeric($value)) {
+                        $errors[] = "Field '{$field}' must be numeric.";
+                        continue;
+                    }
+                    $value = (float) $value;
+                }
+                if ($value !== null && trim((string) $value) !== '') {
+                    $mapped[$field] = $value;
+                }
+            }
+            $mappedRows[] = [
+                'row_number' => $index + 2,
+                'raw_data' => $rawData,
+                'mapped_data' => $mapped,
+                'employee_id' => null,
+                'match_method' => null,
+                'match_confidence' => 'none',
+                'status' => 'pending',
+                'errors' => $errors,
+            ];
+        }
+
+        $staffIds = array_values(array_unique(array_filter(array_map(fn (array $row) => $row['mapped_data']['staff_id'] ?? null, $mappedRows))));
+        $emails = array_values(array_unique(array_filter(array_map(fn (array $row) => $row['mapped_data']['email'] ?? null, $mappedRows))));
+        $names = array_values(array_unique(array_filter(array_map(fn (array $row) => $row['mapped_data']['full_name'] ?? null, $mappedRows))));
+        $employeeIds = array_values(array_unique(array_filter(array_map(fn (array $row) => $row['mapped_data']['employee_id'] ?? null, $mappedRows), fn ($id) => is_numeric($id))));
+        $employees = Employee::query()
+            ->whereIn('staff_id', $staffIds ?: [''])
+            ->orWhereIn('email', $emails ?: [''])
+            ->orWhereIn('full_name', $names ?: [''])
+            ->when($employeeIds !== [], fn ($query) => $query->orWhereIn('id', $employeeIds))
+            ->get(['id', 'staff_id', 'email', 'full_name']);
+        $byStaffId = $employees->filter(fn (Employee $employee) => $employee->staff_id !== null)->keyBy(fn (Employee $employee) => strtolower((string) $employee->staff_id));
+        $byEmail = $employees->filter(fn (Employee $employee) => $employee->email !== null)->keyBy(fn (Employee $employee) => strtolower((string) $employee->email));
+        $byId = $employees->keyBy('id');
+        $byName = $employees->groupBy(fn (Employee $employee) => strtolower(trim((string) $employee->full_name)));
+
+        foreach ($mappedRows as &$row) {
+            $mapped = $row['mapped_data'];
+            $employee = null;
+            $method = null;
+            foreach ([
+                'employee_id' => 'employee_id',
+                'staff_id' => 'staff_id',
+                'email' => 'email',
+                'full_name' => 'full_name',
+            ] as $field => $methodName) {
+                if (! empty($mapped[$field])) {
+                    $key = strtolower(trim((string) $mapped[$field]));
+                    $employee = match ($methodName) {
+                        'employee_id' => $byId->get($key),
+                        'staff_id' => $byStaffId->get($key),
+                        'email' => $byEmail->get($key),
+                        default => ($byName->get($key)?->count() === 1 ? $byName->get($key)->first() : null),
+                    };
+                    if ($employee !== null) {
+                        $method = $methodName;
+                        break;
+                    }
+                }
+            }
+            if ($employee !== null) {
+                $row['employee_id'] = $employee->id;
+                $row['match_method'] = $method;
+                $row['match_confidence'] = 'high';
+                $row['status'] = $row['errors'] === [] ? 'matched' : 'error';
+            } elseif ($row['errors'] !== []) {
+                $row['status'] = 'error';
+            } else {
+                $row['status'] = 'unmatched';
+                $row['errors'][] = 'No employee matched the supplied employee identifier.';
+            }
+        }
+        unset($row);
+
+        return $mappedRows;
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @param  array<int, string>  $headers
+     */
+    private function payrollSpreadsheetValue(array $row, array $headers, string $column): mixed
+    {
+        foreach ($headers as $header) {
+            if (strcasecmp($header, $column) === 0) {
+                return $row[$header] ?? null;
+            }
+        }
+        if (preg_match('/^[A-Z]+$/i', $column) === 1) {
+            $columnIndex = 0;
+            foreach (str_split(strtoupper($column)) as $letter) {
+                $columnIndex = ($columnIndex * 26) + (ord($letter) - 64);
+            }
+
+            return $row[$headers[$columnIndex - 1] ?? ''] ?? null;
+        }
+
+        return null;
+    }
+
+    private function presentExcelTemplate(PayrollExcelTemplate $template): array
+    {
+        $template->loadMissing(['creator:id,name,email', 'entity:id,name,short_code']);
+        $mappedRows = $template->mappings()
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->map(fn ($mapping) => $mapping->toArray())
+            ->all();
+
+        return array_merge($template->toArray(), [
+            'mappings' => $mappedRows !== [] ? $mappedRows : (is_array($template->getAttribute('mappings')) ? $template->getAttribute('mappings') : []),
+        ]);
+    }
+
+    private function refreshImportBatchCounts(PayrollImportBatch $batch): void
+    {
+        $rows = $batch->rows()->get(['row_number', 'status', 'errors']);
+        $batch->update([
+            'total_rows' => $rows->count(),
+            'valid_rows' => $rows->whereIn('status', ['matched', 'warning'])->count(),
+            'error_rows' => $rows->whereIn('status', ['error', 'unmatched'])->count(),
+            'warning_rows' => $rows->where('status', 'warning')->count(),
+            'validation_errors' => $rows
+                ->filter(fn (PayrollImportRow $row) => ! empty($row->errors))
+                ->map(fn (PayrollImportRow $row) => ['row' => $row->row_number, 'errors' => $row->errors])
+                ->values()
+                ->all(),
+        ]);
     }
 
     /**

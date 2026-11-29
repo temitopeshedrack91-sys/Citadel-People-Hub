@@ -367,7 +367,7 @@ class HierarchyAndTwoStageLeaveTest extends TestCase
         // Manager does NOT see Adaobi in directory and gets masked sensitive fields
         $mgrDir = $this->actingAs($this->managerUser)->getJson('/api/v1/employees')->assertOk();
         $this->assertNotContains('Adaobi Nwosu', collect($mgrDir->json('data'))->pluck('fullName')->all());
-        $this->assertSame('', $mgrDir->json('data.0.bankPayroll.accountNumber'));
+        $this->assertNull($mgrDir->json('data.0.bankPayroll.accountNumber'));
 
         // 3. Supervisor with EMPLOYEE role (Nadia): inherits Manager calendar & team leave scope from Phase 1 hierarchy
         $this->actingAs($this->leadUser)->getJson('/api/v1/leave/team-calendar')->assertOk()->assertJsonCount(1, 'data');
@@ -659,6 +659,7 @@ class HierarchyAndTwoStageLeaveTest extends TestCase
             ->assertJsonCount(0, 'data.team.pendingApprovals');
 
         // 401 consistent JSON
+        $this->app['auth']->forgetGuards();
         $this->getJson('/api/v1/employees')
             ->assertUnauthorized()
             ->assertJsonPath('error', 'Unauthorized');
@@ -899,6 +900,6 @@ class HierarchyAndTwoStageLeaveTest extends TestCase
         $this->icEmp->refresh();
         $this->assertSame('Confirmed', $this->icEmp->status);
         $this->assertSame('Permanent', $this->icEmp->contract_status);
-        $this->assertSame('2026-10-01', $this->icEmp->confirmation_date);
+        $this->assertSame('2026-10-01', $this->icEmp->confirmation_date?->format('Y-m-d'));
     }
 }

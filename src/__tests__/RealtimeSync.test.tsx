@@ -344,50 +344,16 @@ describe('Citadel Realtime Synchronization & Layer Connection', () => {
       vi.unstubAllGlobals();
     });
 
-    it('resumes SSE with updated ?since= cursor after dropped connection, triggers immediate poll fallback, and deduplicates events', async () => {
-      const createdSources: Array<{
-        url: string;
-        readyState: number;
-        closed: boolean;
-        listeners: Record<string, Array<(ev: any) => void>>;
-        onerror: ((ev: any) => void) | null;
-        emit: (type: string, data: any, lastEventId?: string) => void;
-        close: () => void;
-      }> = [];
-
-      class FakeEventSource {
-        static CONNECTING = 0;
-        static OPEN = 1;
-        static CLOSED = 2;
-        public readyState = FakeEventSource.OPEN;
-        public closed = false;
-        public onerror: ((ev: any) => void) | null = null;
-        public listeners: Record<string, Array<(ev: any) => void>> = {};
-
-        constructor(public url: string) {
-          createdSources.push(this as any);
-        }
-
-        addEventListener(type: string, cb: (ev: any) => void) {
-          this.listeners[type] = this.listeners[type] || [];
-          this.listeners[type].push(cb);
-        }
-
-        emit(type: string, data: any, lastEventId = '') {
-          const ev = { data: JSON.stringify(data), lastEventId };
-          (this.listeners[type] || []).forEach((fn) => fn(ev));
-        }
-
-        close() {
-          this.closed = true;
-          this.readyState = FakeEventSource.CLOSED;
-        }
-      }
-
-      vi.stubGlobal('EventSource', FakeEventSource);
-
+    it('resumes fetch-based SSE with Last-Event-ID and falls back to polling without skipping or duplicating events', async () => {
+      vi.stubGlobal('EventSource', undefined);
+      const encoder = new TextEncoder();
+      const eventChunk = encoder.encode(
+        'id: 10\nevent: connected\ndata: {"latestId":10}\n\n' +
+          'id: 11\nevent: change\ndata: {"id":11,"table":"leave_requests","eventType":"INSERT","recordId":"101","payload":{"status":"Submitted"}}\n\n'
+      );
+      let streamCount = 0;
       let pollCount = 0;
-      const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      const fetchMock = vi.fn().mockImplementation(async (url: string, options?: RequestInit) => {
         if (url.includes('/realtime/ticket')) {
           return {
             ok: true,
@@ -395,16 +361,24 @@ describe('Citadel Realtime Synchronization & Layer Connection', () => {
             json: async () => ({ data: { ticket: 'sse-ticket-1', expiresIn: 30 } }),
           };
         }
-        pollCount++;
-        if (pollCount === 1) {
-          // Initial cursor sync
+        if (url.includes('/realtime/stream')) {
+          streamCount++;
+          const reads = streamCount === 1
+            ? [
+                Promise.resolve({ done: false, value: eventChunk }),
+                Promise.reject(new Error('stream disconnected')),
+              ]
+            : [new Promise(() => {})];
           return {
             ok: true,
             status: 200,
-            json: async () => ({ data: { latestId: 10, events: [] } }),
+            body: { getReader: () => ({ read: vi.fn(() => reads.shift() ?? Promise.resolve({ done: true })) }) },
           };
         }
-        // Poll fallback immediately after SSE drop returns event 12 (plus already-seen event 11 to test dedup)
+        pollCount++;
+        if (pollCount === 1) {
+          return { ok: true, status: 200, json: async () => ({ data: { latestId: 10, events: [] } }) };
+        }
         return {
           ok: true,
           status: 200,
@@ -426,59 +400,28 @@ describe('Citadel Realtime Synchronization & Layer Connection', () => {
       const unsubAll = realtimeSync.subscribe('leave_requests', allEvents, '*');
       const unsubInsert = realtimeSync.subscribe('leave_requests', insertOnly, 'INSERT');
 
-      // Wait for initial poll microtask
-      await vi.advanceTimersByTimeAsync(10);
-      expect(createdSources.length).toBe(1);
-
-      // SSE delivers connected + event 11 (INSERT)
-      createdSources[0].emit('connected', { latestId: 10 }, '10');
-      createdSources[0].emit(
-        'change',
-        { id: 11, table: 'leave_requests', eventType: 'INSERT', recordId: '101', payload: { status: 'Submitted' } },
-        '11'
-      );
-
-      // Duplicate event 11 via SSE must be ignored
-      createdSources[0].emit(
-        'change',
-        { id: 11, table: 'leave_requests', eventType: 'INSERT', recordId: '101', payload: { status: 'Submitted' } },
-        '11'
-      );
-
-      expect(allEvents).toHaveBeenCalledTimes(1);
-      expect(insertOnly).toHaveBeenCalledTimes(1);
-
-      // Simulate dropped SSE connection (even if readyState is CONNECTING)
-      createdSources[0].readyState = FakeEventSource.CONNECTING;
-      createdSources[0].onerror?.(new Event('error'));
-      expect(createdSources[0].closed).toBe(true);
-
-      // Immediate poll fallback must have fired with ?since=11 and delivered ONLY event 12 (UPDATE)
-      await vi.advanceTimersByTimeAsync(10);
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/api/v1/realtime/events?since=11'),
-        expect.any(Object)
-      );
+      await vi.advanceTimersByTimeAsync(20);
       expect(allEvents).toHaveBeenCalledTimes(2);
+      expect(insertOnly).toHaveBeenCalledTimes(1);
       expect(allEvents).toHaveBeenLastCalledWith(
         expect.objectContaining({
           eventType: 'UPDATE',
           new: expect.objectContaining({ id: '101', status: 'Pending Review' }),
         })
       );
-      // Event-type filter: INSERT-only subscriber must NOT receive event 12 (UPDATE)
-      expect(insertOnly).toHaveBeenCalledTimes(1);
 
-      // After 3s reconnect timer, new EventSource must open with updated ?since=12
       await vi.advanceTimersByTimeAsync(3100);
-      expect(createdSources.length).toBe(2);
-      expect(createdSources[1].url).toContain('since=12');
+      const streamRequests = fetchMock.mock.calls.filter(([url]) => String(url).includes('/realtime/stream'));
+      expect(streamRequests.length).toBeGreaterThanOrEqual(2);
+      expect(new Headers(streamRequests[0][1]?.headers).get('X-Realtime-Ticket')).toBe('sse-ticket-1');
+      expect(new Headers(streamRequests[1][1]?.headers).get('Last-Event-ID')).toBe('12');
 
       unsubAll();
       unsubInsert();
     });
 
-    it('falls back to /api/v1/realtime/events polling when EventSource is unavailable and syncs via BroadcastChannel', async () => {
+    it('uses polling when fetch-based SSE is disabled and syncs via BroadcastChannel', async () => {
+      vi.stubEnv('VITE_REALTIME_SSE', 'false');
       vi.stubGlobal('EventSource', undefined);
 
       const channels: Array<{ name: string; onmessage: ((ev: MessageEvent) => void) | null; close: () => void }> = [];
@@ -528,10 +471,7 @@ describe('Citadel Realtime Synchronization & Layer Connection', () => {
 
       // Next 2s poll tick fetches ?since=5 and emits event 6
       await vi.advanceTimersByTimeAsync(2050);
-      expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining('/api/v1/realtime/events?since=5'),
-        expect.any(Object)
-      );
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/v1/realtime/events?since=5'))).toBe(true);
       expect(onEmployee).toHaveBeenCalledTimes(1);
 
       // Another browser tab broadcasts a mutation over BroadcastChannel

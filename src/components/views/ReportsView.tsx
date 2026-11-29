@@ -61,8 +61,8 @@ export const ReportsView: React.FC = () => {
   const isHrOrAdmin = isHrOrAdminUser(currentUser);
   const isBizHead = isBusinessHeadUser(currentUser);
   const isMgr = isManagerUser(currentUser);
-  const isViewer = currentRole === 'VIEWER';
-  const canViewReports = isHrOrAdmin || isBizHead || isMgr || isViewer;
+  const isDeptHead = currentRole === 'DEPARTMENT_HEAD';
+  const canViewReports = isHrOrAdmin || isBizHead || isDeptHead;
 
   const fetchData = React.useCallback(async () => {
     if (!isMountedRef.current) return;
@@ -79,8 +79,8 @@ export const ReportsView: React.FC = () => {
         organizationRepository.getEntities(),
         organizationRepository.getDepartments(),
         leaveRepository.getAll(),
-        reportRepository.getWorkforceReport().catch(() => null),
-        reportRepository.getLeaveReport().catch(() => null),
+        reportRepository.getWorkforceReport(),
+        reportRepository.getLeaveReport(),
       ]);
 
       const scopedEmployees = filterEmployeesForUser(currentUser, empList).map((emp) =>

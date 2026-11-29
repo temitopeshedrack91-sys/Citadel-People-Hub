@@ -262,9 +262,9 @@ class OrangeHrmEnterpriseParityTest extends TestCase
 
         $pgId = $pgRes->json('data.id');
 
-        // Read public list
+        // Job titles are public; salary bands are restricted to HR/Admin.
         $this->actingAs($this->staffUser)->getJson('/api/v1/job-titles')->assertOk();
-        $this->actingAs($this->staffUser)->getJson('/api/v1/pay-grades')->assertOk();
+        $this->actingAs($this->staffUser)->getJson('/api/v1/pay-grades')->assertForbidden();
 
         // Clean up / update
         $this->actingAs($this->adminUser)->patchJson("/api/v1/pay-grades/{$pgId}", [
@@ -434,7 +434,7 @@ class OrangeHrmEnterpriseParityTest extends TestCase
         $intRes = $this->actingAs($this->hrUser)->postJson("/api/v1/recruitment/candidates/{$candidateId}/interviews", [
             'interviewTitle' => 'Technical System Design',
             'interviewerId' => $this->deptHeadEmployee->id,
-            'scheduledDate' => '2026-11-25',
+            'scheduledDate' => '2026-12-25',
             'scheduledTime' => '14:00',
         ])->assertStatus(201);
 
@@ -460,6 +460,15 @@ class OrangeHrmEnterpriseParityTest extends TestCase
         $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/candidates/{$candidateId}/status", ['status' => 'Job Offered'])->assertOk();
         $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/candidates/{$candidateId}/status", ['status' => 'Offer Accepted'])->assertOk();
         $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/candidates/{$candidateId}/status", ['status' => 'Hired'])->assertOk();
+        $this->actingAs($this->hrUser)->postJson("/api/v1/recruitment/candidates/{$candidateId}/interviews", [
+            'interviewTitle' => 'Late interview',
+            'interviewerId' => $this->deptHeadEmployee->id,
+            'scheduledDate' => '2026-12-26',
+            'scheduledTime' => '15:00',
+        ])->assertStatus(409);
+        $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/interviews/{$interviewId}", [
+            'result' => 'Failed',
+        ])->assertStatus(409);
     }
 
     // ==========================================

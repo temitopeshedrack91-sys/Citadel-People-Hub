@@ -14,6 +14,7 @@ use App\Models\SalaryTemplate;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Http\UploadedFile;
 use Tests\TestCase;
 
 class PayrollApiTest extends TestCase
@@ -102,6 +103,137 @@ class PayrollApiTest extends TestCase
         $this->actingAs($this->employeeUser)
             ->getJson('/api/v1/payroll/templates')
             ->assertForbidden();
+    }
+
+    public function test_payroll_excel_import_adjustment_and_penalty_routes_work(): void
+    {
+        $templateId = $this->actingAs($this->hrUser)
+            ->postJson('/api/v1/payroll/excel-templates', [
+                'name' => 'Payroll CSV',
+                'columns' => ['Staff ID', 'Basic Salary'],
+                'mappings' => [
+                    [
+                        'excel_column' => 'Staff ID',
+                        'payroll_field' => 'staff_id',
+                        'field_type' => 'identifier',
+                        'is_required' => true,
+                        'is_identifier' => true,
+                    ],
+                    [
+                        'excel_column' => 'Basic Salary',
+                        'payroll_field' => 'basic_salary',
+                        'field_type' => 'earning',
+                        'is_required' => true,
+                    ],
+                ],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.mappings.0.payroll_field', 'staff_id')
+            ->json('data.id');
+        $this->actingAs($this->hrUser)->getJson('/api/v1/payroll/excel-templates')->assertOk();
+        $this->actingAs($this->hrUser)->getJson("/api/v1/payroll/excel-templates/{$templateId}")->assertOk();
+        $this->actingAs($this->hrUser)
+            ->patchJson("/api/v1/payroll/excel-templates/{$templateId}", ['description' => 'Updated mapping'])
+            ->assertOk();
+
+        $file = UploadedFile::fake()->createWithContent(
+            'payroll.csv',
+            "Staff ID,Basic Salary\n{$this->employee2->staff_id},500000\n"
+        );
+        $this->actingAs($this->hrUser)
+            ->post('/api/v1/payroll/excel-preview', ['file' => $file])
+            ->assertOk()
+            ->assertJsonPath('data.headers.0', 'Staff ID')
+            ->assertJsonPath('data.total_rows', 1);
+
+        $file = UploadedFile::fake()->createWithContent(
+            'payroll.csv',
+            "Staff ID,Basic Salary\n{$this->employee2->staff_id},500000\n"
+        );
+        $batchResponse = $this->actingAs($this->hrUser)
+            ->post('/api/v1/payroll/excel-import', [
+                'file' => $file,
+                'mappings' => json_encode([
+                    [
+                        'excel_column' => 'Staff ID',
+                        'payroll_field' => 'staff_id',
+                        'field_type' => 'identifier',
+                        'is_required' => true,
+                        'is_identifier' => true,
+                    ],
+                    [
+                        'excel_column' => 'Basic Salary',
+                        'payroll_field' => 'basic_salary',
+                        'field_type' => 'earning',
+                        'is_required' => true,
+                    ],
+                ], JSON_THROW_ON_ERROR),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'preview')
+            ->assertJsonPath('data.valid_rows', 1);
+
+        $batchId = $batchResponse->json('data.id');
+        $this->actingAs($this->hrUser)->getJson('/api/v1/payroll/import-batches')->assertOk();
+        $batch = $this->actingAs($this->hrUser)
+            ->getJson("/api/v1/payroll/import-batches/{$batchId}")
+            ->assertOk()
+            ->json('data');
+        $this->actingAs($this->hrUser)
+            ->patchJson("/api/v1/payroll/import-rows/{$batch['rows'][0]['id']}", [
+                'mapped_data' => ['staff_id' => $this->employee2->staff_id, 'basic_salary' => 500000],
+            ])
+            ->assertOk();
+        $this->actingAs($this->hrUser)
+            ->postJson("/api/v1/payroll/import-batches/{$batchId}/process", [
+                'create_payroll_run' => true,
+                'period_start' => '2026-11-01',
+                'period_end' => '2026-11-30',
+                'pay_frequency' => 'monthly',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.batch.status', 'completed')
+            ->assertJsonPath('data.processed_count', 1);
+
+        $run = PayrollRun::query()->whereDate('period_start', '2026-11-01')->firstOrFail();
+        $item = PayrollItem::query()->where('payroll_run_id', $run->id)->where('employee_id', $this->employee2->id)->firstOrFail();
+        $this->actingAs($this->hrUser)
+            ->postJson('/api/v1/payroll/adjustments', [
+                'payroll_item_id' => $item->id,
+                'field_name' => 'basic_salary',
+                'adjusted_value' => 510000,
+                'reason' => 'Corrected import value',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.difference', '10000.00');
+        $this->assertDatabaseHas('payroll_adjustments', [
+            'payroll_item_id' => $item->id,
+            'adjusted_by' => $this->hrUser->id,
+        ]);
+
+        $rule = $this->actingAs($this->hrUser)
+            ->postJson('/api/v1/payroll/penalty-rules', [
+                'name' => 'Late arrival',
+                'penalty_type' => 'lateness',
+                'calculation_method' => 'fixed_per_incident',
+                'amount_per_incident' => 500,
+            ])
+            ->assertCreated()
+            ->json('data.id');
+        $this->actingAs($this->hrUser)->getJson('/api/v1/payroll/penalty-rules')->assertOk();
+        $this->actingAs($this->hrUser)->patchJson("/api/v1/payroll/penalty-rules/{$rule}", ['is_active' => false])->assertOk();
+        $this->actingAs($this->hrUser)->deleteJson("/api/v1/payroll/penalty-rules/{$rule}")->assertNoContent();
+        $this->actingAs($this->hrUser)->getJson('/api/v1/payroll/proration-records')->assertOk();
+        $this->actingAs($this->hrUser)->getJson('/api/v1/payroll/adjustments')->assertOk();
+        $this->actingAs($this->hrUser)->deleteJson("/api/v1/payroll/excel-templates/{$templateId}")->assertNoContent();
+    }
+
+    public function test_employee_cannot_access_payroll_import_or_adjustment_data(): void
+    {
+        $this->actingAs($this->employeeUser)->getJson('/api/v1/payroll/import-batches')->assertForbidden();
+        $this->actingAs($this->employeeUser)->getJson('/api/v1/payroll/adjustments')->assertForbidden();
+        $this->actingAs($this->employeeUser)->getJson('/api/v1/payroll/penalty-rules')->assertForbidden();
+        $this->actingAs($this->employeeUser)->getJson('/api/v1/payroll/proration-records')->assertForbidden();
     }
 
     public function test_hr_can_create_salary_template(): void

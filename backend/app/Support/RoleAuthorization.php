@@ -48,6 +48,16 @@ class RoleAuthorization
         ], true);
     }
 
+    public static function isSystemAdmin(User $user): bool
+    {
+        return in_array(strtoupper(trim($user->role ?? '')), [
+            'ADMIN',
+            'SYSTEM_ADMIN',
+            'SYSADMIN',
+            'SUPER_ADMIN',
+        ], true);
+    }
+
     public static function isExplicitManagerRole(User $user): bool
     {
         return in_array(strtoupper(trim($user->role ?? '')), [
@@ -144,14 +154,13 @@ class RoleAuthorization
                 : $query->whereRaw('1 = 0');
         }
 
-        if ($rawRole === 'MANAGER') {
+        if ($rawRole === 'MANAGER' || (self::canonical($rawRole) === 'EMPLOYEE' && self::isSupervisor($user))) {
             if ($selfEmployee === null) {
                 return $query->whereRaw('1 = 0');
             }
             $hierarchy = app(EmployeeHierarchyService::class);
             $allowedIds = array_values(array_unique(array_merge(
                 [(int) $selfEmployee->id],
-                $hierarchy->getAncestorEmployeeIds((int) $selfEmployee->id),
                 $hierarchy->getSubtreeEmployeeIds((int) $selfEmployee->id)
             )));
 
@@ -171,11 +180,9 @@ class RoleAuthorization
         }
 
         if (self::canonical($rawRole) === 'EMPLOYEE') {
-            if ($selfEmployee === null) {
-                return $query->whereRaw('1 = 0');
-            }
-
-            return $query->where('employees.id', (int) $selfEmployee->id);
+            return $selfEmployee !== null
+                ? $query->where('employees.id', (int) $selfEmployee->id)
+                : $query->whereRaw('1 = 0');
         }
 
         return $query->whereRaw('1 = 0');

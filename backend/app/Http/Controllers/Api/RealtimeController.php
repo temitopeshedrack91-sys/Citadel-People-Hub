@@ -38,7 +38,7 @@ class RealtimeController extends Controller
     public function events(Request $request): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user !== null, 401, 'Unauthenticated.');
+        abort_unless($user instanceof User && $user->is_active !== false, 401, 'Unauthenticated.');
 
         $latestId = (int) (RealtimeEvent::query()->max('id') ?? 0);
 
@@ -57,14 +57,13 @@ class RealtimeController extends Controller
         $batch = RealtimeEvent::query()
             ->where('id', '>', $since)
             ->orderBy('id')
-            ->limit(100)
-            ->get();
-
-        $batchMaxId = $batch->isNotEmpty() ? (int) $batch->last()->id : $since;
-
-        $events = $batch
+            ->get()
             ->filter(fn (RealtimeEvent $ev) => $this->canReceiveEvent($user, $ev, $scope))
             ->values()
+            ->take(100);
+
+        $batchMaxId = $batch->isNotEmpty() ? (int) $batch->last()->id : $since;
+        $events = $batch
             ->map(fn (RealtimeEvent $ev) => $this->formatEventForUser($ev, $scope['isHr']));
 
         return response()->json([
@@ -99,13 +98,13 @@ class RealtimeController extends Controller
     /**
      * Server-Sent Events stream for real-time updates.
      *
-     * GET /api/v1/realtime/stream?ticket={ticket}&since={id}
+     * GET /api/v1/realtime/stream with X-Realtime-Ticket and Last-Event-ID headers.
      */
     public function stream(Request $request): StreamedResponse
     {
         $user = $request->user() ?? auth()->user() ?? auth('sanctum')->user();
         if (! $user) {
-            $ticket = (string) $request->query('ticket', '');
+            $ticket = (string) $request->header('X-Realtime-Ticket', '');
             if ($ticket !== '') {
                 $userId = Cache::pull('realtime_ticket:'.hash('sha256', $ticket));
                 if ($userId !== null) {
@@ -150,10 +149,10 @@ class RealtimeController extends Controller
                     ->get();
 
                 foreach ($events as $ev) {
-                    $cursor = (int) $ev->id;
                     if (! $this->canReceiveEvent($user, $ev, $scope)) {
                         continue;
                     }
+                    $cursor = (int) $ev->id;
                     $payload = json_encode($this->formatEventForUser($ev, $scope['isHr']));
                     echo "id: {$cursor}\nevent: change\ndata: {$payload}\n\n";
                 }

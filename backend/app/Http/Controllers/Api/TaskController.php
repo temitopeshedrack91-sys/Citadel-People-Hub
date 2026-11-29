@@ -239,7 +239,7 @@ class TaskController extends Controller
 
         $validated = $request->validate([
             'status' => ['required', Rule::in(['accepted', 'declined'])],
-            'reason' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'reason' => ['required_if:status,declined', 'nullable', 'string', 'max:1000'],
         ]);
         $previous = $task->assignment_status;
         $task->update([
