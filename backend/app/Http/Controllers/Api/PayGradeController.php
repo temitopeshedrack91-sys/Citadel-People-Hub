@@ -19,16 +19,7 @@ class PayGradeController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-<<<<<<< HEAD
         abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR/Admin can view salary bands.');
-=======
-        abort_if(
-            RoleAuthorization::canonical($request->user()->role) === 'VIEWER',
-            403,
-            'Read-only users cannot access pay grade salary bands.'
-        );
-
->>>>>>> origin/main
         $query = PayGrade::query()->orderBy('name');
         if ($request->boolean('activeOnly', true)) {
             $query->where('is_active', true);
@@ -37,14 +28,8 @@ class PayGradeController extends Controller
         return response()->json(['data' => $query->get()]);
     }
 
-    public function show(Request $request, PayGrade $payGrade): JsonResponse
+    public function show(PayGrade $payGrade): JsonResponse
     {
-        abort_if(
-            RoleAuthorization::canonical($request->user()->role) === 'VIEWER',
-            403,
-            'Read-only users cannot access pay grade salary bands.'
-        );
-
         return response()->json(['data' => $payGrade]);
     }
 

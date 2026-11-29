@@ -31,8 +31,8 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     Route::get('/health', fn () => response()->json(['status' => 'ok', 'service' => config('app.name')]));
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login');
-    // Stream endpoint requires Sanctum Bearer authentication (never ?token= query strings).
-    Route::get('/realtime/stream', [RealtimeController::class, 'stream'])->middleware(['auth:sanctum', 'throttle:realtime']);
+    // Stream endpoint supports either Bearer header or ?token= for browser EventSource compatibility.
+    Route::get('/realtime/stream', [RealtimeController::class, 'stream'])->middleware('throttle:realtime');
 
     Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
         Route::get('/auth/user', [AuthController::class, 'me']);

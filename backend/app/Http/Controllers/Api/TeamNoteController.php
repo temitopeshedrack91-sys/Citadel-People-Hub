@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Entity;
 use App\Models\TeamNote;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
@@ -18,43 +17,10 @@ class TeamNoteController extends Controller
     {
         $user = $request->user();
         $query = TeamNote::query();
-<<<<<<< HEAD
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
             $query->where('entity_id', $user->entity_id ?? '')
                 ->where('department_id', $user->department_id ?? 0);
         }
-=======
-
-        if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $selfEmployee = RoleAuthorization::resolveEmployee($user);
-            $userEntityId = $user->entity_id ?? $selfEmployee?->entity_id;
-            $userDepartmentId = $user->department_id ?? $selfEmployee?->department_id;
-            $entityMatches = $userEntityId !== null ? Entity::matchingEntityIds($userEntityId) : [];
-            $rawRole = strtoupper(trim((string) $user->role));
-
-            $query->where(function ($scope) use ($user, $entityMatches, $userDepartmentId, $rawRole) {
-                $scope->where('author_user_id', $user->id);
-
-                if ($entityMatches !== []) {
-                    $scope->orWhere(function ($orgScope) use ($entityMatches, $userDepartmentId, $rawRole) {
-                        $orgScope->whereIn('entity_id', $entityMatches);
-
-                        if ($rawRole !== 'BUSINESS_HEAD') {
-                            $orgScope->where(function ($deptScope) use ($userDepartmentId) {
-                                $deptScope->whereNull('department_id');
-                                if ($userDepartmentId !== null) {
-                                    $deptScope->orWhere('department_id', $userDepartmentId);
-                                }
-                            });
-                        }
-                    });
-                } elseif ($userDepartmentId !== null) {
-                    $scope->orWhere('department_id', $userDepartmentId);
-                }
-            });
-        }
-
->>>>>>> origin/main
         $notes = $query
             ->orderByDesc('created_at')
             ->limit(100)
@@ -85,8 +51,6 @@ class TeamNoteController extends Controller
             'avatars.*.name' => ['required_with:avatars', 'string', 'max:120'],
         ]);
 
-        $selfEmployee = RoleAuthorization::resolveEmployee($user);
-
         $note = TeamNote::create([
             'title' => trim($data['title']),
             'category' => $data['category'],
@@ -96,8 +60,8 @@ class TeamNoteController extends Controller
                 : "Created by {$user->name}",
             'author_user_id' => $user->id,
             'author_name' => $user->name,
-            'entity_id' => $user->entity_id ?? $selfEmployee?->entity_id,
-            'department_id' => $user->department_id ?? $selfEmployee?->department_id,
+            'entity_id' => $user->entity_id ?? null,
+            'department_id' => $user->department_id ?? null,
             'avatars' => $data['avatars'] ?? [],
         ]);
 

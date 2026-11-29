@@ -148,10 +148,7 @@ class LeaveController extends Controller
             'relievingStaffId' => ['nullable', 'string', 'max:50'],
             'relievingStaffName' => ['nullable', 'string', 'max:180'],
             'handoverColleague' => ['nullable', 'string', 'max:180'],
-<<<<<<< HEAD
             'managerName' => ['nullable', 'string', 'max:180'],
-=======
->>>>>>> origin/main
         ]);
 
         if (! isset($data['totalDays'])) {
@@ -243,10 +240,6 @@ class LeaveController extends Controller
 
         $balance = DB::transaction(function () use ($request, $data) {
             Employee::query()->lockForUpdate()->findOrFail($data['employeeId']);
-<<<<<<< HEAD
-=======
-
->>>>>>> origin/main
             $balance = EmployeeLeaveBalance::query()
                 ->where('employee_id', $data['employeeId'])
                 ->where('leave_category_id', $data['leaveCategoryId'])
@@ -259,11 +252,6 @@ class LeaveController extends Controller
                     'employee_id' => $data['employeeId'],
                     'leave_category_id' => $data['leaveCategoryId'],
                     'year' => $data['year'],
-<<<<<<< HEAD
-=======
-                    'used_days' => 0,
-                    'pending_days' => 0,
->>>>>>> origin/main
                 ]);
             }
 
