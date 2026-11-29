@@ -89,6 +89,7 @@ export const PayrollView: React.FC = () => {
   const [selectedPayslip, setSelectedPayslip] = useState<PayrollItem | null>(null);
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
   const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
+  const [dataLoadError, setDataLoadError] = useState<string | null>(null);
 
   const showError = (msg: string) => {
     setActionErrorMessage(msg);
@@ -187,6 +188,10 @@ export const PayrollView: React.FC = () => {
           employeeRepository.getAll(),
         ]);
 
+        const failed = [rList, pList, tList, aList, lList, dList, pfList, empList]
+          .filter((r) => r.status === 'rejected')
+          .map((r) => (r as PromiseRejectedResult).reason?.message || 'Unknown error');
+
         if (rList.status === 'fulfilled') setRuns(toArr(rList.value));
         if (pList.status === 'fulfilled') setPayslips(toArr(pList.value));
         if (tList.status === 'fulfilled') setTemplates(toArr(tList.value));
@@ -195,6 +200,8 @@ export const PayrollView: React.FC = () => {
         if (dList.status === 'fulfilled') setDeductions(toArr(dList.value));
         if (pfList.status === 'fulfilled') setProvidentFunds(toArr(pfList.value));
         if (empList.status === 'fulfilled') setEmployees(toArr(empList.value));
+        if (failed.length > 0) setDataLoadError(failed.join('; '));
+        else setDataLoadError(null);
       } else {
         const [pList, lList, empList] = await Promise.allSettled([
           payrollRepository.getPayslips(),
@@ -203,6 +210,7 @@ export const PayrollView: React.FC = () => {
         ]);
         const actorId = String(currentUser.employeeId || currentUser.id || '');
         const staffId = currentUser.staffId;
+        const failed: string[] = [];
         if (pList.status === 'fulfilled') {
           const allSlips = toArr(pList.value) as PayrollItem[];
           setPayslips(
@@ -212,6 +220,8 @@ export const PayrollView: React.FC = () => {
                 (staffId && item.employee?.staff_id === staffId)
             )
           );
+        } else {
+          failed.push((pList as PromiseRejectedResult).reason?.message || 'Failed to load payslips');
         }
         if (lList.status === 'fulfilled') {
           const allLoans = toArr(lList.value) as EmployeeLoan[];
@@ -222,16 +232,22 @@ export const PayrollView: React.FC = () => {
                 (staffId && loan.employee?.staff_id === staffId)
             )
           );
+        } else {
+          failed.push((lList as PromiseRejectedResult).reason?.message || 'Failed to load loans');
         }
         if (empList.status === 'fulfilled') setEmployees(toArr(empList.value));
+        else failed.push((empList as PromiseRejectedResult).reason?.message || 'Failed to load employees');
         setRuns([]);
         setTemplates([]);
         setAssignments([]);
         setDeductions([]);
         setProvidentFunds([]);
+        if (failed.length > 0) setDataLoadError(failed.join('; '));
+        else setDataLoadError(null);
       }
     } catch (err: any) {
       console.error('Error fetching payroll data:', err);
+      setDataLoadError(err?.message || 'Failed to load payroll data');
     } finally {
       setLoading(false);
     }
@@ -770,6 +786,28 @@ export const PayrollView: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-fade-in text-slate-800">
+      {/* Loading State */}
+      {loading && (
+        <div className="flex flex-col items-center justify-center py-20">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#174EA6] mb-4"></div>
+          <p className="text-slate-500 text-sm font-medium">Loading payroll data...</p>
+        </div>
+      )}
+
+      {/* Data Load Error */}
+      {dataLoadError && !loading && (
+        <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-800 px-6 py-4 rounded-xl text-sm">
+          <p className="font-bold">Unable to load some payroll data</p>
+          <p className="mt-1">{dataLoadError}</p>
+          <button
+            onClick={() => void loadData()}
+            className="mt-3 text-xs text-[#174EA6] underline hover:text-[#0B1F3A] cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Toast Notification */}
       {actionSuccessMessage && (
         <div className="fixed top-5 right-5 z-50 flex items-center gap-3 bg-[#0B1F3A] text-white px-5 py-3 rounded-xl shadow-xl border border-slate-700 animate-slide-in">
@@ -1541,39 +1579,67 @@ export const PayrollView: React.FC = () => {
       {/* TAB CONTENT 4: PAYSLIPS & DISBURSEMENTS */}
       {activeTab === 'payslips' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-4">
-              <h3 className="text-sm font-bold text-slate-900">
-                Itemized Employee Payslips (Settled & Approved Runs)
-              </h3>
-              <span className="text-xs text-slate-500">
-                Click any payslip to inspect full line-item tax and deduction breakdown.
-              </span>
+          {/* Empty state */}
+          {visiblePayslips.length === 0 && !loading && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center">
+              <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto mb-4 text-slate-400">
+                <FileText className="w-6 h-6" />
+              </div>
+              <h3 className="text-sm font-bold text-slate-900 mb-1">No payslips found</h3>
+              <p className="text-xs text-slate-500 mb-4">
+                {payrollPerms.canManagePayroll
+                  ? 'No payslips have been generated yet. Create a pay run to generate payslips.'
+                  : 'No payslips are available for your account yet. Contact HR to generate your payroll.'}
+              </p>
+              {payrollPerms.canManagePayroll && (
+                <button
+                  onClick={() => {
+                    setActiveTab('runs');
+                    setIsPayRunModalOpen(true);
+                  }}
+                  className="px-4 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold rounded-xl transition"
+                >
+                  Generate Pay Run
+                </button>
+              )}
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-600">
-                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  <tr>
-                    <th className="py-3.5 px-4">Staff Member</th>
-                    <th className="py-3.5 px-4">Bank Account</th>
-                    <th className="py-3.5 px-4 text-right">Basic Pay</th>
-                    <th className="py-3.5 px-4 text-right">Allowances</th>
-                    <th className="py-3.5 px-4 text-right">Gross Salary</th>
-                    <th className="py-3.5 px-4 text-right">Deductions</th>
-                    <th className="py-3.5 px-4 text-right">Net Salary</th>
-                    <th className="py-3.5 px-4 text-center">Status</th>
-                    <th className="py-3.5 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {visiblePayslips.map((item) => {
+          )}
+
+          {visiblePayslips.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+              <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-4">
+                <h3 className="text-sm font-bold text-slate-900">
+                  Itemized Employee Payslips (Settled & Approved Runs)
+                </h3>
+                <span className="text-xs text-slate-500">
+                  Click any payslip to inspect full line-item tax and deduction breakdown.
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    <tr>
+                      <th className="py-3.5 px-4">Staff Member</th>
+                      <th className="py-3.5 px-4">Bank Account</th>
+                      <th className="py-3.5 px-4 text-right">Basic Pay</th>
+                      <th className="py-3.5 px-4 text-right">Allowances</th>
+                      <th className="py-3.5 px-4 text-right">Gross Salary</th>
+                      <th className="py-3.5 px-4 text-right">Deductions</th>
+                      <th className="py-3.5 px-4 text-right">Net Salary</th>
+                      <th className="py-3.5 px-4 text-center">Status</th>
+                      <th className="py-3.5 px-4 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {visiblePayslips.map((item) => {
+                      if (!item) return null;
                       const bankDetails = resolveEmployeeBankDetails(
                         item.employee,
                         employees,
                         item.employee_id
                       );
                       return (
-                      <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={String(item.id ?? '')} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3.5 px-4">
                           <div className="font-bold text-slate-900">
                             {item.employee?.name || item.employee?.full_name || item.employee_id}
@@ -1627,10 +1693,11 @@ export const PayrollView: React.FC = () => {
                       </tr>
                       );
                     })}
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
