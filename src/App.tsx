@@ -13,6 +13,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { Header } from './components/layout/Header';
 import { Sidebar, NavModule } from './components/layout/Sidebar';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 // View modules
 import { DashboardView } from './components/views/DashboardView';
@@ -55,6 +56,100 @@ const getInitialModule = (): NavModule => {
     if (VALID_MODULES.includes(hash)) return hash;
   }
   return 'dashboard';
+};
+
+const ModuleSwitch: React.FC<{
+  currentModule: NavModule;
+  onNavigate: (mod: NavModule) => void;
+  isLeaveModalOpen: boolean;
+  setIsLeaveModalOpen: (v: boolean) => void;
+  isAddEmployeeModalOpen: boolean;
+  setIsAddEmployeeModalOpen: (v: boolean) => void;
+}> = ({
+  currentModule,
+  onNavigate,
+  isLeaveModalOpen,
+  setIsLeaveModalOpen,
+  isAddEmployeeModalOpen,
+  setIsAddEmployeeModalOpen,
+}) => {
+  switch (currentModule) {
+    case 'dashboard':
+      return (
+        <DashboardView
+          onNavigate={onNavigate}
+          onOpenLeaveModal={() => {
+            onNavigate('leave');
+            setIsLeaveModalOpen(true);
+          }}
+          onOpenAddEmployee={() => {
+            onNavigate('employees');
+            setIsAddEmployeeModalOpen(true);
+          }}
+        />
+      );
+    case 'employees':
+      return (
+        <EmployeeManagementView
+          isAddModalOpen={isAddEmployeeModalOpen}
+          onCloseAddModal={() => setIsAddEmployeeModalOpen(false)}
+          onNavigate={onNavigate}
+        />
+      );
+    case 'directory':
+      return <DirectoryView />;
+    case 'leave':
+      return (
+        <LeaveManagementView
+          isApplyModalOpen={isLeaveModalOpen}
+          onCloseApplyModal={() => setIsLeaveModalOpen(false)}
+        />
+      );
+    case 'attendance':
+      return <AttendanceView />;
+    case 'recruitment':
+      return <RecruitmentView />;
+    case 'onboarding':
+      return <OnboardingView />;
+    case 'offboarding':
+      return <OffboardingView />;
+    case 'performance':
+      return <PerformanceView />;
+    case 'documents':
+      return <DocumentsView />;
+    case 'calendar':
+      return <CalendarView />;
+    case 'reports':
+      return <ReportsView />;
+    case 'notifications':
+      return <NotificationsView />;
+    case 'integrations':
+      return <IntegrationsView />;
+    case 'ai-assistant':
+      return <AIAssistantView />;
+    case 'settings':
+      return <SettingsView />;
+    case 'projects':
+      return <ProjectsView />;
+    case 'payroll':
+      return <PayrollView />;
+    case 'claims':
+      return <ClaimManagementView />;
+    case 'team-notes':
+      return <TeamNotesView />;
+    case 'governance':
+      return <WorkbookHubView />;
+    case 'audit-logs':
+      return <AuditLogsView />;
+    default:
+      return (
+        <DashboardView
+          onNavigate={onNavigate}
+          onOpenLeaveModal={() => setIsLeaveModalOpen(true)}
+          onOpenAddEmployee={() => setIsAddEmployeeModalOpen(true)}
+        />
+      );
+  }
 };
 
 const MainAppLayout: React.FC = () => {
@@ -218,83 +313,18 @@ const MainAppLayout: React.FC = () => {
       );
     }
 
-    switch (currentModule) {
-      case 'dashboard':
-        return (
-          <DashboardView
-            onNavigate={(mod) => setCurrentModule(mod)}
-            onOpenLeaveModal={() => {
-              setCurrentModule('leave');
-              setIsLeaveModalOpen(true);
-            }}
-            onOpenAddEmployee={() => {
-              setCurrentModule('employees');
-              setIsAddEmployeeModalOpen(true);
-            }}
-          />
-        );
-      case 'employees':
-        return (
-          <EmployeeManagementView
-            isAddModalOpen={isAddEmployeeModalOpen}
-            onCloseAddModal={() => setIsAddEmployeeModalOpen(false)}
-            onNavigate={(mod) => setCurrentModule(mod)}
-          />
-        );
-      case 'directory':
-        return <DirectoryView />;
-      case 'leave':
-        return (
-          <LeaveManagementView
-            isApplyModalOpen={isLeaveModalOpen}
-            onCloseApplyModal={() => setIsLeaveModalOpen(false)}
-          />
-        );
-      case 'attendance':
-        return <AttendanceView />;
-      case 'recruitment':
-        return <RecruitmentView />;
-      case 'onboarding':
-        return <OnboardingView />;
-      case 'offboarding':
-        return <OffboardingView />;
-      case 'performance':
-        return <PerformanceView />;
-      case 'documents':
-        return <DocumentsView />;
-      case 'calendar':
-        return <CalendarView />;
-      case 'reports':
-        return <ReportsView />;
-      case 'notifications':
-        return <NotificationsView />;
-      case 'integrations':
-        return <IntegrationsView />;
-      case 'ai-assistant':
-        return <AIAssistantView />;
-      case 'settings':
-        return <SettingsView />;
-      case 'projects':
-        return <ProjectsView />;
-      case 'payroll':
-        return <PayrollView />;
-      case 'claims':
-        return <ClaimManagementView />;
-      case 'team-notes':
-        return <TeamNotesView />;
-      case 'governance':
-        return <WorkbookHubView />;
-      case 'audit-logs':
-        return <AuditLogsView />;
-      default:
-        return (
-          <DashboardView
-            onNavigate={(mod) => setCurrentModule(mod)}
-            onOpenLeaveModal={() => setIsLeaveModalOpen(true)}
-            onOpenAddEmployee={() => setIsAddEmployeeModalOpen(true)}
-          />
-        );
-    }
+    const moduleView = (
+      <ErrorBoundary fallbackTitle="Module Unavailable" fallbackMessage="This module could not be rendered. Please try refreshing.">
+        <ModuleSwitch
+          currentModule={currentModule}
+          onNavigate={setCurrentModule}
+          isLeaveModalOpen={isLeaveModalOpen}
+          setIsLeaveModalOpen={setIsLeaveModalOpen}
+          isAddEmployeeModalOpen={isAddEmployeeModalOpen}
+          setIsAddEmployeeModalOpen={setIsAddEmployeeModalOpen}
+        />
+      </ErrorBoundary>
+    );
   };
 
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
