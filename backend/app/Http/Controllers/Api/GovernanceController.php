@@ -7,6 +7,7 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\EmployeeLifecycleEvent;
 use App\Models\ProfileChangeRequest;
+use App\Services\EmployeeHierarchyService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -56,13 +57,33 @@ class GovernanceController extends Controller
     public function indexProfileChanges(Request $request): JsonResponse
     {
         $user = $request->user();
+<<<<<<< HEAD
         abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot access profile change requests.');
+=======
+        abort_if(
+            RoleAuthorization::canonical($user->role) === 'VIEWER',
+            403,
+            'Read-only users cannot view profile change requests.'
+        );
+>>>>>>> origin/main
 
         $query = ProfileChangeRequest::query()->latest('created_at');
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+<<<<<<< HEAD
             $visibleIds = $this->scopedGovernanceEmployeeIds($user);
             $query->whereIn('employee_id', $visibleIds === [] ? [-1] : $visibleIds);
+=======
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            if (RoleAuthorization::isSupervisor($user)) {
+                $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id');
+                $query->whereIn('employee_id', $visibleIds);
+            } elseif ($selfEmployee !== null) {
+                $query->where('employee_id', $selfEmployee->id);
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+>>>>>>> origin/main
         }
 
         return response()->json([
@@ -205,7 +226,15 @@ class GovernanceController extends Controller
     public function indexLifecycleEvents(Request $request): JsonResponse
     {
         $user = $request->user();
+<<<<<<< HEAD
         abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot access employee lifecycle events.');
+=======
+        abort_if(
+            RoleAuthorization::canonical($user->role) === 'VIEWER',
+            403,
+            'Read-only users cannot view employee lifecycle events.'
+        );
+>>>>>>> origin/main
 
         $query = EmployeeLifecycleEvent::query()->latest('created_at');
 
@@ -241,6 +270,7 @@ class GovernanceController extends Controller
         $employee = Employee::query()->findOrFail($data['employeeId']);
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
             $selfEmployee = RoleAuthorization::resolveEmployee($user);
+<<<<<<< HEAD
             abort_if(
                 $selfEmployee !== null && (int) $selfEmployee->id === (int) $employee->id,
                 403,
@@ -248,6 +278,24 @@ class GovernanceController extends Controller
             );
             $subordinateIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
             abort_unless(in_array((int) $employee->id, $subordinateIds, true), 403, 'Employee is outside your supervisory scope.');
+=======
+            if ($selfEmployee !== null) {
+                abort_if(
+                    (int) $employee->id === (int) $selfEmployee->id,
+                    403,
+                    'You cannot initiate a lifecycle transition for yourself.'
+                );
+                $ancestorIds = app(EmployeeHierarchyService::class)->getAncestorEmployeeIds((int) $selfEmployee->id);
+                abort_if(
+                    in_array((int) $employee->id, $ancestorIds, true),
+                    403,
+                    'You cannot initiate a lifecycle transition for your supervisor or an upward manager.'
+                );
+            }
+
+            $visibleIds = RoleAuthorization::visibleEmployees($user)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            abort_unless(in_array((int) $employee->id, $visibleIds, true), 403, 'Employee is outside your supervisory scope.');
+>>>>>>> origin/main
         }
 
         $record = DB::transaction(function () use ($request, $user, $employee, $data): EmployeeLifecycleEvent {

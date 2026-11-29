@@ -36,12 +36,75 @@ class DocumentController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $documents = HubDocument::query()
+        $user = $request->user();
+        $query = HubDocument::query()
             ->when($request->filled('category'), fn ($query) => $query->where('category', $request->category))
             ->when($request->filled('accessLevel'), fn ($query) => $query->where('access_level', $request->accessLevel))
-            ->when($request->filled('employeeId'), fn ($query) => $query->where('employee_id', $request->employeeId))
+            ->when($request->filled('employeeId'), fn ($query) => $query->where('employee_id', $request->employeeId));
+
+        if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            $viewableEmployeeIds = $this->viewableEmployeeIds($user, $selfEmployee);
+
+            $query->where('is_sensitive', false)
+                ->whereNotIn('access_level', ['Restricted_PCCM_Only', 'PCCM_Only'])
+                ->where(function ($scope) use ($viewableEmployeeIds, $user, $selfEmployee) {
+                    if ($viewableEmployeeIds !== []) {
+                        $scope->whereIn('employee_id', $viewableEmployeeIds);
+                    }
+
+                    $scope->orWhere(function ($orgQuery) use ($user, $selfEmployee) {
+                        $orgQuery->whereNull('employee_id');
+
+                        $entityId = $user->entity_id ?? $selfEmployee?->entity_id;
+                        $entityMatches = $entityId !== null ? Entity::matchingEntityIds($entityId) : [];
+                        $entityAliases = array_values(array_unique(array_filter(array_map(
+                            fn ($v) => strtolower(trim((string) $v)),
+                            array_merge(
+                                $entityMatches,
+                                [$user->entity?->name, $user->entity?->short_code, $selfEmployee?->entity?->name, $selfEmployee?->entity?->short_code]
+                            )
+                        ))));
+
+                        $orgQuery->where(function ($entityScope) use ($entityAliases) {
+                            $entityScope->whereNull('entity_scope')
+                                ->orWhereRaw("LOWER(TRIM(COALESCE(entity_scope, ''))) IN ('', 'all citadel entities', 'all entities', 'all')");
+                            if ($entityAliases !== []) {
+                                $placeholders = implode(', ', array_fill(0, count($entityAliases), '?'));
+                                $entityScope->orWhereRaw("LOWER(TRIM(entity_scope)) IN ({$placeholders})", $entityAliases);
+                            }
+                        });
+
+                        $dept = $user->department ?? $selfEmployee?->department;
+                        $deptAliases = array_values(array_unique(array_filter(array_map(
+                            fn ($v) => strtolower(trim((string) $v)),
+                            [$dept?->name, $dept?->code]
+                        ))));
+
+                        $orgQuery->where(function ($deptScope) use ($deptAliases) {
+                            $deptScope->where('access_level', '!=', 'Departmental');
+                            if ($deptAliases !== []) {
+                                $placeholders = implode(', ', array_fill(0, count($deptAliases), '?'));
+                                $deptScope->orWhere(function ($inner) use ($placeholders, $deptAliases) {
+                                    $inner->where('access_level', 'Departmental')
+                                        ->whereNotNull('department_scope')
+                                        ->whereRaw("LOWER(TRIM(department_scope)) IN ({$placeholders})", $deptAliases);
+                                });
+                            }
+                        });
+                    });
+                });
+        }
+
+        $documents = $query
             ->with(['uploadedBy:id,name', 'employee:id,staff_id,full_name'])
+<<<<<<< HEAD
             ->orderByDesc('created_at')->get()
+=======
+            ->orderByDesc('created_at')
+            ->limit(500)
+            ->get()
+>>>>>>> origin/main
             ->filter(fn (HubDocument $document) => $this->canAccess($request, $document))
             ->take(500)
             ->values()
@@ -59,6 +122,7 @@ class DocumentController extends Controller
     {
         abort_unless($this->canViewEmployeeDocuments($request, $employee), 403);
 
+<<<<<<< HEAD
         $user = $request->user();
         $canViewSensitive = RoleAuthorization::isGlobalHrOrAdmin($user);
 
@@ -69,6 +133,18 @@ class DocumentController extends Controller
                     ->whereNotIn('access_level', ['Restricted_PCCM_Only', 'PCCM_Only']);
             })
             ->when($request->filled('category'), fn ($query) => $query->where('category', $request->category))
+=======
+        $query = HubDocument::query()
+            ->where('employee_id', $employee->id)
+            ->when($request->filled('category'), fn ($query) => $query->where('category', $request->category));
+
+        if (! RoleAuthorization::isGlobalHrOrAdmin($request->user())) {
+            $query->where('is_sensitive', false)
+                ->whereNotIn('access_level', ['Restricted_PCCM_Only', 'PCCM_Only']);
+        }
+
+        $documents = $query
+>>>>>>> origin/main
             ->with(['uploadedBy:id,name'])
             ->orderByDesc('created_at')
             ->get()
@@ -162,6 +238,7 @@ class DocumentController extends Controller
             'issueDate' => ['nullable', 'date_format:Y-m-d'],
             'expiryDate' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:issueDate'],
             'version' => ['nullable', 'string', 'max:30'],
+            'isSensitive' => ['sometimes', 'boolean'],
         ]);
 
         $file = $data['file'];
@@ -171,8 +248,12 @@ class DocumentController extends Controller
             throw new \RuntimeException('The uploaded document could not be stored.');
         }
 
+        $isSensitive = RoleAuthorization::isGlobalHrOrAdmin($request->user())
+            ? (bool) ($data['isSensitive'] ?? false)
+            : false;
+
         try {
-            $document = DB::transaction(function () use ($data, $file, $path, $request, $employee) {
+            $document = DB::transaction(function () use ($data, $file, $path, $request, $employee, $isSensitive) {
                 $document = HubDocument::create([
                     'employee_id' => $employee->id,
                     'title' => $data['title'],
@@ -190,7 +271,7 @@ class DocumentController extends Controller
                     'issue_date' => $data['issueDate'] ?? null,
                     'expiry_date' => $data['expiryDate'] ?? null,
                     'storage_path' => $path,
-                    'is_sensitive' => true,
+                    'is_sensitive' => $isSensitive,
                 ]);
                 AuditLogger::record($request, 'Employee Documents', 'Uploaded employee document', $document->id, $document->title, null, $document->category);
                 RealtimeEventService::publish('documents', 'INSERT', $document->id, ['employeeId' => $employee->id], (int) $request->user()->id);
@@ -233,6 +314,7 @@ class DocumentController extends Controller
             'issueDate' => ['nullable', 'date_format:Y-m-d'],
             'expiryDate' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:issueDate'],
             'version' => ['nullable', 'string', 'max:30'],
+            'isSensitive' => ['sometimes', 'boolean'],
         ]);
 
         $file = $data['file'];
@@ -242,9 +324,19 @@ class DocumentController extends Controller
             throw new \RuntimeException('The uploaded document could not be stored.');
         }
 
+<<<<<<< HEAD
         try {
             $oldStoragePath = $document->storage_path;
             $newDocument = DB::transaction(function () use ($data, $file, $path, $disk, $oldStoragePath, $request, $employee, $document) {
+=======
+        $oldPath = $document->storage_path;
+        $isSensitive = RoleAuthorization::isGlobalHrOrAdmin($request->user())
+            ? (bool) ($data['isSensitive'] ?? $document->is_sensitive)
+            : false;
+
+        try {
+            $newDocument = DB::transaction(function () use ($data, $file, $path, $request, $employee, $document, $isSensitive) {
+>>>>>>> origin/main
                 $newDocument = HubDocument::create([
                     'employee_id' => $employee->id,
                     'title' => $data['title'],
@@ -263,7 +355,7 @@ class DocumentController extends Controller
                     'issue_date' => $data['issueDate'] ?? null,
                     'expiry_date' => $data['expiryDate'] ?? null,
                     'storage_path' => $path,
-                    'is_sensitive' => true,
+                    'is_sensitive' => $isSensitive,
                 ]);
                 AuditLogger::record($request, 'Employee Documents', 'Replaced employee document', $newDocument->id, $newDocument->title, $document->file_name, $newDocument->category);
                 RealtimeEventService::publish('documents', 'UPDATE', $newDocument->id, ['employeeId' => $employee->id], (int) $request->user()->id);
@@ -279,6 +371,10 @@ class DocumentController extends Controller
         } catch (Throwable $exception) {
             Storage::disk($disk)->delete($path);
             throw $exception;
+        }
+
+        if ($oldPath && $oldPath !== $path) {
+            Storage::disk($disk)->delete($oldPath);
         }
 
         return response()->json(['data' => $this->present($newDocument)]);
@@ -298,18 +394,17 @@ class DocumentController extends Controller
         $disk = config('filesystems.default');
         $path = $document->storage_path;
 
-        try {
-            DB::transaction(function () use ($request, $document, $disk, $path) {
-                $title = $document->title;
-                $category = $document->category;
-                $fileName = $document->file_name;
-                $document->delete();
-                Storage::disk($disk)->delete($path);
-                AuditLogger::record($request, 'Employee Documents', 'Deleted employee document', $document->id, $title, $fileName, $category);
-                RealtimeEventService::publish('documents', 'DELETE', $document->id, ['employeeId' => $document->employee_id], (int) $request->user()->id);
-            });
-        } catch (Throwable $exception) {
-            throw $exception;
+        DB::transaction(function () use ($request, $document) {
+            $title = $document->title;
+            $category = $document->category;
+            $fileName = $document->file_name;
+            $document->delete();
+            AuditLogger::record($request, 'Employee Documents', 'Deleted employee document', $document->id, $title, $fileName, $category);
+            RealtimeEventService::publish('documents', 'DELETE', $document->id, ['employeeId' => $document->employee_id], (int) $request->user()->id);
+        });
+
+        if ($path) {
+            Storage::disk($disk)->delete($path);
         }
 
         return response()->json(['message' => 'Document deleted successfully.']);
@@ -354,6 +449,9 @@ class DocumentController extends Controller
             }
             return true;
         }
+        if ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
+            return false;
+        }
         // Individual employee compliance documents must strictly follow employee-document ownership/scoping
         if ($document->employee_id !== null) {
             $employee = $document->employee ?? Employee::query()->find($document->employee_id);
@@ -362,9 +460,6 @@ class DocumentController extends Controller
             }
 
             return $this->canAccessEmployeeDocument($request, $employee, $document);
-        }
-        if ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
-            return false;
         }
         $normalizedScope = strtolower(trim((string) ($document->entity_scope ?? '')));
         $isOrgWide = $normalizedScope === ''
@@ -511,6 +606,7 @@ class DocumentController extends Controller
 
     private function canAccessEmployeeDocument(Request $request, Employee $employee, HubDocument $document): bool
     {
+<<<<<<< HEAD
         if (! $this->canViewEmployeeDocuments($request, $employee)) {
             return false;
         }
@@ -521,6 +617,47 @@ class DocumentController extends Controller
         }
 
         return true;
+=======
+        if (! RoleAuthorization::isGlobalHrOrAdmin($request->user())
+            && ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true))) {
+            return false;
+        }
+
+        return $this->canViewEmployeeDocuments($request, $employee);
+>>>>>>> origin/main
+    }
+
+    /** @return array<int, int> */
+    private function viewableEmployeeIds(\App\Models\User $user, ?Employee $selfEmployee): array
+    {
+        $role = RoleAuthorization::canonical($user->role);
+        if ($role === null || $role === 'VIEWER') {
+            return [];
+        }
+
+        $rawRole = strtoupper(trim((string) $user->role));
+        if ($rawRole === 'BUSINESS_HEAD') {
+            $entityId = $user->entity_id ?? $selfEmployee?->entity_id;
+            $matches = $entityId !== null ? Entity::matchingEntityIds($entityId) : [];
+
+            return $matches === []
+                ? []
+                : Employee::query()->whereIn('entity_id', $matches)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        }
+
+        if ($rawRole === 'DEPARTMENT_HEAD') {
+            $deptId = $user->department_id ?? $selfEmployee?->department_id;
+
+            return $deptId === null
+                ? []
+                : Employee::query()->where('department_id', $deptId)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        }
+
+        if (RoleAuthorization::isSupervisor($user)) {
+            return RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
+        }
+
+        return $selfEmployee !== null ? [(int) $selfEmployee->id] : [];
     }
 
     private function present(HubDocument $document): array

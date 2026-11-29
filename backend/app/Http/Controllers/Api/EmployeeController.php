@@ -120,10 +120,26 @@ class EmployeeController extends Controller
         ), 403, 'You are not authorized to create an employee in this organization scope.');
 
         $employee = DB::transaction(function () use ($request, $data) {
+<<<<<<< HEAD
             if (array_key_exists('managerId', $data) && $data['managerId'] !== null) {
                 Employee::query()->lockForUpdate()->findOrFail((int) $data['managerId']);
                 $this->hierarchy->assertNoCycle(null, (int) $data['managerId']);
             }
+=======
+            if (array_key_exists('managerId', $data)) {
+                $managerId = $data['managerId'] !== null ? (int) $data['managerId'] : null;
+                $this->hierarchy->assertNoCycle(null, $managerId, true);
+                if ($managerId !== null) {
+                    $supervisor = Employee::query()->find($managerId);
+                    $data['managerId'] = (string) $managerId;
+                    $data['managerName'] = $supervisor?->full_name;
+                } else {
+                    $data['managerId'] = null;
+                    $data['managerName'] = null;
+                }
+            }
+
+>>>>>>> origin/main
             $employee = Employee::create($this->toDatabase($data));
             $this->seedDefaultLeaveBalances($employee);
             AuditLogger::record($request, 'Employee Records', 'Created employee', $employee->id, $employee->full_name, null, 'Created');
@@ -155,6 +171,19 @@ class EmployeeController extends Controller
         ), 403, 'You are not authorized to move an employee outside your organization scope.');
 
         DB::transaction(function () use ($request, $employee, $data): void {
+            if (array_key_exists('managerId', $data)) {
+                $managerId = $data['managerId'] !== null ? (int) $data['managerId'] : null;
+                $this->hierarchy->assertNoCycle((int) $employee->id, $managerId, true);
+                if ($managerId !== null) {
+                    $supervisor = Employee::query()->find($managerId);
+                    $data['managerId'] = (string) $managerId;
+                    $data['managerName'] = $supervisor?->full_name;
+                } else {
+                    $data['managerId'] = null;
+                    $data['managerName'] = null;
+                }
+            }
+
             $lockedEmployee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
             if (array_key_exists('managerId', $data)) {
                 $lockedManagerId = $data['managerId'] !== null ? (int) $data['managerId'] : null;
@@ -414,6 +443,7 @@ class EmployeeController extends Controller
             $this->organizations->assertDepartmentBelongsToEntity($departmentId, (string) $entityId);
         }
 
+<<<<<<< HEAD
         // Enforce acyclic supervisor hierarchy and sync supervisor name from Phase 1 record
         if (array_key_exists('managerId', $data)) {
             $managerId = $data['managerId'] !== null ? (int) $data['managerId'] : null;
@@ -427,6 +457,8 @@ class EmployeeController extends Controller
             }
         }
 
+=======
+>>>>>>> origin/main
         return $data;
     }
 

@@ -81,7 +81,13 @@ class ReportController extends Controller
     public function leaveUtilization(Request $request): JsonResponse
     {
         $user = $this->authorizeReportsAccess($request);
+<<<<<<< HEAD
         $filters = $request->validate(['year' => ['sometimes', 'integer', 'between:1900,2100']]);
+=======
+        $filters = $request->validate([
+            'year' => ['sometimes', 'integer', 'min:2000', 'max:2100'],
+        ]);
+>>>>>>> origin/main
         $year = (int) ($filters['year'] ?? date('Y'));
         $scopedIds = $this->scopedEmployeeIds($user);
 
@@ -151,8 +157,13 @@ class ReportController extends Controller
     {
         $user = $this->authorizeReportsAccess($request);
         $filters = $request->validate([
+<<<<<<< HEAD
             'startDate' => ['sometimes', 'date'],
             'endDate' => ['sometimes', 'date', 'after_or_equal:startDate'],
+=======
+            'startDate' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'endDate' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:startDate'],
+>>>>>>> origin/main
         ]);
         $scopedIds = $this->scopedEmployeeIds($user);
 
@@ -160,10 +171,17 @@ class ReportController extends Controller
         if ($scopedIds !== null) {
             $query->whereIn('employee_id', $scopedIds);
         }
+<<<<<<< HEAD
         if (isset($filters['startDate'])) {
             $query->whereDate('date', '>=', $filters['startDate']);
         }
         if (isset($filters['endDate'])) {
+=======
+        if (! empty($filters['startDate'])) {
+            $query->whereDate('date', '>=', $filters['startDate']);
+        }
+        if (! empty($filters['endDate'])) {
+>>>>>>> origin/main
             $query->whereDate('date', '<=', $filters['endDate']);
         }
 

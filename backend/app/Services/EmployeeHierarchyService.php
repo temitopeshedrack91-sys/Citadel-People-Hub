@@ -25,24 +25,75 @@ class EmployeeHierarchyService
      *
      * @throws ValidationException
      */
-    public function assertNoCycle(?int $employeeId, ?int $managerId): void
+    public function assertNoCycle(?int $employeeId, ?int $managerId, bool $lockForUpdate = false): void
     {
         if ($managerId === null) {
             return;
         }
 
+<<<<<<< HEAD
         DB::transaction(function () use ($employeeId, $managerId): void {
             if ($employeeId !== null && $employeeId === $managerId) {
+=======
+        if ($employeeId !== null && $employeeId === $managerId) {
+            throw ValidationException::withMessages([
+                'managerId' => ['An employee cannot be assigned as their own supervisor.'],
+            ]);
+        }
+
+        if ($lockForUpdate) {
+            // Lock both endpoints in deterministic ascending ID order to avoid deadlocks
+            $idsToLock = $employeeId !== null ? [$employeeId, $managerId] : [$managerId];
+            sort($idsToLock, SORT_NUMERIC);
+            foreach ($idsToLock as $lockId) {
+                Employee::query()->whereKey($lockId)->lockForUpdate()->first();
+            }
+        }
+
+        $supervisor = $lockForUpdate
+            ? Employee::query()->whereKey($managerId)->lockForUpdate()->first()
+            : $this->employees->findById($managerId);
+        if ($supervisor === null) {
+            throw ValidationException::withMessages([
+                'managerId' => ['The selected supervisor does not exist.'],
+            ]);
+        }
+
+        if ($employeeId === null) {
+            return;
+        }
+
+        $visited = [$employeeId => true];
+        $currentId = $supervisor->manager_id;
+        $depth = 0;
+
+        while ($currentId !== null && $currentId !== '' && is_numeric($currentId) && $depth < 200) {
+            $ancestorId = (int) $currentId;
+            if ($ancestorId === $employeeId) {
+>>>>>>> origin/main
                 throw ValidationException::withMessages([
                     'managerId' => ['An employee cannot be assigned as their own supervisor.'],
                 ]);
             }
 
+<<<<<<< HEAD
             $supervisor = Employee::query()->lockForUpdate()->find($managerId);
             if ($supervisor === null) {
                 throw ValidationException::withMessages([
                     'managerId' => ['The selected supervisor does not exist.'],
                 ]);
+=======
+            if (isset($visited[$ancestorId])) {
+                break;
+            }
+            $visited[$ancestorId] = true;
+
+            $ancestor = $lockForUpdate
+                ? Employee::query()->whereKey($ancestorId)->lockForUpdate()->first()
+                : $this->employees->findById($ancestorId);
+            if ($ancestor === null) {
+                break;
+>>>>>>> origin/main
             }
 
             if ($employeeId === null) {
