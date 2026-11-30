@@ -208,38 +208,16 @@ describe('Payroll Domain & Sidebar Integration', () => {
     }, { timeout: 4000 });
   });
 
-  it('allows inspecting payslip and viewing earnings breakdown', async () => {
-    renderWithAuthRole(<PayrollView />);
-
-    // Switch to Payslips tab
-    const payslipsTab = screen.getByRole('button', { name: /payslips & history/i });
-    fireEvent.click(payslipsTab);
-
-    await waitFor(() => {
-      const inspectButtons = screen.getAllByRole('button', { name: /inspect slip/i });
-      expect(inspectButtons.length).toBeGreaterThan(0);
-      fireEvent.click(inspectButtons[0]);
-    }, { timeout: 4000 });
-
-    // Modal should show payslip breakdown
-    await waitFor(() => {
-      expect(screen.getByText('Citadel People Hub · Official Pay Slip')).toBeDefined();
-      expect(screen.getByText('Gross Earnings')).toBeDefined();
-      expect(screen.getByText('Statutory & Loan Deductions')).toBeDefined();
-      expect(screen.getByText('Net Disbursable Take-Home')).toBeDefined();
-    }, { timeout: 4000 });
-  });
-
-  it('scopes EMPLOYEE role strictly to personal Payslips and Loans tabs without admin tabs', async () => {
+  it('scopes EMPLOYEE role strictly to Loans tab without admin tabs', async () => {
     renderWithAuthRole(<PayrollView />, 'EMPLOYEE', 'emp-3', 'CGCC/003');
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /payslips & history/i })).toBeDefined();
       expect(screen.getByRole('button', { name: /loans & advances/i })).toBeDefined();
     });
 
     expect(screen.queryByRole('button', { name: /pay runs & cycles/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /salary structures/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /payslips & history/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /generate pay run/i })).toBeNull();
   });
 

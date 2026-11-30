@@ -6,7 +6,6 @@ import {
   DollarSign,
   TrendingUp,
   CreditCard,
-  FileText,
   Users,
   ShieldCheck,
   CheckCircle2,
@@ -19,14 +18,12 @@ import {
   FileSpreadsheet,
   Sparkles,
   AlertTriangle,
-  Printer,
   ChevronRight,
   ArrowRight,
   X,
   Building,
   Briefcase,
   HelpCircle,
-  Eye,
   Check,
 } from 'lucide-react';
 import {
@@ -40,7 +37,6 @@ import {
   SalaryTemplate,
   EmployeeSalaryAssignment,
   PayrollRun,
-  PayrollItem,
   EmployeeLoan,
   EmployeeDeduction,
   EmployeeProvidentFund,
@@ -48,7 +44,7 @@ import {
 } from '../../types';
 import { ChevronStepper, StepItem } from '../common/ChevronStepper';
 import { StatusPill } from '../common/StatusPill';
-import { calculatePayrollDraftSummary, resolveEmployeeBankDetails } from '../../utils/hrisHelpers';
+import { calculatePayrollDraftSummary } from '../../utils/hrisHelpers';
 import { getPayrollUiPermissions, type PayrollTabKey } from '../../utils/hrisAuditHelpers';
 
 export const PayrollView: React.FC = () => {
@@ -69,7 +65,6 @@ export const PayrollView: React.FC = () => {
   // Core Data States
   const [loading, setLoading] = useState(true);
   const [runs, setRuns] = useState<PayrollRun[]>([]);
-  const [payslips, setPayslips] = useState<PayrollItem[]>([]);
   const [templates, setTemplates] = useState<SalaryTemplate[]>([]);
   const [assignments, setAssignments] = useState<EmployeeSalaryAssignment[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
@@ -86,7 +81,6 @@ export const PayrollView: React.FC = () => {
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
   const [isLoanModalOpen, setIsLoanModalOpen] = useState(false);
-  const [selectedPayslip, setSelectedPayslip] = useState<PayrollItem | null>(null);
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
   const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
@@ -177,9 +171,8 @@ export const PayrollView: React.FC = () => {
       };
 
       if (payrollPerms.canManagePayroll) {
-        const [rList, pList, tList, aList, lList, dList, pfList, empList] = await Promise.allSettled([
+        const [rList, tList, aList, lList, dList, pfList, empList] = await Promise.allSettled([
           payrollRepository.getPayrollRuns(),
-          payrollRepository.getPayslips(),
           payrollRepository.getSalaryTemplates(),
           payrollRepository.getAssignments(),
           payrollRepository.getLoans(),
@@ -188,12 +181,11 @@ export const PayrollView: React.FC = () => {
           employeeRepository.getAll(),
         ]);
 
-        const failed = [rList, pList, tList, aList, lList, dList, pfList, empList]
+        const failed = [rList, tList, aList, lList, dList, pfList, empList]
           .filter((r) => r.status === 'rejected')
           .map((r) => (r as PromiseRejectedResult).reason?.message || 'Unknown error');
 
         if (rList.status === 'fulfilled') setRuns(toArr(rList.value));
-        if (pList.status === 'fulfilled') setPayslips(toArr(pList.value));
         if (tList.status === 'fulfilled') setTemplates(toArr(tList.value));
         if (aList.status === 'fulfilled') setAssignments(toArr(aList.value));
         if (lList.status === 'fulfilled') setLoans(toArr(lList.value));
@@ -203,26 +195,13 @@ export const PayrollView: React.FC = () => {
         if (failed.length > 0) setDataLoadError(failed.join('; '));
         else setDataLoadError(null);
       } else {
-        const [pList, lList, empList] = await Promise.allSettled([
-          payrollRepository.getPayslips(),
+        const [lList, empList] = await Promise.allSettled([
           payrollRepository.getLoans(),
           employeeRepository.getAll(),
         ]);
         const actorId = String(currentUser.employeeId || currentUser.id || '');
         const staffId = currentUser.staffId;
         const failed: string[] = [];
-        if (pList.status === 'fulfilled') {
-          const allSlips = toArr(pList.value) as PayrollItem[];
-          setPayslips(
-            allSlips.filter(
-              (item) =>
-                String(item.employee_id) === actorId ||
-                (staffId && item.employee?.staff_id === staffId)
-            )
-          );
-        } else {
-          failed.push((pList as PromiseRejectedResult).reason?.message || 'Failed to load payslips');
-        }
         if (lList.status === 'fulfilled') {
           const allLoans = toArr(lList.value) as EmployeeLoan[];
           setLoans(
@@ -282,31 +261,11 @@ export const PayrollView: React.FC = () => {
   };
 
   // Summary KPI Metrics
-  const visiblePayslips = useMemo(() => {
-    if (payslips.length > 0) return payslips;
-    return runs.flatMap((r) => r.items || []);
-  }, [payslips, runs]);
-
   const metrics = useMemo(() => {
-    const totalGrossYtd = payrollPerms.canManagePayroll
-      ? runs.reduce((acc, r) => acc + (Number(r.total_gross ?? r.gross_total) || 0), 0)
-      : visiblePayslips.reduce(
-          (acc, p) =>
-            acc +
-            (Number(
-              p.gross_salary ??
-                Number(p.basic_salary || 0) + Number(p.allowance_total || 0) + Number(p.bonus_total || 0)
-            ) || 0),
-          0
-        );
+    const totalGrossYtd = runs.reduce((acc, r) => acc + (Number(r.total_gross ?? r.gross_total) || 0), 0);
     const latestRun = runs[0];
-    const latestSlip = visiblePayslips[0];
-    const latestNet = payrollPerms.canManagePayroll
-      ? latestRun
-        ? Number(latestRun.total_net ?? latestRun.net_total) || 0
-        : 0
-      : latestSlip
-      ? Number(latestSlip.net_salary ?? latestSlip.net_payable) || 0
+    const latestNet = latestRun
+      ? Number(latestRun.total_net ?? latestRun.net_total) || 0
       : 0;
     const activeLoans = loans.filter((l) => l.status === 'active' || l.status === 'approved');
     const totalLoanRemaining = activeLoans.reduce((acc, l) => acc + (Number(l.remaining_balance) || 0), 0);
@@ -321,7 +280,7 @@ export const PayrollView: React.FC = () => {
       totalLoanRemaining,
       pfReserve,
     };
-  }, [runs, visiblePayslips, templates, assignments, loans, providentFunds, payrollPerms.canManagePayroll]);
+  }, [runs, templates, assignments, loans, providentFunds]);
 
   const wizardSummary = useMemo(
     () =>
@@ -528,18 +487,6 @@ export const PayrollView: React.FC = () => {
       loadData();
     } catch (err: any) {
       showError(`Failed to create loan: ${err?.message || 'Unknown error'}`);
-    }
-  };
-
-  // Handle Mark Payslip Paid
-  const handleMarkPayslipPaid = async (item: PayrollItem) => {
-    try {
-      const updated = await payrollRepository.markPayslipPaid(item.id, 'Direct Bank Transfer');
-      setSelectedPayslip(updated);
-      showNotification(`Payslip for ${item.employee?.name || 'Employee'} marked as PAID.`);
-      loadData();
-    } catch (err: any) {
-      showError(`Could not mark paid: ${err?.message || 'Unknown error'}`);
     }
   };
 
@@ -964,7 +911,6 @@ export const PayrollView: React.FC = () => {
               { key: 'worksheet', label: 'CGCC Worksheet & Template' },
               { key: 'structures', label: 'Salary Structures', count: templates.length },
               { key: 'assignments', label: 'Staff Assignments', count: assignments.length },
-              { key: 'payslips', label: 'Payslips & History', count: visiblePayslips.length },
               { key: 'loans', label: 'Loans & Advances', count: loans.length },
               { key: 'deductions', label: 'Deductions & Provident Fund' },
             ] as Array<{ key: TabKey; label: string; count?: number }>
@@ -1092,17 +1038,6 @@ export const PayrollView: React.FC = () => {
                                 className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-lg text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
                               >
                                 Finalize & Approve
-                              </button>
-                            )}
-                            {run.items && run.items.length > 0 && (
-                              <button
-                                onClick={() => {
-                                  setSelectedPayslip(run.items![0]);
-                                }}
-                                className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors"
-                                title="View Payslips in Run"
-                              >
-                                <Eye className="w-4 h-4" />
                               </button>
                             )}
                           </div>
@@ -1573,131 +1508,6 @@ export const PayrollView: React.FC = () => {
               </table>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* TAB CONTENT 4: PAYSLIPS & DISBURSEMENTS */}
-      {activeTab === 'payslips' && (
-        <div className="space-y-4">
-          {/* Empty state */}
-          {visiblePayslips.length === 0 && !loading && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center">
-              <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto mb-4 text-slate-400">
-                <FileText className="w-6 h-6" />
-              </div>
-              <h3 className="text-sm font-bold text-slate-900 mb-1">No payslips found</h3>
-              <p className="text-xs text-slate-500 mb-4">
-                {payrollPerms.canManagePayroll
-                  ? 'No payslips have been generated yet. Create a pay run to generate payslips.'
-                  : 'No payslips are available for your account yet. Contact HR to generate your payroll.'}
-              </p>
-              {payrollPerms.canManagePayroll && (
-                <button
-                  onClick={() => {
-                    setActiveTab('runs');
-                    setIsPayRunModalOpen(true);
-                  }}
-                  className="px-4 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold rounded-xl transition"
-                >
-                  Generate Pay Run
-                </button>
-              )}
-            </div>
-          )}
-
-          {visiblePayslips.length > 0 && (
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-4">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Itemized Employee Payslips (Settled & Approved Runs)
-                </h3>
-                <span className="text-xs text-slate-500">
-                  Click any payslip to inspect full line-item tax and deduction breakdown.
-                </span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-slate-600">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                    <tr>
-                      <th className="py-3.5 px-4">Staff Member</th>
-                      <th className="py-3.5 px-4">Bank Account</th>
-                      <th className="py-3.5 px-4 text-right">Basic Pay</th>
-                      <th className="py-3.5 px-4 text-right">Allowances</th>
-                      <th className="py-3.5 px-4 text-right">Gross Salary</th>
-                      <th className="py-3.5 px-4 text-right">Deductions</th>
-                      <th className="py-3.5 px-4 text-right">Net Salary</th>
-                      <th className="py-3.5 px-4 text-center">Status</th>
-                      <th className="py-3.5 px-4 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {visiblePayslips.map((item) => {
-                      if (!item) return null;
-                      const bankDetails = resolveEmployeeBankDetails(
-                        item.employee,
-                        employees,
-                        item.employee_id
-                      );
-                      return (
-                      <tr key={String(item.id ?? '')} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3.5 px-4">
-                          <div className="font-bold text-slate-900">
-                            {item.employee?.name || item.employee?.full_name || item.employee_id}
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {item.employee?.staff_id} · {item.employee?.department?.name || item.employee?.department_name || '—'}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className={`font-semibold ${bankDetails.hasBankDetails ? 'text-slate-800' : 'text-slate-400 italic'}`}>
-                            {bankDetails.bankName}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500">
-                            {bankDetails.accountNumber}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-medium text-slate-700">
-                          {formatMoney(Number(item.basic_salary))}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-medium text-emerald-600">
-                          +{formatMoney(Number(item.allowance_total))}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-bold text-slate-900">
-                          {formatMoney(Number(item.gross_salary ?? (Number(item.basic_salary) + Number(item.allowance_total) + Number(item.bonus_total || 0))))}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-medium text-rose-600">
-                          -{formatMoney(Number(item.deduction_total ?? item.total_deduction ?? 0))}
-                        </td>
-                        <td className="py-3.5 px-4 text-right font-black text-emerald-700">
-                          {formatMoney(Number(item.net_salary ?? item.net_payable ?? 0))}
-                        </td>
-                        <td className="py-3.5 px-4 text-center">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
-                              item.payment_status === 'paid'
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {item.payment_status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <button
-                            onClick={() => setSelectedPayslip(item)}
-                            className="px-2.5 py-1 bg-slate-100 hover:bg-[#174EA6] hover:text-white text-slate-700 font-bold rounded-lg text-[11px] transition-colors cursor-pointer"
-                          >
-                            Inspect Slip
-                          </button>
-                        </td>
-                      </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -2423,159 +2233,6 @@ export const PayrollView: React.FC = () => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          MODAL 5: DETAILED PAYSLIP INSPECTION & PRINT DRAWER
-         ========================================================================= */}
-      {selectedPayslip && (
-        <div className="citadel-payslip-print-root fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="citadel-payslip-print-card bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
-                  Citadel People Hub · Official Pay Slip
-                </span>
-                <h2 className="text-base font-bold text-slate-900">
-                  {selectedPayslip.employee?.name || selectedPayslip.employee?.full_name || 'Staff Member'}
-                </h2>
-                <div className="text-xs text-slate-500">
-                  Staff ID: {selectedPayslip.employee?.staff_id || '—'} · {selectedPayslip.employee?.department?.name || selectedPayslip.employee?.department_name || '—'}
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedPayslip(null)}
-                className="no-print text-slate-400 hover:text-slate-700 p-1"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Banking Details */}
-            {(() => {
-              const bankDetails = resolveEmployeeBankDetails(
-                selectedPayslip.employee,
-                employees,
-                selectedPayslip.employee_id
-              );
-              return (
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 flex justify-between text-xs">
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-bold block">Disbursement Bank</span>
-                <span className={`font-bold ${bankDetails.hasBankDetails ? 'text-slate-800' : 'text-slate-400 italic'}`}>
-                  {bankDetails.bankName}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-bold block">Account Number</span>
-                <span className="font-mono font-bold text-slate-800">
-                  {bankDetails.accountNumber}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-slate-400 uppercase font-bold block">Payment Status</span>
-                <span
-                  className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                    selectedPayslip.payment_status === 'paid'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}
-                >
-                  {selectedPayslip.payment_status}
-                </span>
-              </div>
-            </div>
-              );
-            })()}
-
-            {/* Earnings & Deductions Tables */}
-            <div className="grid grid-cols-2 gap-4 text-xs">
-              {/* Earnings */}
-              <div className="space-y-2 border border-slate-200 p-3 rounded-xl">
-                <span className="font-bold text-[#0B1F3A] text-[11px] block border-b border-slate-100 pb-1">
-                  Gross Earnings
-                </span>
-                <div className="flex justify-between text-slate-600">
-                  <span>Basic Base Pay</span>
-                  <span className="font-semibold text-slate-900">
-                    {formatMoney(Number(selectedPayslip.basic_salary))}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Allowances</span>
-                  <span className="font-semibold text-emerald-600">
-                    +{formatMoney(Number(selectedPayslip.allowance_total))}
-                  </span>
-                </div>
-                <div className="flex justify-between font-bold text-slate-900 border-t border-slate-100 pt-1">
-                  <span>Total Gross</span>
-                  <span>{formatMoney(Number(selectedPayslip.gross_salary ?? (Number(selectedPayslip.basic_salary) + Number(selectedPayslip.allowance_total))))}</span>
-                </div>
-              </div>
-
-              {/* Deductions */}
-              <div className="space-y-2 border border-slate-200 p-3 rounded-xl">
-                <span className="font-bold text-rose-700 text-[11px] block border-b border-slate-100 pb-1">
-                  Statutory & Loan Deductions
-                </span>
-                <div className="flex justify-between text-slate-600">
-                  <span>PAYE Tax</span>
-                  <span className="font-semibold text-rose-600">
-                    -{formatMoney(Number(selectedPayslip.tax_amount ?? (selectedPayslip as any).tax_deduction ?? 0))}
-                  </span>
-                </div>
-                <div className="flex justify-between text-slate-600">
-                  <span>Pension / PF (8%)</span>
-                  <span className="font-semibold text-rose-600">
-                    -{formatMoney(Number(selectedPayslip.provident_fund_amount ?? (selectedPayslip as any).provident_fund_deduction ?? 0))}
-                  </span>
-                </div>
-                {(Number(selectedPayslip.loan_repayment_amount ?? (selectedPayslip as any).loan_deduction ?? 0)) > 0 && (
-                  <div className="flex justify-between text-slate-600">
-                    <span>Loan Installment</span>
-                    <span className="font-semibold text-rose-600">
-                      -{formatMoney(Number(selectedPayslip.loan_repayment_amount ?? (selectedPayslip as any).loan_deduction))}
-                    </span>
-                  </div>
-                )}
-                <div className="flex justify-between font-bold text-rose-700 border-t border-slate-100 pt-1">
-                  <span>Total Deductions</span>
-                  <span>-{formatMoney(Number(selectedPayslip.deduction_total ?? (selectedPayslip as any).total_deduction ?? 0))}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Net Salary Highlight */}
-            <div className="p-4 bg-[#0B1F3A] text-white rounded-xl flex items-center justify-between">
-              <div>
-                <span className="text-[10px] text-slate-300 uppercase font-bold tracking-wider block">
-                  Net Disbursable Take-Home
-                </span>
-                <span className="text-xl font-black">{formatMoney(selectedPayslip.net_salary)}</span>
-              </div>
-              <button
-                onClick={() => window.print()}
-                className="no-print px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Printer className="w-4 h-4 text-white" />
-                <span>Print Slip</span>
-              </button>
-            </div>
-
-            {/* Mark as paid button if unpaid (HR/Admin only) */}
-            {payrollPerms.canMarkPayslipPaid && selectedPayslip.payment_status === 'unpaid' && (
-              <div className="no-print flex justify-end pt-2 border-t border-slate-100">
-                <button
-                  onClick={() => handleMarkPayslipPaid(selectedPayslip)}
-                  className="px-4 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold border border-[#174EA6] rounded-xl text-xs flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 transition"
-                >
-                  <CheckCircle2 className="w-4 h-4 text-white" />
-                  <span>Mark as Disbursed & Paid</span>
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}
