@@ -12,7 +12,8 @@ export type LeaveType =
   | 'Paternity Leave'
   | 'Exam Leave'
   | 'Compassionate Leave'
-  | 'Casual Leave';
+  | 'Casual Leave'
+  | (string & {});
 
 export interface LeavePolicyRule {
   leaveType: LeaveType;
@@ -70,6 +71,13 @@ export interface LeaveCategoryRecord {
   name: string;
   code: string;
   is_paid?: boolean;
+  isPaid?: boolean;
+  annualQuota?: number;
+  annual_quota?: number;
+  encashable?: boolean;
+  carryForwardLimit?: number;
+  carry_forward_limit?: number;
+  description?: string | null;
   is_active?: boolean;
   policies?: Array<{
     id: string | number;
@@ -77,6 +85,22 @@ export interface LeaveCategoryRecord {
     days_allowed: number;
     effective_year: number;
   }>;
+}
+
+export interface HolidayRecord {
+  id: string;
+  userId?: string | null;
+  createdBy?: string;
+  title: string;
+  fromDate: string;
+  toDate: string;
+  note?: string;
+  recurring: boolean;
+  region?: string | null;
+  isApproved: boolean;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  createdAt?: string | null;
 }
 
 export interface TeamCalendarLeaveEvent {

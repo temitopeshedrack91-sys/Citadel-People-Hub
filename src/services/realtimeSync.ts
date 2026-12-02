@@ -40,7 +40,11 @@ export type RealtimeTable =
   | 'team_notes'
   | 'timesheets'
   | 'profile_change_requests'
-  | 'employee_lifecycle_events';
+  | 'employee_lifecycle_events'
+  | 'holidays'
+  | 'shifts'
+  | 'overtimes'
+  | 'hrm_settings';
 
 export type RealtimeEventType = 'INSERT' | 'UPDATE' | 'DELETE' | '*';
 

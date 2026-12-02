@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
+use App\Models\HrmSetting;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -277,12 +278,9 @@ class AttendanceController extends Controller
 
                 $deptName = $emp->department?->name ?? '';
                 $entityName = $emp->entity?->name ?? '';
-                $deptLower = strtolower($deptName);
-                $shiftStart = (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance'))
-                    ? '07:00'
-                    : '09:00';
-                [$shiftHour, $shiftMinute] = array_map('intval', explode(':', $shiftStart));
-                $graceCutoff = $clockIn->copy()->setTime($shiftHour, $shiftMinute, 0)->addMinutes(10);
+                [$shiftStart, $graceIn] = $this->resolveShiftSchedule($emp, $deptName);
+                [$shiftHour, $shiftMinute] = array_map('intval', explode(':', substr($shiftStart, 0, 5)));
+                $graceCutoff = $clockIn->copy()->setTime($shiftHour, $shiftMinute, 0)->addMinutes($graceIn);
                 $status = $clockIn->gt($graceCutoff) ? 'Late' : 'Present';
 
                 $existingRecord = AttendanceRecord::query()
@@ -480,19 +478,17 @@ class AttendanceController extends Controller
             );
 
             $clockInTime = now();
-            $deptLower = strtolower((string) ($employee->department()->value('name') ?? ''));
-            $defaultShiftStart = (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance'))
-                ? '07:00'
-                : '09:00';
-            $shiftStart = $defaultShiftStart;
-            [$shiftHour, $shiftMinute] = array_map('intval', explode(':', $shiftStart));
-            $graceCutoff = $clockInTime->copy()->setTime($shiftHour, $shiftMinute, 0)->addMinutes(10);
+            $deptName = (string) ($employee->department()->value('name') ?? '');
+            [$shiftStart, $graceIn] = $this->resolveShiftSchedule($employee, $deptName);
+            $shiftLabel = substr($shiftStart, 0, 5);
+            [$shiftHour, $shiftMinute] = array_map('intval', explode(':', $shiftLabel));
+            $graceCutoff = $clockInTime->copy()->setTime($shiftHour, $shiftMinute, 0)->addMinutes($graceIn);
             $isLate = $clockInTime->gt($graceCutoff);
             $minutesLate = $isLate ? (int) $graceCutoff->diffInMinutes($clockInTime) : 0;
             $status = $isLate ? 'Late' : 'Present';
             $notes = $isLate
-                ? "Clocked in {$minutesLate} min past {$shiftStart} + 10-min grace cutoff (Sheet 8)."
-                : "Within {$shiftStart} + 10-min grace window (Sheet 8).";
+                ? "Clocked in {$minutesLate} min past {$shiftLabel} + {$graceIn}-min grace cutoff."
+                : "Within {$shiftLabel} + {$graceIn}-min grace window.";
 
             $record = AttendanceRecord::create([
                 'employee_id' => $employee->id,
@@ -669,6 +665,27 @@ class AttendanceController extends Controller
         if ($sourceLine !== null) {
             $records[$deviceId]['sourceLines'][] = $sourceLine;
         }
+    }
+
+    /** @return array{0: string, 1: int} */
+    private function resolveShiftSchedule(Employee $employee, string $deptName): array
+    {
+        $employee->loadMissing('shift');
+        if ($employee->shift !== null && $employee->shift->is_active) {
+            return [substr((string) $employee->shift->start_time, 0, 5), (int) $employee->shift->grace_in];
+        }
+
+        $hrmSetting = HrmSetting::query()->latest('id')->first();
+        if ($hrmSetting !== null && ! empty($hrmSetting->checkin)) {
+            return [substr((string) $hrmSetting->checkin, 0, 5), 10];
+        }
+
+        $deptLower = strtolower($deptName);
+        $defaultShiftStart = (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance'))
+            ? '07:00'
+            : '09:00';
+
+        return [$defaultShiftStart, 10];
     }
 
     private function present(AttendanceRecord $record): array

@@ -89,6 +89,8 @@ export interface Employee {
   entityName: string;
   departmentId: string;
   departmentName: string;
+  shiftId?: string | null;
+  shiftName?: string | null;
   jobTitle: string;
   gradeLevel: string; // e.g. L1, L2, Lead, Mgr, Exec
   employmentType: EmploymentType;

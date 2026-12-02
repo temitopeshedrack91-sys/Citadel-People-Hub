@@ -157,6 +157,11 @@ export interface PayrollItem {
   allowance_total: number;
   gross_salary?: number;
   bonus_total?: number;
+  overtime_hours?: number;
+  overtime_amount?: number;
+  attendance_days?: number;
+  work_duration_hours?: number;
+  leave_days?: number;
   loan_deduction?: number;
   other_deduction?: number;
   provident_fund_deduction?: number;
@@ -178,6 +183,23 @@ export interface PayrollItem {
   adjustments?: PayrollAdjustment[];
   created_at?: string;
   updated_at?: string;
+}
+
+export interface PayrollMonthlySummaryRow {
+  employeeId: string;
+  staffId: string;
+  employeeName: string;
+  departmentName?: string;
+  entityName?: string;
+  shiftName?: string | null;
+  basicSalary: number;
+  allowanceTotal: number;
+  overtimeHours: number;
+  overtimeAmount: number;
+  attendanceDays: number;
+  workDurationHours: number;
+  leaveDays: number;
+  estimatedGross: number;
 }
 
 export type LoanStatus = 'pending' | 'approved' | 'active' | 'completed' | 'rejected' | 'pending_supervisor' | 'pending_final';

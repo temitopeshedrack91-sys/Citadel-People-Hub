@@ -61,3 +61,36 @@ export interface CitadelAttendanceSchedule {
   specialRules?: string;
 }
 
+export interface ShiftRecord {
+  id: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+  graceIn: number;
+  graceOut: number;
+  totalHours: number;
+  isActive: boolean;
+  employeesCount?: number;
+}
+
+export interface OvertimeRecord {
+  id: string;
+  employeeId: string;
+  employeeStaffId?: string;
+  employeeName?: string;
+  departmentName?: string;
+  date: string;
+  hours: number;
+  rate: number;
+  amount: number;
+  status: 'pending' | 'approved' | 'rejected';
+  notes?: string | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
+}
+
+export interface HrmSettingRecord {
+  checkin: string;
+  checkout: string;
+}
+

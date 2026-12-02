@@ -19,8 +19,15 @@ import {
   X,
   Search,
 } from 'lucide-react';
-import { AttendanceRecord, Employee, Timesheet } from '../../types';
-import { attendanceRepository, employeeRepository, timesheetRepository } from '../../services';
+import { AttendanceRecord, Employee, HrmSettingRecord, OvertimeRecord, ShiftRecord, Timesheet } from '../../types';
+import {
+  attendanceRepository,
+  employeeRepository,
+  hrmSettingRepository,
+  overtimeRepository,
+  shiftRepository,
+  timesheetRepository,
+} from '../../services';
 import { useLaravelApi } from '../../services/dataService';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -126,7 +133,24 @@ function attendanceRecordToSummary(
 
 export const AttendanceView: React.FC = () => {
   const { currentUser, currentRole } = useAuth();
-  const [activeTab, setActiveTab] = useState<'daily_summary' | 'schedules' | 'timesheets'>('daily_summary');
+  const [activeTab, setActiveTab] = useState<'daily_summary' | 'schedules' | 'overtime' | 'timesheets'>('daily_summary');
+  const [shifts, setShifts] = useState<ShiftRecord[]>([]);
+  const [hrmSetting, setHrmSetting] = useState<HrmSettingRecord>({ checkin: '09:00', checkout: '17:00' });
+  const [shiftModalOpen, setShiftModalOpen] = useState(false);
+  const [editingShiftId, setEditingShiftId] = useState<string | null>(null);
+  const [shiftName, setShiftName] = useState('');
+  const [shiftStartInput, setShiftStartInput] = useState('09:00');
+  const [shiftEndInput, setShiftEndInput] = useState('17:00');
+  const [shiftGraceIn, setShiftGraceIn] = useState(10);
+  const [shiftGraceOut, setShiftGraceOut] = useState(0);
+  const [shiftSaving, setShiftSaving] = useState(false);
+  const [overtimes, setOvertimes] = useState<OvertimeRecord[]>([]);
+  const [otEmployeeId, setOtEmployeeId] = useState('');
+  const [otDate, setOtDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [otHours, setOtHours] = useState(2);
+  const [otRate, setOtRate] = useState(2500);
+  const [otNotes, setOtNotes] = useState('');
+  const [otSaving, setOtSaving] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [timesheets, setTimesheets] = useState<Timesheet[]>([]);
   const [summaries, setSummaries] = useState<DailyAttendanceSummary[]>([]);
@@ -440,6 +464,25 @@ export const AttendanceView: React.FC = () => {
 
         scopedStaffRef.current = scopedStaff;
         setEmployees(scopedStaff);
+        if (!otEmployeeId && scopedStaff.length > 0) {
+          const selfMatch = scopedStaff.find(
+            (e) =>
+              String(e.id) === String(currentUser.employeeId || currentUser.id) ||
+              (currentUser.staffId && e.staffId === currentUser.staffId)
+          );
+          setOtEmployeeId(String((selfMatch || scopedStaff[0]).id));
+        }
+
+        const [shiftRes, hrmRes, otRes] = await Promise.allSettled([
+          shiftRepository.getAll(),
+          hrmSettingRepository.get(),
+          overtimeRepository.getAll(),
+        ]);
+        if (!cancelled && isMountedRef.current) {
+          if (shiftRes.status === 'fulfilled') setShifts(Array.isArray(shiftRes.value) ? shiftRes.value : []);
+          if (hrmRes.status === 'fulfilled' && hrmRes.value) setHrmSetting(hrmRes.value);
+          if (otRes.status === 'fulfilled') setOvertimes(Array.isArray(otRes.value) ? otRes.value : []);
+        }
 
         if (useLaravelApi && canImport && attendanceRepository.getBiometricImportStats) {
           try {
@@ -661,6 +704,20 @@ export const AttendanceView: React.FC = () => {
         >
           <Building className={`w-4 h-4 ${activeTab === 'schedules' ? 'text-white' : 'text-slate-500'}`} />
           <span>Shift Schedules &amp; Policies</span>
+        </button>
+
+        <button
+          role="tab"
+          aria-selected={activeTab === 'overtime'}
+          onClick={() => setActiveTab('overtime')}
+          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 min-h-[40px] shrink-0 cursor-pointer ${
+            activeTab === 'overtime'
+              ? 'bg-[#174EA6] text-white shadow-xs border border-[#174EA6]'
+              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+          }`}
+        >
+          <Clock className={`w-4 h-4 ${activeTab === 'overtime' ? 'text-white' : 'text-slate-500'}`} />
+          <span>Overtime ({overtimes.length})</span>
         </button>
 
         <button
@@ -1147,6 +1204,133 @@ export const AttendanceView: React.FC = () => {
       ) : activeTab === 'schedules' ? (
         /* Sheet 7: Shift Schedules & Grace Period Policies */
         <div className="space-y-4">
+          {/* Live Work Shifts & HRM Defaults (Ported from SalePro) */}
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                  Configured Work Shifts ({shifts.length})
+                </h3>
+                <p className="text-[11px] text-slate-600">
+                  Assign shifts to employees to control late check-in cutoffs and grace minutes. Default org shift: {hrmSetting.checkin} – {hrmSetting.checkout}.
+                </p>
+              </div>
+              {isHrOrAdmin && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs">
+                    <span className="text-slate-500 font-semibold">Default In/Out:</span>
+                    <input
+                      type="time"
+                      value={hrmSetting.checkin}
+                      onChange={(e) => setHrmSetting((prev) => ({ ...prev, checkin: e.target.value }))}
+                      className="border border-slate-200 rounded px-1.5 py-0.5 bg-white text-xs"
+                    />
+                    <input
+                      type="time"
+                      value={hrmSetting.checkout}
+                      onChange={(e) => setHrmSetting((prev) => ({ ...prev, checkout: e.target.value }))}
+                      className="border border-slate-200 rounded px-1.5 py-0.5 bg-white text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const saved = await hrmSettingRepository.save(hrmSetting);
+                          setHrmSetting(saved);
+                          showToast(`Saved default attendance window (${saved.checkin}–${saved.checkout}).`);
+                        } catch (e: any) {
+                          showToast(e?.message || 'Unable to save HRM settings.');
+                        }
+                      }}
+                      className="px-2 py-1 rounded bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Save Default
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="add-shift-btn"
+                    onClick={() => {
+                      setEditingShiftId(null);
+                      setShiftName('');
+                      setShiftStartInput(hrmSetting.checkin || '09:00');
+                      setShiftEndInput(hrmSetting.checkout || '17:00');
+                      setShiftGraceIn(10);
+                      setShiftGraceOut(0);
+                      setShiftModalOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Shift</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {shifts.length > 0 && (
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold">
+                    <tr>
+                      <th className="py-2.5 px-3">Shift Name</th>
+                      <th className="py-2.5 px-3">Start – End</th>
+                      <th className="py-2.5 px-3">Hours</th>
+                      <th className="py-2.5 px-3">Grace In / Out</th>
+                      <th className="py-2.5 px-3">Assigned Staff</th>
+                      {isHrOrAdmin && <th className="py-2.5 px-3 text-right">Actions</th>}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {shifts.map((s) => (
+                      <tr key={s.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-3 font-bold text-slate-900">{s.name}</td>
+                        <td className="py-2.5 px-3 font-mono">{s.startTime} – {s.endTime}</td>
+                        <td className="py-2.5 px-3 font-mono">{s.totalHours}h</td>
+                        <td className="py-2.5 px-3">{s.graceIn}m / {s.graceOut}m</td>
+                        <td className="py-2.5 px-3">{s.employeesCount ?? 0}</td>
+                        {isHrOrAdmin && (
+                          <td className="py-2.5 px-3 text-right space-x-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingShiftId(s.id);
+                                setShiftName(s.name);
+                                setShiftStartInput(s.startTime);
+                                setShiftEndInput(s.endTime);
+                                setShiftGraceIn(s.graceIn);
+                                setShiftGraceOut(s.graceOut);
+                                setShiftModalOpen(true);
+                              }}
+                              className="text-[#174EA6] font-semibold hover:underline cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await shiftRepository.delete(s.id);
+                                  setShifts((prev) => prev.filter((item) => item.id !== s.id));
+                                  showToast(`Deactivated shift "${s.name}".`);
+                                } catch (e: any) {
+                                  showToast(e?.message || 'Unable to delete shift.');
+                                }
+                              }}
+                              className="text-rose-600 font-semibold hover:underline cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
           {/* Institutional Grace Period Highlight Card */}
           <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-3">
             <Info className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" />
@@ -1454,6 +1638,218 @@ export const AttendanceView: React.FC = () => {
                   {shiftEvaluation.biometricCompliant ? 'Biometric Verified' : 'Biometric Policy Warning'}
                 </span>
               </div>
+            </div>
+          </div>
+        </div>
+      ) : activeTab === 'overtime' ? (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Overtime Tracking &amp; Payroll Accrual</h3>
+                <p className="text-xs text-slate-500">
+                  Log overtime hours and hourly rates. Approved overtime automatically accrues into monthly payroll runs.
+                </p>
+              </div>
+              <span className="text-xs font-bold px-3 py-1.5 bg-slate-100 text-slate-800 rounded-xl">
+                {overtimes.length} Record{overtimes.length === 1 ? '' : 's'}
+              </span>
+            </div>
+
+            {normalizeRole(currentRole) !== 'VIEWER' && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!otEmployeeId) return;
+                  setOtSaving(true);
+                  try {
+                    const created = await overtimeRepository.create({
+                      employeeId: otEmployeeId,
+                      date: otDate,
+                      hours: Number(otHours),
+                      rate: Number(otRate),
+                      notes: otNotes.trim() || undefined,
+                    });
+                    setOvertimes((prev) => [created, ...prev]);
+                    setOtNotes('');
+                    showToast(`Logged ${created.hours}h overtime (₦${created.amount.toLocaleString()}).`);
+                  } catch (err: any) {
+                    showToast(err?.message || 'Unable to log overtime.');
+                  } finally {
+                    setOtSaving(false);
+                  }
+                }}
+                className="grid grid-cols-1 sm:grid-cols-6 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs items-end"
+              >
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Employee *</label>
+                  <select
+                    required
+                    value={otEmployeeId}
+                    onChange={(e) => setOtEmployeeId(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.fullName} ({emp.staffId})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={otDate}
+                    onChange={(e) => setOtDate(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Hours *</label>
+                  <input
+                    type="number"
+                    step="0.25"
+                    min="0.25"
+                    max="24"
+                    required
+                    value={otHours}
+                    onChange={(e) => setOtHours(Number(e.target.value))}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Rate (₦/hr) *</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    required
+                    value={otRate}
+                    onChange={(e) => setOtRate(Number(e.target.value))}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <div className="text-[11px] font-bold text-slate-600 mb-1">
+                    Total: ₦{(Number(otHours || 0) * Number(otRate || 0)).toLocaleString()}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={otSaving}
+                    data-testid="submit-overtime-btn"
+                    className="w-full px-3 py-2 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {otSaving ? 'Saving...' : 'Log Overtime'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold">
+                  <tr>
+                    <th className="py-2.5 px-3">Employee</th>
+                    <th className="py-2.5 px-3">Date</th>
+                    <th className="py-2.5 px-3">Hours</th>
+                    <th className="py-2.5 px-3">Rate</th>
+                    <th className="py-2.5 px-3">Amount</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {overtimes.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-500">
+                        No overtime records logged yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    overtimes.map((ot) => {
+                      const isSelf = String(ot.employeeId) === String(currentUser.employeeId || currentUser.id);
+                      const canReview = ot.status === 'pending' && canApproveTimesheets && !isSelf;
+                      return (
+                        <tr key={ot.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 font-semibold text-slate-900">{ot.employeeName || ot.employeeStaffId}</td>
+                          <td className="py-2.5 px-3 font-mono">{ot.date}</td>
+                          <td className="py-2.5 px-3 font-mono">{ot.hours}h</td>
+                          <td className="py-2.5 px-3 font-mono">₦{Number(ot.rate).toLocaleString()}</td>
+                          <td className="py-2.5 px-3 font-bold text-slate-900">₦{Number(ot.amount).toLocaleString()}</td>
+                          <td className="py-2.5 px-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                ot.status === 'approved'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : ot.status === 'rejected'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {ot.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right space-x-2">
+                            {canReview && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const updated = await overtimeRepository.update(ot.id, { status: 'approved' });
+                                      setOvertimes((prev) => prev.map((x) => (x.id === ot.id ? updated : x)));
+                                      showToast('Overtime approved.');
+                                    } catch (err: any) {
+                                      showToast(err?.message || 'Unable to approve overtime.');
+                                    }
+                                  }}
+                                  className="text-emerald-700 font-semibold hover:underline cursor-pointer"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const updated = await overtimeRepository.update(ot.id, { status: 'rejected' });
+                                      setOvertimes((prev) => prev.map((x) => (x.id === ot.id ? updated : x)));
+                                      showToast('Overtime rejected.');
+                                    } catch (err: any) {
+                                      showToast(err?.message || 'Unable to reject overtime.');
+                                    }
+                                  }}
+                                  className="text-rose-600 font-semibold hover:underline cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {(isHrOrAdmin || (isSelf && ot.status === 'pending')) && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await overtimeRepository.delete(ot.id);
+                                    setOvertimes((prev) => prev.filter((x) => x.id !== ot.id));
+                                    showToast('Overtime record deleted.');
+                                  } catch (err: any) {
+                                    showToast(err?.message || 'Unable to delete overtime.');
+                                  }
+                                }}
+                                className="text-slate-500 hover:text-rose-600 font-semibold hover:underline cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -1885,6 +2281,137 @@ export const AttendanceView: React.FC = () => {
                 Submit for Approval
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {shiftModalOpen && isHrOrAdmin && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Manage Shift"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-[#0B1F3A] text-white p-4 flex items-center justify-between">
+              <h3 className="text-sm font-bold">{editingShiftId ? 'Update Work Shift' : 'Create Work Shift'}</h3>
+              <button
+                type="button"
+                onClick={() => setShiftModalOpen(false)}
+                className="text-slate-300 hover:text-white p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setShiftSaving(true);
+                try {
+                  if (editingShiftId) {
+                    const updated = await shiftRepository.update(editingShiftId, {
+                      name: shiftName.trim(),
+                      startTime: shiftStartInput,
+                      endTime: shiftEndInput,
+                      graceIn: Number(shiftGraceIn),
+                      graceOut: Number(shiftGraceOut),
+                    });
+                    setShifts((prev) => prev.map((s) => (s.id === editingShiftId ? updated : s)));
+                    showToast(`Updated shift "${updated.name}".`);
+                  } else {
+                    const created = await shiftRepository.create({
+                      name: shiftName.trim(),
+                      startTime: shiftStartInput,
+                      endTime: shiftEndInput,
+                      graceIn: Number(shiftGraceIn),
+                      graceOut: Number(shiftGraceOut),
+                    });
+                    setShifts((prev) => [...prev, created]);
+                    showToast(`Created shift "${created.name}".`);
+                  }
+                  setShiftModalOpen(false);
+                } catch (err: any) {
+                  showToast(err?.message || 'Unable to save shift.');
+                } finally {
+                  setShiftSaving(false);
+                }
+              }}
+              className="p-4 space-y-3 text-xs"
+            >
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Shift Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={shiftName}
+                  onChange={(e) => setShiftName(e.target.value)}
+                  placeholder="e.g. Morning Broadcast Shift"
+                  className="w-full p-2 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Start Time *</label>
+                  <input
+                    type="time"
+                    required
+                    value={shiftStartInput}
+                    onChange={(e) => setShiftStartInput(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">End Time *</label>
+                  <input
+                    type="time"
+                    required
+                    value={shiftEndInput}
+                    onChange={(e) => setShiftEndInput(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Grace In (min)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={240}
+                    value={shiftGraceIn}
+                    onChange={(e) => setShiftGraceIn(Number(e.target.value))}
+                    className="w-full p-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Grace Out (min)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={240}
+                    value={shiftGraceOut}
+                    onChange={(e) => setShiftGraceOut(Number(e.target.value))}
+                    className="w-full p-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShiftModalOpen(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 text-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={shiftSaving}
+                  className="px-4 py-2 rounded-lg bg-[#174EA6] text-white font-semibold disabled:opacity-50"
+                >
+                  {shiftSaving ? 'Saving...' : 'Save Shift'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

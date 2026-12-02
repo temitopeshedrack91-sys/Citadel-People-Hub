@@ -820,6 +820,12 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                       {employee.managerName || 'Executive / Top-Level (Routes to HR)'}
                     </span>
                   </div>
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                    <span className="text-slate-400 block text-[10px]">Assigned Work Shift</span>
+                    <span className="font-semibold text-slate-900 text-xs mt-0.5 block">
+                      {employee.shiftName || 'Standard Entity Schedule'}
+                    </span>
+                  </div>
                 </div>
               </div>
 

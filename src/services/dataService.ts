@@ -23,10 +23,25 @@ import {
   LaravelTrainingRepository,
   LaravelReportRepository,
   LaravelClaimRepository,
+  LaravelShiftRepository,
+  LaravelOvertimeRepository,
+  LaravelHolidayRepository,
+  LaravelHrmSettingRepository,
 } from './laravelAdapter';
 import { isLaravelApiConfigured } from './laravelClient';
 import { canUseSupabaseDirectAccess, shouldUseLaravelBackend } from '../utils/authMode';
-import { IAttendanceRepository, IAuditRepository, IEmployeeRepository, ILeaveRepository, IOffboardingRepository, ITalentRepository } from './interfaces';
+import {
+  IAttendanceRepository,
+  IAuditRepository,
+  IEmployeeRepository,
+  IHolidayRepository,
+  IHrmSettingRepository,
+  ILeaveRepository,
+  IOffboardingRepository,
+  IOvertimeRepository,
+  IShiftRepository,
+  ITalentRepository,
+} from './interfaces';
 import {
   MockAttendanceRepository,
   MockAuditRepository,
@@ -45,6 +60,10 @@ import {
   MockTrainingRepository,
   MockReportRepository,
   MockClaimRepository,
+  MockShiftRepository,
+  MockOvertimeRepository,
+  MockHolidayRepository,
+  MockHrmSettingRepository,
 } from './mockRepository';
 import {
   SupabaseAttendanceRepository,
@@ -140,5 +159,21 @@ export const claimRepository = useLaravelApi
 export const offboardingRepository: IOffboardingRepository = useLaravelApi
   ? new LaravelOffboardingRepository()
   : new MockOffboardingRepository();
+
+export const shiftRepository: IShiftRepository = useLaravelApi
+  ? new LaravelShiftRepository()
+  : new MockShiftRepository();
+
+export const overtimeRepository: IOvertimeRepository = useLaravelApi
+  ? new LaravelOvertimeRepository()
+  : new MockOvertimeRepository();
+
+export const holidayRepository: IHolidayRepository = useLaravelApi
+  ? new LaravelHolidayRepository()
+  : new MockHolidayRepository();
+
+export const hrmSettingRepository: IHrmSettingRepository = useLaravelApi
+  ? new LaravelHrmSettingRepository()
+  : new MockHrmSettingRepository();
 
 

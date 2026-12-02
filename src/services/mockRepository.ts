@@ -26,6 +26,10 @@ import {
   ITrainingRepository,
   IReportRepository,
   IClaimRepository,
+  IShiftRepository,
+  IOvertimeRepository,
+  IHolidayRepository,
+  IHrmSettingRepository,
   CursorPage,
 } from './interfaces';
 import { findEntityById, matchesEntityId } from '../utils/orgHelpers';
@@ -94,6 +98,11 @@ import {
   AttendancePenaltyRule,
   EmployeeProrationRecord,
   ExcelPreviewResponse,
+  ShiftRecord,
+  OvertimeRecord,
+  HolidayRecord,
+  HrmSettingRecord,
+  PayrollMonthlySummaryRow,
 } from '../types';
 import {
   INITIAL_ENTITIES,
@@ -541,16 +550,72 @@ export class MockLeaveRepository implements ILeaveRepository {
     return this.refreshFromStorage().filter((l) => String(l.employeeId) === String(employeeId));
   }
 
+  private categoriesStore: LeaveCategoryRecord[] = [
+    { id: 1, name: 'Annual Leave', code: 'AL', is_paid: true, encashable: true, annualQuota: 21, carryForwardLimit: 5, is_active: true, policies: [{ id: 1, name: 'Annual', days_allowed: 21, effective_year: 2026 }] },
+    { id: 2, name: 'Sick Leave', code: 'SL', is_paid: true, encashable: true, annualQuota: 10, carryForwardLimit: 0, is_active: true, policies: [{ id: 2, name: 'Sick', days_allowed: 10, effective_year: 2026 }] },
+    { id: 3, name: 'Maternity Leave', code: 'ML', is_paid: true, encashable: true, annualQuota: 90, carryForwardLimit: 0, is_active: true, policies: [{ id: 3, name: 'Maternity', days_allowed: 90, effective_year: 2026 }] },
+    { id: 4, name: 'Paternity Leave', code: 'PL', is_paid: true, encashable: true, annualQuota: 14, carryForwardLimit: 0, is_active: true, policies: [{ id: 4, name: 'Paternity', days_allowed: 14, effective_year: 2026 }] },
+    { id: 5, name: 'Exam Leave', code: 'EXL', is_paid: true, encashable: true, annualQuota: 21, carryForwardLimit: 0, is_active: true, policies: [{ id: 5, name: 'Exam', days_allowed: 21, effective_year: 2026 }] },
+    { id: 6, name: 'Compassionate Leave', code: 'CMPL', is_paid: true, encashable: true, annualQuota: 5, carryForwardLimit: 0, is_active: true, policies: [{ id: 6, name: 'Compassionate', days_allowed: 5, effective_year: 2026 }] },
+  ];
+
   async getCategories(): Promise<LeaveCategoryRecord[]> {
     await sleep();
-    return [
-      { id: 1, name: 'Annual Leave', code: 'AL', is_paid: true, is_active: true, policies: [{ id: 1, name: 'Annual', days_allowed: 21, effective_year: 2026 }] },
-      { id: 2, name: 'Sick Leave', code: 'SL', is_paid: true, is_active: true, policies: [{ id: 2, name: 'Sick', days_allowed: 10, effective_year: 2026 }] },
-      { id: 3, name: 'Maternity Leave', code: 'ML', is_paid: true, is_active: true, policies: [{ id: 3, name: 'Maternity', days_allowed: 90, effective_year: 2026 }] },
-      { id: 4, name: 'Paternity Leave', code: 'PL', is_paid: true, is_active: true, policies: [{ id: 4, name: 'Paternity', days_allowed: 14, effective_year: 2026 }] },
-      { id: 5, name: 'Exam Leave', code: 'EXL', is_paid: true, is_active: true, policies: [{ id: 5, name: 'Exam', days_allowed: 21, effective_year: 2026 }] },
-      { id: 6, name: 'Compassionate Leave', code: 'CMPL', is_paid: true, is_active: true, policies: [{ id: 6, name: 'Compassionate', days_allowed: 5, effective_year: 2026 }] },
-    ];
+    return this.categoriesStore.filter((c) => c.is_active !== false);
+  }
+
+  async createCategory(payload: {
+    name: string;
+    code?: string;
+    annualQuota: number;
+    encashable: boolean;
+    carryForwardLimit: number;
+    description?: string;
+  }): Promise<LeaveCategoryRecord> {
+    await sleep();
+    const created: LeaveCategoryRecord = {
+      id: Date.now(),
+      name: payload.name,
+      code: payload.code || payload.name.slice(0, 4).toUpperCase(),
+      is_paid: payload.encashable,
+      encashable: payload.encashable,
+      annualQuota: payload.annualQuota,
+      carryForwardLimit: payload.carryForwardLimit,
+      description: payload.description || null,
+      is_active: true,
+      policies: [{ id: Date.now(), name: payload.name, days_allowed: payload.annualQuota, effective_year: new Date().getFullYear() }],
+    };
+    this.categoriesStore = [...this.categoriesStore, created];
+    return created;
+  }
+
+  async updateCategory(
+    id: string | number,
+    payload: Partial<{
+      name: string;
+      code: string;
+      annualQuota: number;
+      encashable: boolean;
+      carryForwardLimit: number;
+      description: string;
+    }>
+  ): Promise<LeaveCategoryRecord> {
+    await sleep();
+    const idx = this.categoriesStore.findIndex((c) => String(c.id) === String(id));
+    if (idx === -1) throw new Error('Leave category not found.');
+    const existing = this.categoriesStore[idx];
+    const updated: LeaveCategoryRecord = {
+      ...existing,
+      ...payload,
+      is_paid: payload.encashable ?? existing.is_paid,
+    };
+    this.categoriesStore[idx] = updated;
+    return updated;
+  }
+
+  async deleteCategory(id: string | number): Promise<void> {
+    await sleep();
+    this.categoriesStore = this.categoriesStore.filter((c) => String(c.id) !== String(id));
   }
 
   async getBalances(employeeId?: string): Promise<LeaveBalanceRecord[]> {
@@ -1752,6 +1817,33 @@ export class MockPayrollRepository implements IPayrollRepository {
     providentFunds = [newPf, ...providentFunds];
     saveStorage('provident_funds', providentFunds);
     return newPf;
+  }
+
+  async getMonthlySummary(): Promise<PayrollMonthlySummaryRow[]> {
+    await sleep();
+    return employees
+      .filter((e) => e.status === 'Active')
+      .map((e) => {
+        const assignment = payrollAssignments.find((a) => String(a.employee_id) === String(e.id));
+        const basic = Number(assignment?.basic_salary ?? 300000);
+        const allowances = Number((assignment as any)?.allowance_total ?? 140000);
+        return {
+          employeeId: e.id,
+          staffId: e.staffId,
+          employeeName: e.fullName,
+          departmentName: e.departmentName,
+          entityName: e.entityName,
+          shiftName: e.shiftName ?? 'Standard Office Shift',
+          basicSalary: basic,
+          allowanceTotal: allowances,
+          overtimeHours: 0,
+          overtimeAmount: 0,
+          attendanceDays: 20,
+          workDurationHours: 160,
+          leaveDays: 0,
+          estimatedGross: basic + allowances,
+        };
+      });
   }
 }
 
@@ -3053,6 +3145,177 @@ export class MockOffboardingRepository implements IOffboardingRepository {
     exitRequestsStore[idx] = updated;
     saveStorage('exit_requests', exitRequestsStore);
     return this.enrich(updated);
+  }
+}
+
+export class MockShiftRepository implements IShiftRepository {
+  private store: ShiftRecord[] = [
+    { id: '1', name: 'Standard Office Shift', startTime: '09:00', endTime: '17:00', graceIn: 10, graceOut: 0, totalHours: 8, isActive: true, employeesCount: 8 },
+    { id: '2', name: 'Facilities & Early Operations Shift', startTime: '07:00', endTime: '15:00', graceIn: 10, graceOut: 0, totalHours: 8, isActive: true, employeesCount: 2 },
+  ];
+
+  async getAll(): Promise<ShiftRecord[]> {
+    await sleep();
+    return this.store.filter((s) => s.isActive);
+  }
+
+  async create(payload: Omit<ShiftRecord, 'id' | 'isActive' | 'employeesCount' | 'totalHours'> & { totalHours?: number }): Promise<ShiftRecord> {
+    await sleep();
+    const created: ShiftRecord = {
+      id: String(Date.now()),
+      name: payload.name,
+      startTime: payload.startTime,
+      endTime: payload.endTime,
+      graceIn: payload.graceIn ?? 0,
+      graceOut: payload.graceOut ?? 0,
+      totalHours: payload.totalHours ?? 8,
+      isActive: true,
+      employeesCount: 0,
+    };
+    this.store = [...this.store, created];
+    return created;
+  }
+
+  async update(id: string, payload: Partial<ShiftRecord>): Promise<ShiftRecord> {
+    await sleep();
+    const idx = this.store.findIndex((s) => s.id === id);
+    if (idx === -1) throw new Error('Shift not found');
+    this.store[idx] = { ...this.store[idx], ...payload };
+    return this.store[idx];
+  }
+
+  async delete(id: string): Promise<void> {
+    await sleep();
+    this.store = this.store.filter((s) => s.id !== id);
+  }
+}
+
+export class MockOvertimeRepository implements IOvertimeRepository {
+  private store: OvertimeRecord[] = [];
+
+  async getAll(filter?: { employeeId?: string; status?: string }): Promise<OvertimeRecord[]> {
+    await sleep();
+    return this.store.filter((o) => {
+      if (filter?.employeeId && o.employeeId !== filter.employeeId) return false;
+      if (filter?.status && o.status !== filter.status) return false;
+      return true;
+    });
+  }
+
+  async create(payload: { employeeId: string; date: string; hours: number; rate: number; notes?: string; status?: string }): Promise<OvertimeRecord> {
+    await sleep();
+    const emp = employees.find((e) => String(e.id) === String(payload.employeeId));
+    const created: OvertimeRecord = {
+      id: String(Date.now()),
+      employeeId: payload.employeeId,
+      employeeStaffId: emp?.staffId || '',
+      employeeName: emp?.fullName || 'Staff Member',
+      departmentName: emp?.departmentName || '',
+      date: payload.date,
+      hours: payload.hours,
+      rate: payload.rate,
+      amount: Math.round(payload.hours * payload.rate * 100) / 100,
+      status: (payload.status as any) || 'pending',
+      notes: payload.notes ?? null,
+    };
+    this.store = [created, ...this.store];
+    return created;
+  }
+
+  async update(id: string, payload: Partial<OvertimeRecord>): Promise<OvertimeRecord> {
+    await sleep();
+    const idx = this.store.findIndex((o) => o.id === id);
+    if (idx === -1) throw new Error('Overtime record not found');
+    const merged = { ...this.store[idx], ...payload };
+    merged.amount = Math.round(Number(merged.hours) * Number(merged.rate) * 100) / 100;
+    this.store[idx] = merged;
+    return merged;
+  }
+
+  async delete(id: string): Promise<void> {
+    await sleep();
+    this.store = this.store.filter((o) => o.id !== id);
+  }
+}
+
+export class MockHolidayRepository implements IHolidayRepository {
+  private store: HolidayRecord[] = [
+    {
+      id: '1',
+      title: 'Christmas Day Observance',
+      fromDate: `${new Date().getFullYear()}-12-25`,
+      toDate: `${new Date().getFullYear()}-12-25`,
+      note: 'Statutory public holiday and campus administrative recess.',
+      recurring: true,
+      region: 'All Entities',
+      isApproved: true,
+      createdBy: 'PCCM Admin',
+    },
+    {
+      id: '2',
+      title: 'New Year Statutory Holiday',
+      fromDate: `${new Date().getFullYear() + 1}-01-01`,
+      toDate: `${new Date().getFullYear() + 1}-01-01`,
+      note: 'Campus recess for New Year celebration and spiritual reflection.',
+      recurring: true,
+      region: 'All Entities',
+      isApproved: true,
+      createdBy: 'PCCM Admin',
+    },
+  ];
+
+  async getAll(): Promise<HolidayRecord[]> {
+    await sleep();
+    return [...this.store];
+  }
+
+  async create(payload: { title?: string; fromDate: string; toDate: string; note?: string; recurring?: boolean; region?: string }): Promise<HolidayRecord> {
+    await sleep();
+    const created: HolidayRecord = {
+      id: String(Date.now()),
+      title: payload.title || payload.note || 'Holiday',
+      fromDate: payload.fromDate,
+      toDate: payload.toDate,
+      note: payload.note || '',
+      recurring: Boolean(payload.recurring),
+      region: payload.region || 'All Entities',
+      isApproved: true,
+      createdBy: 'HR Admin',
+    };
+    this.store = [...this.store, created];
+    return created;
+  }
+
+  async update(id: string, payload: Partial<HolidayRecord>): Promise<HolidayRecord> {
+    await sleep();
+    const idx = this.store.findIndex((h) => h.id === id);
+    if (idx === -1) throw new Error('Holiday not found');
+    this.store[idx] = { ...this.store[idx], ...payload };
+    return this.store[idx];
+  }
+
+  async approve(id: string): Promise<HolidayRecord> {
+    return this.update(id, { isApproved: true });
+  }
+
+  async delete(id: string): Promise<void> {
+    await sleep();
+    this.store = this.store.filter((h) => h.id !== id);
+  }
+}
+
+export class MockHrmSettingRepository implements IHrmSettingRepository {
+  private setting: HrmSettingRecord = { checkin: '09:00', checkout: '17:00' };
+
+  async get(): Promise<HrmSettingRecord> {
+    await sleep();
+    return { ...this.setting };
+  }
+
+  async save(payload: HrmSettingRecord): Promise<HrmSettingRecord> {
+    await sleep();
+    this.setting = { ...payload };
+    return { ...this.setting };
   }
 }
 

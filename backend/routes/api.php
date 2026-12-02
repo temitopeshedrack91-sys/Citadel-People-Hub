@@ -8,12 +8,15 @@ use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\GovernanceController;
+use App\Http\Controllers\Api\HolidayController;
+use App\Http\Controllers\Api\HrmSettingController;
 use App\Http\Controllers\Api\IdentityLinkController;
 use App\Http\Controllers\Api\JobTitleController;
 use App\Http\Controllers\Api\LeaveController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OffboardingController;
 use App\Http\Controllers\Api\OrganizationController;
+use App\Http\Controllers\Api\OvertimeController;
 use App\Http\Controllers\Api\PayGradeController;
 use App\Http\Controllers\Api\PayrollController;
 use App\Http\Controllers\Api\PerformanceController;
@@ -21,6 +24,7 @@ use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\RealtimeController;
 use App\Http\Controllers\Api\RecruitmentPipelineController;
 use App\Http\Controllers\Api\ReportController;
+use App\Http\Controllers\Api\ShiftController;
 use App\Http\Controllers\Api\TalentController;
 use App\Http\Controllers\Api\TaskController;
 use App\Http\Controllers\Api\TeamNoteController;
@@ -59,6 +63,14 @@ Route::prefix('v1')->group(function () {
         Route::patch('/leave-requests/{leaveRequest}/status', [LeaveController::class, 'updateStatus'])->middleware('throttle:mutations');
         Route::get('/leave/team-calendar', [LeaveController::class, 'teamCalendar']);
         Route::get('/leave/categories', [LeaveController::class, 'categories']);
+        Route::post('/leave/categories', [LeaveController::class, 'storeCategory'])->middleware('throttle:mutations');
+        Route::patch('/leave/categories/{leaveCategory}', [LeaveController::class, 'updateCategory'])->middleware('throttle:mutations');
+        Route::delete('/leave/categories/{leaveCategory}', [LeaveController::class, 'destroyCategory'])->middleware('throttle:mutations');
+        Route::get('/leave-types', [LeaveController::class, 'categories']);
+        Route::post('/leave-types', [LeaveController::class, 'storeCategory'])->middleware('throttle:mutations');
+        Route::patch('/leave-types/{leaveCategory}', [LeaveController::class, 'updateCategory'])->middleware('throttle:mutations');
+        Route::put('/leave-types/{leaveCategory}', [LeaveController::class, 'updateCategory'])->middleware('throttle:mutations');
+        Route::delete('/leave-types/{leaveCategory}', [LeaveController::class, 'destroyCategory'])->middleware('throttle:mutations');
         Route::get('/leave/balances', [LeaveController::class, 'balances']);
         Route::get('/employees/{employeeId}/leave-balances', [LeaveController::class, 'balances']);
         Route::post('/leave/entitlements', [LeaveController::class, 'storeEntitlement'])->middleware('throttle:mutations');
@@ -72,6 +84,7 @@ Route::prefix('v1')->group(function () {
             Route::post('/assignments', [PayrollController::class, 'assignTemplate'])->middleware('throttle:mutations');
 
             Route::get('/runs', [PayrollController::class, 'runs']);
+            Route::get('/monthly-summary', [PayrollController::class, 'monthlySummary']);
             Route::post('/runs', [PayrollController::class, 'generateRun'])->middleware('throttle:payroll');
             Route::get('/runs/{run}', [PayrollController::class, 'showRun']);
             Route::post('/runs/{run}/finalize', [PayrollController::class, 'finalizeRun'])->middleware('throttle:payroll');
@@ -126,6 +139,31 @@ Route::prefix('v1')->group(function () {
         Route::post('/attendance/biometric-imports', [AttendanceController::class, 'importBiometricPunches'])->middleware('throttle:payroll');
         Route::post('/attendance/clock-in', [AttendanceController::class, 'clockIn'])->middleware('throttle:mutations');
         Route::post('/attendance/{attendanceRecord}/clock-out', [AttendanceController::class, 'clockOut'])->middleware('throttle:mutations');
+
+        // Ported SalePro HR Modules: Shifts, Overtime, Holidays, and HRM Attendance Defaults
+        Route::get('/shifts', [ShiftController::class, 'index']);
+        Route::post('/shifts', [ShiftController::class, 'store'])->middleware('throttle:mutations');
+        Route::patch('/shifts/{shift}', [ShiftController::class, 'update'])->middleware('throttle:mutations');
+        Route::put('/shifts/{shift}', [ShiftController::class, 'update'])->middleware('throttle:mutations');
+        Route::delete('/shifts/{shift}', [ShiftController::class, 'destroy'])->middleware('throttle:mutations');
+
+        Route::get('/overtimes', [OvertimeController::class, 'index']);
+        Route::post('/overtimes', [OvertimeController::class, 'store'])->middleware('throttle:mutations');
+        Route::patch('/overtimes/{overtime}', [OvertimeController::class, 'update'])->middleware('throttle:mutations');
+        Route::put('/overtimes/{overtime}', [OvertimeController::class, 'update'])->middleware('throttle:mutations');
+        Route::delete('/overtimes/{overtime}', [OvertimeController::class, 'destroy'])->middleware('throttle:mutations');
+
+        Route::get('/holidays', [HolidayController::class, 'index']);
+        Route::get('/holidays/calendar/{year}/{month}', [HolidayController::class, 'myHoliday']);
+        Route::post('/holidays', [HolidayController::class, 'store'])->middleware('throttle:mutations');
+        Route::patch('/holidays/{holiday}', [HolidayController::class, 'update'])->middleware('throttle:mutations');
+        Route::put('/holidays/{holiday}', [HolidayController::class, 'update'])->middleware('throttle:mutations');
+        Route::post('/holidays/{holiday}/approve', [HolidayController::class, 'approve'])->middleware('throttle:mutations');
+        Route::delete('/holidays/{holiday}', [HolidayController::class, 'destroy'])->middleware('throttle:mutations');
+
+        Route::get('/hrm-settings', [HrmSettingController::class, 'show']);
+        Route::post('/hrm-settings', [HrmSettingController::class, 'store'])->middleware('throttle:mutations');
+        Route::put('/hrm-settings', [HrmSettingController::class, 'store'])->middleware('throttle:mutations');
 
         Route::get('/documents', [DocumentController::class, 'index']);
         Route::post('/documents', [DocumentController::class, 'store'])->middleware('throttle:mutations');

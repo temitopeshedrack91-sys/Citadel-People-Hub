@@ -17,6 +17,10 @@ import {
   ITrainingRepository,
   IReportRepository,
   IClaimRepository,
+  IShiftRepository,
+  IOvertimeRepository,
+  IHolidayRepository,
+  IHrmSettingRepository,
 } from './interfaces';
 import {
   AttendanceRecord,
@@ -78,6 +82,11 @@ import {
   LeaveReport,
   AttendanceReport,
   RecruitmentReport,
+  ShiftRecord,
+  OvertimeRecord,
+  HolidayRecord,
+  HrmSettingRecord,
+  PayrollMonthlySummaryRow,
 } from '../types';
 import { AttendanceImportSnapshot, BiometricPunch, matchPunchesToStaff, summarizeDailyAttendance } from '../features/attendance-import';
 import { BiometricImportBatchResult } from './interfaces';
@@ -226,6 +235,43 @@ export class LaravelLeaveRepository implements ILeaveRepository {
 
   getCategories(): Promise<LeaveCategoryRecord[]> {
     return requestLaravelData('/leave/categories');
+  }
+
+  createCategory(payload: {
+    name: string;
+    code?: string;
+    annualQuota: number;
+    encashable: boolean;
+    carryForwardLimit: number;
+    description?: string;
+  }): Promise<LeaveCategoryRecord> {
+    return requestLaravelData('/leave/categories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateCategory(
+    id: string | number,
+    payload: Partial<{
+      name: string;
+      code: string;
+      annualQuota: number;
+      encashable: boolean;
+      carryForwardLimit: number;
+      description: string;
+    }>
+  ): Promise<LeaveCategoryRecord> {
+    return requestLaravelData(`/leave/categories/${encodeURIComponent(String(id))}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteCategory(id: string | number): Promise<void> {
+    await requestLaravel(`/leave/categories/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+    });
   }
 
   getBalances(employeeId?: string): Promise<LeaveBalanceRecord[]> {
@@ -965,6 +1011,25 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     });
   }
 
+  async getMonthlySummary(params?: {
+    month?: string;
+    period_start?: string;
+    period_end?: string;
+    employee_id?: string;
+    entity_id?: string;
+    department_id?: string;
+  }): Promise<PayrollMonthlySummaryRow[]> {
+    const query = new URLSearchParams();
+    if (params?.month) query.set('month', params.month);
+    if (params?.period_start) query.set('period_start', params.period_start);
+    if (params?.period_end) query.set('period_end', params.period_end);
+    if (params?.employee_id) query.set('employee_id', params.employee_id);
+    if (params?.entity_id) query.set('entity_id', params.entity_id);
+    if (params?.department_id) query.set('department_id', params.department_id);
+    const res = await requestLaravelData<PayrollMonthlySummaryRow[]>(`/payroll/monthly-summary${query.size ? `?${query}` : ''}`);
+    return extractArray<PayrollMonthlySummaryRow>(res);
+  }
+
   // Excel Payroll Templates
   getExcelTemplates(params?: { active_only?: boolean; entity_id?: string }): Promise<{ data: PayrollExcelTemplate[] }> {
     const queryParams = new URLSearchParams();
@@ -1505,6 +1570,104 @@ export class LaravelOffboardingRepository implements IOffboardingRepository {
     return requestLaravelData(`/offboarding/requests/${encodeURIComponent(id)}/finalize`, {
       method: 'POST',
       body: JSON.stringify(payload ?? {}),
+    });
+  }
+}
+
+export class LaravelShiftRepository implements IShiftRepository {
+  async getAll(includeInactive = false): Promise<ShiftRecord[]> {
+    const qs = includeInactive ? '?includeInactive=1' : '';
+    return requestLaravelData<ShiftRecord[]>(`/shifts${qs}`);
+  }
+
+  create(payload: Omit<ShiftRecord, 'id' | 'isActive' | 'employeesCount' | 'totalHours'> & { totalHours?: number }): Promise<ShiftRecord> {
+    return requestLaravelData('/shifts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  update(id: string, payload: Partial<ShiftRecord>): Promise<ShiftRecord> {
+    return requestLaravelData(`/shifts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async delete(id: string): Promise<void> {
+    await requestLaravel(`/shifts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+}
+
+export class LaravelOvertimeRepository implements IOvertimeRepository {
+  async getAll(filter?: { employeeId?: string; status?: string; month?: string }): Promise<OvertimeRecord[]> {
+    const params = new URLSearchParams();
+    if (filter?.employeeId) params.set('employeeId', filter.employeeId);
+    if (filter?.status) params.set('status', filter.status);
+    if (filter?.month) params.set('month', filter.month);
+    return requestLaravelData<OvertimeRecord[]>(`/overtimes${params.size ? `?${params}` : ''}`);
+  }
+
+  create(payload: { employeeId: string; date: string; hours: number; rate: number; notes?: string; status?: string }): Promise<OvertimeRecord> {
+    return requestLaravelData('/overtimes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  update(id: string, payload: Partial<OvertimeRecord>): Promise<OvertimeRecord> {
+    return requestLaravelData(`/overtimes/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async delete(id: string): Promise<void> {
+    await requestLaravel(`/overtimes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+}
+
+export class LaravelHolidayRepository implements IHolidayRepository {
+  async getAll(filter?: { year?: number; region?: string; approvedOnly?: boolean }): Promise<HolidayRecord[]> {
+    const params = new URLSearchParams();
+    if (filter?.year) params.set('year', String(filter.year));
+    if (filter?.region) params.set('region', filter.region);
+    if (filter?.approvedOnly !== undefined) params.set('approvedOnly', filter.approvedOnly ? '1' : '0');
+    return requestLaravelData<HolidayRecord[]>(`/holidays${params.size ? `?${params}` : ''}`);
+  }
+
+  create(payload: { title?: string; fromDate: string; toDate: string; note?: string; recurring?: boolean; region?: string }): Promise<HolidayRecord> {
+    return requestLaravelData('/holidays', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  update(id: string, payload: Partial<HolidayRecord>): Promise<HolidayRecord> {
+    return requestLaravelData(`/holidays/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  approve(id: string): Promise<HolidayRecord> {
+    return requestLaravelData(`/holidays/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+  }
+
+  async delete(id: string): Promise<void> {
+    await requestLaravel(`/holidays/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+}
+
+export class LaravelHrmSettingRepository implements IHrmSettingRepository {
+  get(): Promise<HrmSettingRecord> {
+    return requestLaravelData<HrmSettingRecord>('/hrm-settings');
+  }
+
+  save(payload: HrmSettingRecord): Promise<HrmSettingRecord> {
+    return requestLaravelData<HrmSettingRecord>('/hrm-settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 }

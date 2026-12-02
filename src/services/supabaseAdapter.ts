@@ -43,6 +43,7 @@ import {
   EmployeeSalaryAssignment,
   PayrollRun,
   PayrollItem,
+  PayrollMonthlySummaryRow,
   EmployeeLoan,
   EmployeeDeduction,
   EmployeeProvidentFund,
@@ -934,6 +935,35 @@ export class SupabasePayrollRepository implements IPayrollRepository {
       return item;
     }
     throw new Error(`Payslip ${id} not found.`);
+  }
+
+  async getMonthlySummary(_params?: {
+    month?: string;
+    period_start?: string;
+    period_end?: string;
+    employee_id?: string;
+    entity_id?: string;
+    department_id?: string;
+  }): Promise<PayrollMonthlySummaryRow[]> {
+    return INITIAL_PAYROLL_ASSIGNMENTS.map((a) => {
+      const basic = Number(a.override_basic_salary ?? a.basic_salary ?? a.salary_template?.basic_salary ?? 0);
+      const allowanceTotal = (a.salary_template?.allowances || []).reduce((acc, row) => acc + Number(row.amount || 0), 0);
+      return {
+        employeeId: String(a.employee_id),
+        staffId: a.employee?.staff_id || '',
+        employeeName: a.employee?.name || String(a.employee_id),
+        departmentName: a.employee?.department_name,
+        shiftName: null,
+        basicSalary: basic,
+        allowanceTotal,
+        overtimeHours: 0,
+        overtimeAmount: 0,
+        attendanceDays: 0,
+        workDurationHours: 0,
+        leaveDays: 0,
+        estimatedGross: basic + allowanceTotal,
+      };
+    });
   }
 
   async getLoans(filter?: { employee_id?: string; status?: string }): Promise<EmployeeLoan[]> {

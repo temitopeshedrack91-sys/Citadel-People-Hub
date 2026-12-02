@@ -2,13 +2,16 @@
 
 namespace App\Services;
 
+use App\Models\AttendanceRecord;
 use App\Models\Bonus;
 use App\Models\Employee;
 use App\Models\EmployeeDeduction;
 use App\Models\EmployeeLoan;
 use App\Models\EmployeeProvidentFund;
 use App\Models\EmployeeSalaryTemplate;
+use App\Models\LeaveRequest;
 use App\Models\LoanInstallment;
+use App\Models\Overtime;
 use App\Models\PayrollItem;
 use App\Models\PayrollItemDeduction;
 use App\Models\PayrollRun;
@@ -479,6 +482,17 @@ class PayrollService
                 ->groupBy('employee_loans.employee_id')
                 ->pluck('total', 'employee_id');
 
+            $overtimeRows = Overtime::query()
+                ->whereIn('employee_id', $employeeIds)
+                ->where('status', 'approved')
+                ->whereBetween('date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+                ->selectRaw('employee_id, COALESCE(SUM(hours), 0) as hours_total, COALESCE(SUM(amount), 0) as amount_total')
+                ->groupBy('employee_id')
+                ->get()
+                ->keyBy('employee_id');
+
+            $attendanceStatsByEmployee = $this->computeAttendanceAndLeaveStats($employeeIds, $periodStart, $periodEnd);
+
             $preloaded = [
                 'defaultTemplate' => $defaultTemplate,
                 'assignments' => $allAssignments,
@@ -486,6 +500,8 @@ class PayrollService
                 'deductions' => $deductionsByEmployee,
                 'bonuses' => $bonusTotalsByEmployee,
                 'loans' => $loanDeductionsByEmployee,
+                'overtimes' => $overtimeRows,
+                'attendanceStats' => $attendanceStatsByEmployee,
             ];
 
             foreach ($employees as $employee) {
@@ -645,6 +661,28 @@ class PayrollService
         $taxPercent = (float) ($assignment->tax_percent ?? 0);
         $taxDeduction = round(($basicSalary * $taxPercent) / 100, 2);
 
+        $overtimeRow = $preloaded['overtimes'][$employee->id] ?? null;
+        if ($overtimeRow !== null) {
+            $overtimeHours = round((float) ($overtimeRow->hours_total ?? 0), 2);
+            $overtimeAmount = round((float) ($overtimeRow->amount_total ?? 0), 2);
+        } else {
+            $otAgg = Overtime::query()
+                ->where('employee_id', $employee->id)
+                ->where('status', 'approved')
+                ->whereBetween('date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+                ->selectRaw('COALESCE(SUM(hours), 0) as hours_total, COALESCE(SUM(amount), 0) as amount_total')
+                ->first();
+            $overtimeHours = round((float) ($otAgg->hours_total ?? 0), 2);
+            $overtimeAmount = round((float) ($otAgg->amount_total ?? 0), 2);
+        }
+
+        $periodStats = $preloaded['attendanceStats'][$employee->id]
+            ?? ($this->computeAttendanceAndLeaveStats([$employee->id], $periodStart, $periodEnd)[$employee->id] ?? [
+                'attendance_days' => 0,
+                'work_duration_hours' => 0.0,
+                'leave_days' => 0,
+            ]);
+
         $item = PayrollItem::query()->create([
             'payroll_run_id' => $run->id,
             'employee_id' => $employee->id,
@@ -652,6 +690,11 @@ class PayrollService
             'basic_salary' => $basicSalary,
             'allowance_total' => $allowanceTotal,
             'bonus_total' => $bonusTotal,
+            'overtime_hours' => $overtimeHours,
+            'overtime_amount' => $overtimeAmount,
+            'attendance_days' => (int) ($periodStats['attendance_days'] ?? 0),
+            'work_duration_hours' => round((float) ($periodStats['work_duration_hours'] ?? 0), 2),
+            'leave_days' => (int) ($periodStats['leave_days'] ?? 0),
             'loan_deduction' => $loanDeduction,
             'provident_fund_deduction' => $pfDeduction,
             'employer_pf_contribution' => $pfEmployer,
@@ -659,7 +702,7 @@ class PayrollService
             'payment_status' => 'pending',
         ]);
 
-        $gross = $basicSalary + $allowanceTotal + $bonusTotal;
+        $gross = $basicSalary + $allowanceTotal + $bonusTotal + $overtimeAmount;
         $preloadedDeductions = array_key_exists('deductions', $preloaded)
             ? ($preloaded['deductions'][$employee->id] ?? collect())
             : null;
@@ -882,12 +925,176 @@ class PayrollService
         return $total;
     }
 
+    /**
+     * Compute monthly attendance days, work hours, approved leave days, and approved overtime summary
+     * for active employees across a pay period (ported from SalePro PayrollController::generateCards).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function getMonthlySummary(
+        CarbonImmutable $periodStart,
+        CarbonImmutable $periodEnd,
+        ?int $employeeId = null,
+        ?string $entityId = null,
+        ?int $departmentId = null
+    ): array {
+        $query = Employee::query()
+            ->where('status', 'Active')
+            ->with(['department:id,name', 'entity:id,name,short_code', 'shift:id,name,start_time,end_time']);
+
+        if ($employeeId !== null) {
+            $query->where('id', $employeeId);
+        }
+        if (! empty($entityId)) {
+            $query->where('entity_id', \App\Models\Entity::normalizeEntityId($entityId) ?? $entityId);
+        }
+        if ($departmentId !== null) {
+            $query->where('department_id', $departmentId);
+        }
+
+        $employees = $query->orderBy('full_name')->get();
+        if ($employees->isEmpty()) {
+            return [];
+        }
+
+        $employeeIds = $employees->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $statsByEmp = $this->computeAttendanceAndLeaveStats($employeeIds, $periodStart, $periodEnd);
+        $overtimesByEmp = Overtime::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->where('status', 'approved')
+            ->whereBetween('date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+            ->selectRaw('employee_id, COALESCE(SUM(hours), 0) as hours_total, COALESCE(SUM(amount), 0) as amount_total')
+            ->groupBy('employee_id')
+            ->get()
+            ->keyBy('employee_id');
+
+        $assignmentsByEmp = EmployeeSalaryTemplate::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->orderByDesc('effective_from')
+            ->get()
+            ->groupBy('employee_id');
+
+        $defaultTemplate = SalaryTemplate::query()->where('is_active', true)->first();
+
+        return $employees->map(function (Employee $emp) use ($statsByEmp, $overtimesByEmp, $assignmentsByEmp, $defaultTemplate, $periodEnd) {
+            $empAssignments = $assignmentsByEmp[$emp->id] ?? collect();
+            $periodEndStr = $periodEnd->toDateString();
+            $assignment = $empAssignments->first(function (EmployeeSalaryTemplate $a) use ($periodEndStr) {
+                $from = $a->effective_from?->toDateString();
+                $to = $a->effective_to?->toDateString();
+
+                return ($from === null || $from <= $periodEndStr) && ($to === null || $to >= $periodEndStr);
+            }) ?? $empAssignments->first();
+
+            $basic = (float) ($assignment?->basic_salary ?? $defaultTemplate?->basic_salary ?? 0);
+            $allowances = (float) (
+                ($assignment?->house_rent ?? $defaultTemplate?->house_rent ?? 0) +
+                ($assignment?->medical_allowance ?? $defaultTemplate?->medical_allowance ?? 0) +
+                ($assignment?->conveyance_allowance ?? $defaultTemplate?->conveyance_allowance ?? 0) +
+                ($assignment?->other_allowance ?? $defaultTemplate?->other_allowance ?? 0)
+            );
+            $ot = $overtimesByEmp[$emp->id] ?? null;
+            $otHours = round((float) ($ot?->hours_total ?? 0), 2);
+            $otAmount = round((float) ($ot?->amount_total ?? 0), 2);
+            $stat = $statsByEmp[$emp->id] ?? ['attendance_days' => 0, 'work_duration_hours' => 0.0, 'leave_days' => 0];
+
+            return [
+                'employeeId' => (string) $emp->id,
+                'staffId' => $emp->staff_id,
+                'employeeName' => $emp->full_name,
+                'departmentName' => $emp->department?->name ?? '',
+                'entityName' => $emp->entity?->name ?? '',
+                'shiftName' => $emp->shift?->name,
+                'basicSalary' => $basic,
+                'allowanceTotal' => $allowances,
+                'overtimeHours' => $otHours,
+                'overtimeAmount' => $otAmount,
+                'attendanceDays' => (int) $stat['attendance_days'],
+                'workDurationHours' => round((float) $stat['work_duration_hours'], 2),
+                'leaveDays' => (int) $stat['leave_days'],
+                'estimatedGross' => round($basic + $allowances + $otAmount, 2),
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * @param  array<int, int>  $employeeIds
+     * @return array<int, array{attendance_days: int, work_duration_hours: float, leave_days: int}>
+     */
+    private function computeAttendanceAndLeaveStats(array $employeeIds, CarbonImmutable $periodStart, CarbonImmutable $periodEnd): array
+    {
+        if ($employeeIds === []) {
+            return [];
+        }
+
+        $startStr = $periodStart->toDateString();
+        $endStr = $periodEnd->toDateString();
+
+        $attendanceRows = AttendanceRecord::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereBetween('date', [$startStr, $endStr])
+            ->get(['employee_id', 'date', 'clock_in_time', 'clock_out_time', 'duration_hours']);
+
+        $datesByEmp = [];
+        $hoursByEmp = [];
+        foreach ($attendanceRows as $row) {
+            $empId = (int) $row->employee_id;
+            $dateStr = $row->date?->format('Y-m-d') ?? '';
+            if ($dateStr !== '') {
+                $datesByEmp[$empId][$dateStr] = true;
+            }
+            if ($row->duration_hours !== null) {
+                $hoursByEmp[$empId] = ($hoursByEmp[$empId] ?? 0.0) + (float) $row->duration_hours;
+            } elseif ($row->clock_in_time !== null && $row->clock_out_time !== null) {
+                $hoursByEmp[$empId] = ($hoursByEmp[$empId] ?? 0.0) + round($row->clock_in_time->diffInSeconds($row->clock_out_time) / 3600, 2);
+            }
+        }
+
+        $leaves = LeaveRequest::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->where('status', 'Approved')
+            ->where(function ($q) use ($startStr, $endStr) {
+                $q->whereBetween('start_date', [$startStr, $endStr])
+                    ->orWhereBetween('end_date', [$startStr, $endStr])
+                    ->orWhere(function ($q2) use ($startStr, $endStr) {
+                        $q2->where('start_date', '<', $startStr)
+                            ->where('end_date', '>', $endStr);
+                    });
+            })
+            ->get(['employee_id', 'start_date', 'end_date']);
+
+        $leaveDatesByEmp = [];
+        foreach ($leaves as $leave) {
+            $empId = (int) $leave->employee_id;
+            $cur = $leave->start_date->greaterThan($periodStart) ? CarbonImmutable::parse($leave->start_date) : $periodStart;
+            $end = $leave->end_date->lessThan($periodEnd) ? CarbonImmutable::parse($leave->end_date) : $periodEnd;
+            while ($cur->lte($end)) {
+                $dStr = $cur->toDateString();
+                if (! isset($datesByEmp[$empId][$dStr])) {
+                    $leaveDatesByEmp[$empId][$dStr] = true;
+                }
+                $cur = $cur->addDay();
+            }
+        }
+
+        $result = [];
+        foreach ($employeeIds as $id) {
+            $result[$id] = [
+                'attendance_days' => isset($datesByEmp[$id]) ? count($datesByEmp[$id]) : 0,
+                'work_duration_hours' => round((float) ($hoursByEmp[$id] ?? 0.0), 2),
+                'leave_days' => isset($leaveDatesByEmp[$id]) ? count($leaveDatesByEmp[$id]) : 0,
+            ];
+        }
+
+        return $result;
+    }
+
     private function refreshRunTotals(PayrollRun $run): void
     {
         $run->update([
             'gross_total' => PayrollItem::query()
                 ->where('payroll_run_id', $run->id)
-                ->selectRaw('COALESCE(SUM(basic_salary + allowance_total + bonus_total), 0) as total')
+                ->selectRaw('COALESCE(SUM(basic_salary + allowance_total + bonus_total + overtime_amount), 0) as total')
                 ->value('total'),
             'deduction_total' => $run->items()->sum('total_deduction'),
             'net_total' => $run->items()->sum('net_payable'),

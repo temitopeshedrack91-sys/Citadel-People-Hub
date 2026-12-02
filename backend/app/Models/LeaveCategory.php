@@ -11,6 +11,9 @@ class LeaveCategory extends Model
         'name',
         'code',
         'is_paid',
+        'annual_quota',
+        'encashable',
+        'carry_forward_limit',
         'description',
         'is_active',
     ];
@@ -19,6 +22,9 @@ class LeaveCategory extends Model
     {
         return [
             'is_paid' => 'boolean',
+            'annual_quota' => 'integer',
+            'encashable' => 'boolean',
+            'carry_forward_limit' => 'integer',
             'is_active' => 'boolean',
         ];
     }

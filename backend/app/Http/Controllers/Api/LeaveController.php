@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\EmployeeLeaveBalance;
 use App\Models\LeaveCategory;
+use App\Models\LeavePolicy;
 use App\Models\LeaveRequest as LeaveRecord;
 use App\Repositories\EmployeeRepository;
 use App\Repositories\LeaveRepository;
@@ -134,13 +135,18 @@ class LeaveController extends Controller
             ]);
         }
 
+        $allowedTypes = array_values(array_unique(array_merge(
+            ['Annual Leave', 'Sick Leave', 'Maternity Leave', 'Paternity Leave', 'Exam Leave', 'Compassionate Leave', 'Casual Leave'],
+            LeaveCategory::query()->where('is_active', true)->pluck('name')->all()
+        )));
+
         $data = $request->validate([
             'employeeId' => ['required', 'exists:employees,id'],
             'employeeStaffId' => ['sometimes', 'string', 'max:50'],
             'employeeName' => ['sometimes', 'string', 'max:180'],
             'entityName' => ['sometimes', 'string', 'max:180'],
             'departmentName' => ['sometimes', 'string', 'max:180'],
-            'leaveType' => ['required', Rule::in(['Annual Leave', 'Sick Leave', 'Maternity Leave', 'Paternity Leave', 'Exam Leave', 'Compassionate Leave', 'Casual Leave'])],
+            'leaveType' => ['required', Rule::in($allowedTypes)],
             'startDate' => ['required', 'date_format:Y-m-d'],
             'endDate' => ['required', 'date_format:Y-m-d', 'after_or_equal:startDate'],
             'totalDays' => ['sometimes', 'integer', 'min:1', 'max:366'],
@@ -280,9 +286,146 @@ class LeaveController extends Controller
         $categories = LeaveCategory::query()
             ->where('is_active', true)
             ->with(['policies' => fn ($q) => $q->where('is_active', true)])
-            ->get();
+            ->orderBy('name')
+            ->get()
+            ->map(fn (LeaveCategory $cat) => $this->presentCategory($cat));
 
         return response()->json(['data' => $categories]);
+    }
+
+    public function storeCategory(Request $request): JsonResponse
+    {
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR or Admin can create leave types.');
+
+        $input = $this->normalizeCategoryInput($request);
+        $request->replace($input);
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:120', Rule::unique('leave_categories', 'name')->where(fn ($q) => $q->where('is_active', true))],
+            'code' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'annual_quota' => ['required', 'integer', 'min:0', 'max:366'],
+            'encashable' => ['required', 'boolean'],
+            'carry_forward_limit' => ['required', 'integer', 'min:0', 'max:366'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:500'],
+        ]);
+
+        $category = DB::transaction(function () use ($request, $data): LeaveCategory {
+            $code = trim((string) ($data['code'] ?? ''));
+            if ($code === '') {
+                $words = preg_split('/\s+/', strtoupper(trim($data['name']))) ?: [];
+                $code = substr(implode('', array_map(fn ($w) => substr($w, 0, 1), $words)) ?: 'LV', 0, 10);
+            }
+
+            $category = LeaveCategory::query()->where('name', trim($data['name']))->first();
+            if ($category) {
+                $category->update([
+                    'code' => $code,
+                    'is_paid' => (bool) $data['encashable'],
+                    'annual_quota' => (int) $data['annual_quota'],
+                    'encashable' => (bool) $data['encashable'],
+                    'carry_forward_limit' => (int) $data['carry_forward_limit'],
+                    'description' => $data['description'] ?? $category->description,
+                    'is_active' => true,
+                ]);
+            } else {
+                $category = LeaveCategory::create([
+                    'name' => trim($data['name']),
+                    'code' => $code,
+                    'is_paid' => (bool) $data['encashable'],
+                    'annual_quota' => (int) $data['annual_quota'],
+                    'encashable' => (bool) $data['encashable'],
+                    'carry_forward_limit' => (int) $data['carry_forward_limit'],
+                    'description' => $data['description'] ?? null,
+                    'is_active' => true,
+                ]);
+            }
+
+            $year = (int) date('Y');
+            LeavePolicy::updateOrCreate(
+                ['leave_category_id' => $category->id, 'effective_year' => $year],
+                [
+                    'name' => "Standard {$category->name} {$year}",
+                    'days_allowed' => (int) $data['annual_quota'],
+                    'carry_forward_days' => (int) $data['carry_forward_limit'],
+                    'is_active' => true,
+                ]
+            );
+
+            AuditLogger::record($request, 'Leave Management', 'Created leave type', (string) $category->id, $category->name, null, "Quota {$data['annual_quota']}d");
+            RealtimeEventService::publish('leave_categories', 'INSERT', $category->id, ['name' => $category->name], (int) $request->user()->id);
+
+            return $category->load(['policies' => fn ($q) => $q->where('is_active', true)]);
+        });
+
+        return response()->json(['data' => $this->presentCategory($category)], 201);
+    }
+
+    public function updateCategory(Request $request, LeaveCategory $leaveCategory): JsonResponse
+    {
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR or Admin can update leave types.');
+
+        $input = $this->normalizeCategoryInput($request);
+        $request->replace($input);
+
+        $data = $request->validate([
+            'name' => ['sometimes', 'string', 'max:120', Rule::unique('leave_categories', 'name')->ignore($leaveCategory->id)->where(fn ($q) => $q->where('is_active', true))],
+            'code' => ['sometimes', 'nullable', 'string', 'max:20'],
+            'annual_quota' => ['sometimes', 'integer', 'min:0', 'max:366'],
+            'encashable' => ['sometimes', 'boolean'],
+            'carry_forward_limit' => ['sometimes', 'integer', 'min:0', 'max:366'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:500'],
+        ]);
+
+        $updated = DB::transaction(function () use ($request, $leaveCategory, $data): LeaveCategory {
+            $locked = LeaveCategory::query()->lockForUpdate()->findOrFail($leaveCategory->id);
+            $encashable = array_key_exists('encashable', $data) ? (bool) $data['encashable'] : (bool) ($locked->encashable ?? $locked->is_paid);
+            $quota = array_key_exists('annual_quota', $data) ? (int) $data['annual_quota'] : (int) $locked->annual_quota;
+            $carry = array_key_exists('carry_forward_limit', $data) ? (int) $data['carry_forward_limit'] : (int) $locked->carry_forward_limit;
+
+            $locked->update([
+                'name' => isset($data['name']) ? trim($data['name']) : $locked->name,
+                'code' => array_key_exists('code', $data) && $data['code'] !== null ? trim($data['code']) : $locked->code,
+                'is_paid' => $encashable,
+                'annual_quota' => $quota,
+                'encashable' => $encashable,
+                'carry_forward_limit' => $carry,
+                'description' => array_key_exists('description', $data) ? $data['description'] : $locked->description,
+            ]);
+
+            $year = (int) date('Y');
+            LeavePolicy::updateOrCreate(
+                ['leave_category_id' => $locked->id, 'effective_year' => $year],
+                [
+                    'name' => "Standard {$locked->name} {$year}",
+                    'days_allowed' => $quota,
+                    'carry_forward_days' => $carry,
+                    'is_active' => true,
+                ]
+            );
+
+            AuditLogger::record($request, 'Leave Management', 'Updated leave type', (string) $locked->id, $locked->name);
+            RealtimeEventService::publish('leave_categories', 'UPDATE', $locked->id, ['name' => $locked->name], (int) $request->user()->id);
+
+            return $locked->load(['policies' => fn ($q) => $q->where('is_active', true)]);
+        });
+
+        return response()->json(['data' => $this->presentCategory($updated)]);
+    }
+
+    public function destroyCategory(Request $request, LeaveCategory $leaveCategory): JsonResponse
+    {
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR or Admin can delete leave types.');
+
+        DB::transaction(function () use ($request, $leaveCategory): void {
+            $locked = LeaveCategory::query()->lockForUpdate()->findOrFail($leaveCategory->id);
+            $locked->update(['is_active' => false]);
+            LeavePolicy::query()->where('leave_category_id', $locked->id)->update(['is_active' => false]);
+
+            AuditLogger::record($request, 'Leave Management', 'Deactivated leave type', (string) $locked->id, $locked->name);
+            RealtimeEventService::publish('leave_categories', 'DELETE', $locked->id, ['name' => $locked->name], (int) $request->user()->id);
+        });
+
+        return response()->json(['message' => 'Leave type deleted successfully.']);
     }
 
     /**
@@ -321,6 +464,45 @@ class LeaveController extends Controller
         $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($request->user());
         $allowed = $allowedIds === null || in_array((int) $employee->id, $allowedIds, true);
         abort_unless($allowed, 403, 'You are not authorized to access this employee record.');
+    }
+
+    private function normalizeCategoryInput(Request $request): array
+    {
+        $input = $request->all();
+        if (array_key_exists('annualQuota', $input) && ! array_key_exists('annual_quota', $input)) {
+            $input['annual_quota'] = $input['annualQuota'];
+        }
+        if (array_key_exists('carryForwardLimit', $input) && ! array_key_exists('carry_forward_limit', $input)) {
+            $input['carry_forward_limit'] = $input['carryForwardLimit'];
+        }
+        if (array_key_exists('isPaid', $input) && ! array_key_exists('encashable', $input)) {
+            $input['encashable'] = $input['isPaid'];
+        }
+
+        return $input;
+    }
+
+    private function presentCategory(LeaveCategory $category): array
+    {
+        $activePolicy = $category->policies->first();
+        $annualQuota = (int) ($category->annual_quota ?: ($activePolicy?->days_allowed ?? 0));
+        $carryForward = (int) ($category->carry_forward_limit ?: ($activePolicy?->carry_forward_days ?? 0));
+
+        return [
+            'id' => $category->id,
+            'name' => $category->name,
+            'code' => $category->code,
+            'is_paid' => (bool) $category->is_paid,
+            'isPaid' => (bool) $category->is_paid,
+            'annualQuota' => $annualQuota,
+            'annual_quota' => $annualQuota,
+            'encashable' => (bool) ($category->encashable ?? $category->is_paid),
+            'carryForwardLimit' => $carryForward,
+            'carry_forward_limit' => $carryForward,
+            'description' => $category->description,
+            'is_active' => (bool) $category->is_active,
+            'policies' => $category->policies,
+        ];
     }
 
     private function present(LeaveRecord $record): array

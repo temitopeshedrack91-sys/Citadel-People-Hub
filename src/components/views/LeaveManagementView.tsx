@@ -111,6 +111,14 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   const [actionError, setActionError] = useState<string | null>(null);
   const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [showLeaveTypeModal, setShowLeaveTypeModal] = useState(false);
+  const [ltEditingId, setLtEditingId] = useState<string | number | null>(null);
+  const [ltName, setLtName] = useState('');
+  const [ltAnnualQuota, setLtAnnualQuota] = useState(15);
+  const [ltEncashable, setLtEncashable] = useState(true);
+  const [ltCarryForward, setLtCarryForward] = useState(5);
+  const [ltError, setLtError] = useState<string | null>(null);
+  const [ltSaving, setLtSaving] = useState(false);
 
   // Form state
   const defaultLeaveDates = useMemo(() => getDefaultLeaveDateRange(), []);
@@ -634,6 +642,52 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
       setActionError(err?.message || 'Unable to cancel leave request.');
     } finally {
       setProcessingId(null);
+    }
+  };
+
+  const handleSaveLeaveType = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ltName.trim()) return;
+    setLtError(null);
+    setLtSaving(true);
+    try {
+      if (ltEditingId !== null && leaveRepository.updateCategory) {
+        await leaveRepository.updateCategory(ltEditingId, {
+          name: ltName.trim(),
+          annualQuota: Number(ltAnnualQuota),
+          encashable: ltEncashable,
+          carryForwardLimit: Number(ltCarryForward),
+        });
+        showToast(`Updated leave type "${ltName.trim()}".`);
+      } else if (leaveRepository.createCategory) {
+        await leaveRepository.createCategory({
+          name: ltName.trim(),
+          annualQuota: Number(ltAnnualQuota),
+          encashable: ltEncashable,
+          carryForwardLimit: Number(ltCarryForward),
+        });
+        showToast(`Added leave type "${ltName.trim()}".`);
+      }
+      setLtEditingId(null);
+      setLtName('');
+      setLtAnnualQuota(15);
+      setLtEncashable(true);
+      setLtCarryForward(5);
+      await loadData();
+    } catch (err: any) {
+      setLtError(err?.message || 'Unable to save leave type.');
+    } finally {
+      setLtSaving(false);
+    }
+  };
+
+  const handleDeleteLeaveType = async (id: string | number, name: string) => {
+    try {
+      await leaveRepository.deleteCategory?.(id);
+      await loadData();
+      showToast(`Deleted leave type "${name}".`);
+    } catch (err: any) {
+      setLtError(err?.message || 'Unable to delete leave type.');
     }
   };
 
@@ -1187,6 +1241,22 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
               subtext={`${gaugeRemaining} of ${gaugeTotal} days`}
               type="semicircle"
             />
+            {isHrOrAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLtError(null);
+                  setLtEditingId(null);
+                  setLtName('');
+                  setShowLeaveTypeModal(true);
+                }}
+                data-testid="manage-leave-types-btn"
+                className="px-3.5 py-2.5 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold flex items-center gap-1.5 shadow-2xs transition min-h-[40px] cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#174EA6]" />
+                <span>Leave Types ({categories.length})</span>
+              </button>
+            )}
             {currentRole !== 'VIEWER' && (
               <button
                 onClick={() => {
@@ -1562,6 +1632,136 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {showLeaveTypeModal && isHrOrAdmin && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Manage Leave Types"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
+          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-[#0B1F3A] text-white p-4 flex items-center justify-between shrink-0">
+              <h3 className="text-sm font-bold">Leave Types &amp; Annual Quotas</h3>
+              <button
+                type="button"
+                onClick={() => setShowLeaveTypeModal(false)}
+                className="text-slate-300 hover:text-white p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4 overflow-y-auto text-xs">
+              {ltError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-medium">
+                  {ltError}
+                </div>
+              )}
+
+              <form onSubmit={handleSaveLeaveType} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200 items-end">
+                <div className="sm:col-span-2">
+                  <label className="block font-semibold text-slate-700 mb-1">Leave Type Name *</label>
+                  <input
+                    type="text"
+                    required
+                    value={ltName}
+                    onChange={(e) => setLtName(e.target.value)}
+                    placeholder="e.g. Study Leave"
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Annual Quota</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={366}
+                    required
+                    value={ltAnnualQuota}
+                    onChange={(e) => setLtAnnualQuota(Number(e.target.value))}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Carry Forward</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={366}
+                    required
+                    value={ltCarryForward}
+                    onChange={(e) => setLtCarryForward(Number(e.target.value))}
+                    className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ltEncashable}
+                      onChange={(e) => setLtEncashable(e.target.checked)}
+                    />
+                    <span>Paid / Encashable</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={ltSaving}
+                    className="px-3 py-2 rounded-lg bg-[#174EA6] text-white font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {ltSaving ? 'Saving...' : ltEditingId !== null ? 'Update' : 'Add Type'}
+                  </button>
+                </div>
+              </form>
+
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold">
+                    <tr>
+                      <th className="py-2.5 px-3">Name</th>
+                      <th className="py-2.5 px-3">Annual Quota</th>
+                      <th className="py-2.5 px-3">Paid / Encashable</th>
+                      <th className="py-2.5 px-3">Carry Forward</th>
+                      <th className="py-2.5 px-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {categories.map((cat) => (
+                      <tr key={String(cat.id)}>
+                        <td className="py-2.5 px-3 font-semibold text-slate-900">{cat.name}</td>
+                        <td className="py-2.5 px-3 font-mono">{cat.annualQuota ?? cat.annual_quota ?? cat.policies?.[0]?.days_allowed ?? 0} days</td>
+                        <td className="py-2.5 px-3">{(cat.encashable ?? cat.is_paid) ? 'Yes' : 'No'}</td>
+                        <td className="py-2.5 px-3 font-mono">{cat.carryForwardLimit ?? cat.carry_forward_limit ?? 0} days</td>
+                        <td className="py-2.5 px-3 text-right space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLtEditingId(cat.id);
+                              setLtName(cat.name);
+                              setLtAnnualQuota(Number(cat.annualQuota ?? cat.annual_quota ?? cat.policies?.[0]?.days_allowed ?? 0));
+                              setLtEncashable(Boolean(cat.encashable ?? cat.is_paid));
+                              setLtCarryForward(Number(cat.carryForwardLimit ?? cat.carry_forward_limit ?? 0));
+                            }}
+                            className="text-[#174EA6] font-semibold hover:underline cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteLeaveType(cat.id, cat.name)}
+                            className="text-rose-600 font-semibold hover:underline cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
       )}

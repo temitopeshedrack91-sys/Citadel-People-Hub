@@ -26,6 +26,9 @@
   },
   "exclude": [
     "node_modules",
+    "dist",
+    "backend",
+    "salepro",
     "utils",
     "src/utils/supabase/middleware.ts",
     "src/utils/supabase/server.ts"

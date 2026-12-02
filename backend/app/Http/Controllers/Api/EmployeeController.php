@@ -43,7 +43,7 @@ class EmployeeController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = $this->scopedQuery($request->user())
-            ->with(['entity', 'department', 'supervisor'])
+            ->with(['entity', 'department', 'supervisor', 'shift'])
             ->withCount('directReports');
 
         $entityFilter = $request->filled('entityId')
@@ -76,7 +76,7 @@ class EmployeeController extends Controller
     {
         abort_unless($this->scopedQuery($request->user())->whereKey($employee->id)->exists(), 404);
 
-        $employee->load(['entity', 'department', 'supervisor'])->loadCount('directReports');
+        $employee->load(['entity', 'department', 'supervisor', 'shift'])->loadCount('directReports');
 
         return response()->json(['data' => $this->present($employee, $request)]);
     }
@@ -132,7 +132,7 @@ class EmployeeController extends Controller
             return $employee;
         });
 
-        $employee->load(['entity', 'department', 'supervisor'])->loadCount('directReports');
+        $employee->load(['entity', 'department', 'supervisor', 'shift'])->loadCount('directReports');
 
         return response()->json(['data' => $this->present($employee, $request)], 201);
     }
@@ -355,6 +355,9 @@ class EmployeeController extends Controller
         if (array_key_exists('managerId', $input) && ($input['managerId'] === '' || $input['managerId'] === 'none')) {
             $input['managerId'] = null;
         }
+        if (array_key_exists('shiftId', $input) && ($input['shiftId'] === '' || $input['shiftId'] === 'none')) {
+            $input['shiftId'] = null;
+        }
         $request->replace($input);
 
         $required = $employee ? 'sometimes' : 'required';
@@ -390,6 +393,7 @@ class EmployeeController extends Controller
             'nextOfKin' => ['nullable', 'array'],
             'entityId' => [$required, 'string', 'exists:entities,id'],
             'departmentId' => [$required, 'exists:departments,id'],
+            'shiftId' => ['nullable', 'integer', 'exists:shifts,id'],
             'jobTitle' => [$required, 'string', 'max:180'],
             'gradeLevel' => ['nullable', 'string', 'max:80'],
             'employmentType' => ['nullable', 'string', 'max:50'],
@@ -436,7 +440,7 @@ class EmployeeController extends Controller
             'staffId' => 'staff_id', 'biometricDeviceId' => 'biometric_device_id', 'fullName' => 'full_name', 'firstName' => 'first_name',
             'lastName' => 'last_name', 'profilePhoto' => 'profile_photo', 'dateOfBirth' => 'date_of_birth',
             'emergencyContact' => 'emergency_contact', 'nextOfKin' => 'next_of_kin', 'entityId' => 'entity_id',
-            'departmentId' => 'department_id', 'jobTitle' => 'job_title', 'gradeLevel' => 'grade_level',
+            'departmentId' => 'department_id', 'shiftId' => 'shift_id', 'jobTitle' => 'job_title', 'gradeLevel' => 'grade_level',
             'employmentType' => 'employment_type', 'employmentDate' => 'employment_date',
             'confirmationDate' => 'confirmation_date', 'managerId' => 'manager_id', 'managerName' => 'manager_name',
             'contractStatus' => 'contract_status', 'yearsOfService' => 'years_of_service',
@@ -475,7 +479,7 @@ class EmployeeController extends Controller
 
     private function present(Employee $employee, Request $request): array
     {
-        $employee->loadMissing(['entity', 'department', 'supervisor']);
+        $employee->loadMissing(['entity', 'department', 'supervisor', 'shift']);
         $supervisorName = $employee->supervisor?->full_name ?? $employee->manager_name;
         $data = [
             'id' => $employee->id,
@@ -494,6 +498,8 @@ class EmployeeController extends Controller
             'entityName' => $employee->entity?->name,
             'departmentId' => $employee->department_id ? (string) $employee->department_id : null,
             'departmentName' => $employee->department?->name,
+            'shiftId' => $employee->shift_id ? (string) $employee->shift_id : null,
+            'shiftName' => $employee->shift?->name,
             'jobTitle' => $employee->job_title,
             'gradeLevel' => $employee->grade_level,
             'employmentType' => $employee->employment_type,

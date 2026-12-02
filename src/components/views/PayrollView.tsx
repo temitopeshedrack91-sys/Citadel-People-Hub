@@ -25,6 +25,8 @@ import {
   Briefcase,
   HelpCircle,
   Check,
+  Eye,
+  RefreshCw,
 } from 'lucide-react';
 import {
   payrollRepository,
@@ -37,6 +39,8 @@ import {
   SalaryTemplate,
   EmployeeSalaryAssignment,
   PayrollRun,
+  PayrollItem,
+  PayrollMonthlySummaryRow,
   EmployeeLoan,
   EmployeeDeduction,
   EmployeeProvidentFund,
@@ -52,15 +56,21 @@ export const PayrollView: React.FC = () => {
 
   const payrollPerms = useMemo(() => getPayrollUiPermissions(currentUser), [currentUser]);
 
-  // Active Tab
+  // Active Tab (self-service lands on Loans tab directly since Payslips tab is omitted from navigation)
   type TabKey = PayrollTabKey;
-  const [activeTab, setActiveTab] = useState<TabKey>(() => payrollPerms.defaultTab);
+  const effectiveDefaultTab: TabKey = payrollPerms.canManagePayroll ? 'runs' : 'loans';
+  const renderedTabs = useMemo<TabKey[]>(
+    () =>
+      payrollPerms.canManagePayroll
+        ? ['runs', 'worksheet', 'structures', 'assignments', 'loans', 'deductions']
+        : ['loans'],
+    [payrollPerms.canManagePayroll]
+  );
+  const [activeTab, setActiveTab] = useState<TabKey>(() => effectiveDefaultTab);
 
   useEffect(() => {
-    setActiveTab((prev) =>
-      payrollPerms.allowedTabs.includes(prev) ? prev : payrollPerms.defaultTab
-    );
-  }, [payrollPerms]);
+    setActiveTab((prev) => (renderedTabs.includes(prev) ? prev : effectiveDefaultTab));
+  }, [renderedTabs, effectiveDefaultTab]);
 
   // Core Data States
   const [loading, setLoading] = useState(true);
@@ -71,6 +81,12 @@ export const PayrollView: React.FC = () => {
   const [deductions, setDeductions] = useState<EmployeeDeduction[]>([]);
   const [providentFunds, setProvidentFunds] = useState<EmployeeProvidentFund[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
+  const [monthlySummary, setMonthlySummary] = useState<PayrollMonthlySummaryRow[]>([]);
+  const [summaryMonth, setSummaryMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
+  const [loadingSummary, setLoadingSummary] = useState(false);
+  const [selectedRun, setSelectedRun] = useState<PayrollRun | null>(null);
+  const [runPayslips, setRunPayslips] = useState<PayrollItem[]>([]);
+  const [loadingRunPayslips, setLoadingRunPayslips] = useState(false);
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -171,7 +187,7 @@ export const PayrollView: React.FC = () => {
       };
 
       if (payrollPerms.canManagePayroll) {
-        const [rList, tList, aList, lList, dList, pfList, empList] = await Promise.allSettled([
+        const [rList, tList, aList, lList, dList, pfList, empList, summaryRes] = await Promise.allSettled([
           payrollRepository.getPayrollRuns(),
           payrollRepository.getSalaryTemplates(),
           payrollRepository.getAssignments(),
@@ -179,6 +195,9 @@ export const PayrollView: React.FC = () => {
           payrollRepository.getDeductions(),
           payrollRepository.getProvidentFunds(),
           employeeRepository.getAll(),
+          payrollRepository.getMonthlySummary
+            ? payrollRepository.getMonthlySummary({ month: summaryMonth })
+            : Promise.resolve([]),
         ]);
 
         const failed = [rList, tList, aList, lList, dList, pfList, empList]
@@ -192,6 +211,7 @@ export const PayrollView: React.FC = () => {
         if (dList.status === 'fulfilled') setDeductions(toArr(dList.value));
         if (pfList.status === 'fulfilled') setProvidentFunds(toArr(pfList.value));
         if (empList.status === 'fulfilled') setEmployees(toArr(empList.value));
+        if (summaryRes.status === 'fulfilled') setMonthlySummary(toArr(summaryRes.value));
         if (failed.length > 0) setDataLoadError(failed.join('; '));
         else setDataLoadError(null);
       } else {
@@ -354,6 +374,68 @@ export const PayrollView: React.FC = () => {
     } catch (err: any) {
       showError(`Could not finalize run: ${err?.message || 'Unknown error'}`);
     }
+  };
+
+  // Refresh Monthly Overtime/Attendance/Leave Preview
+  const handleRefreshMonthlySummary = async (monthValue = summaryMonth) => {
+    if (!payrollPerms.canManagePayroll || !payrollRepository.getMonthlySummary) return;
+    setLoadingSummary(true);
+    try {
+      const rows = await payrollRepository.getMonthlySummary({ month: monthValue });
+      setMonthlySummary(Array.isArray(rows) ? rows : []);
+    } catch (err: any) {
+      showError(`Failed to load monthly summary: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setLoadingSummary(false);
+    }
+  };
+
+  // Open Run Breakdown Modal (itemized overtime, attendance, leave & net pay)
+  const handleOpenRunBreakdown = async (run: PayrollRun) => {
+    setSelectedRun(run);
+    setLoadingRunPayslips(true);
+    try {
+      const items = await payrollRepository.getPayslips({ payroll_run_id: run.id });
+      setRunPayslips(Array.isArray(items) ? items : []);
+    } catch (err: any) {
+      showError(`Failed to load run items: ${err?.message || 'Unknown error'}`);
+      setRunPayslips([]);
+    } finally {
+      setLoadingRunPayslips(false);
+    }
+  };
+
+  // Mark individual payroll item paid
+  const handleMarkPayslipPaid = async (itemId: string) => {
+    try {
+      await payrollRepository.markPayslipPaid(itemId, 'bank_transfer');
+      if (selectedRun) {
+        const items = await payrollRepository.getPayslips({ payroll_run_id: selectedRun.id });
+        setRunPayslips(Array.isArray(items) ? items : []);
+      }
+      showNotification('Payslip marked as paid.');
+      loadData();
+    } catch (err: any) {
+      showError(`Could not mark payslip paid: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  // Open Pay Run Wizard pre-populated with summaryMonth dates
+  const openPayRunWizardForMonth = (monthStr = summaryMonth) => {
+    const [yearStr, monStr] = monthStr.split('-');
+    const y = Number(yearStr) || new Date().getFullYear();
+    const m = Number(monStr) || new Date().getMonth() + 1;
+    const lastDay = new Date(y, m, 0).getDate();
+    const monthLabel = new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    setWizardData({
+      title: `${monthLabel} Monthly Payroll Run`,
+      period_start: `${y}-${String(m).padStart(2, '0')}-01`,
+      period_end: `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+      pay_date: `${y}-${String(m).padStart(2, '0')}-${String(Math.min(28, lastDay)).padStart(2, '0')}`,
+      notes: 'Standard monthly payroll cycle including approved overtime & attendance accruals.',
+    });
+    setWizardStep(1);
+    setIsPayRunModalOpen(true);
   };
 
   // Handle Loan Approval
@@ -1032,6 +1114,14 @@ export const PayrollView: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenRunBreakdown(run)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>View Breakdown</span>
+                            </button>
                             {run.status === 'draft' && (
                               <button
                                 onClick={() => handleFinalizeRun(run.id)}
@@ -1044,6 +1134,105 @@ export const PayrollView: React.FC = () => {
                         </td>
                       </tr>
                     ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Monthly Overtime, Attendance & Leave Accrual Card (SalePro Monthly Payroll Cards port) */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/60">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Monthly Overtime, Attendance &amp; Leave Accruals
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Pre-run calculation aggregating shift hours, attendance days, approved leave, and overtime payouts.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="month"
+                  aria-label="Payroll Summary Month"
+                  value={summaryMonth}
+                  onChange={(e) => {
+                    const nextMonth = e.target.value;
+                    setSummaryMonth(nextMonth);
+                    void handleRefreshMonthlySummary(nextMonth);
+                  }}
+                  className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleRefreshMonthlySummary(summaryMonth)}
+                  disabled={loadingSummary}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingSummary ? 'animate-spin' : ''}`} />
+                  <span>Refresh Preview</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPayRunWizardForMonth(summaryMonth)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0B1F3A] hover:bg-[#174EA6] text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Run Period</span>
+                </button>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  <tr>
+                    <th className="py-3 px-4">Staff &amp; Shift</th>
+                    <th className="py-3 px-4 text-right">Basic Salary</th>
+                    <th className="py-3 px-4 text-right">Allowances</th>
+                    <th className="py-3 px-4 text-right">Attendance (Days / Hrs)</th>
+                    <th className="py-3 px-4 text-right">Leave Days</th>
+                    <th className="py-3 px-4 text-right">Approved Overtime</th>
+                    <th className="py-3 px-4 text-right">Estimated Gross</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {monthlySummary.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-400 text-xs">
+                        No monthly accrual summary rows found for {summaryMonth}.
+                      </td>
+                    </tr>
+                  ) : (
+                    monthlySummary.map((row) => (
+                      <tr key={row.employeeId} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4">
+                          <div className="font-bold text-slate-900">{row.employeeName}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {row.staffId}
+                            {row.departmentName ? ` • ${row.departmentName}` : ''}
+                            {row.shiftName ? ` • Shift: ${row.shiftName}` : ''}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-right font-medium text-slate-800">
+                          {formatMoney(row.basicSalary)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-medium text-emerald-700">
+                          +{formatMoney(row.allowanceTotal)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-medium text-slate-700">
+                          {row.attendanceDays}d / {Number(row.workDurationHours || 0).toFixed(1)}h
+                        </td>
+                        <td className="py-3 px-4 text-right font-medium text-slate-700">
+                          {row.leaveDays}d
+                        </td>
+                        <td className="py-3 px-4 text-right font-bold text-[#174EA6]">
+                          {Number(row.overtimeHours || 0).toFixed(1)}h (+{formatMoney(row.overtimeAmount)})
+                        </td>
+                        <td className="py-3 px-4 text-right font-black text-slate-900">
+                          {formatMoney(row.estimatedGross)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -2233,6 +2422,128 @@ export const PayrollView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          MODAL: PAY RUN ITEMIZED BREAKDOWN (OVERTIME, ATTENDANCE & NET PAYSLIPS)
+         ========================================================================= */}
+      {selectedRun && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-2xl max-w-5xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Pay Run Breakdown — {selectedRun.run_number}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {selectedRun.title || selectedRun.period_label} ({selectedRun.period_start} → {selectedRun.period_end})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedRun(null)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 border border-slate-200 rounded-xl">
+              {loadingRunPayslips ? (
+                <div className="py-12 text-center text-xs text-slate-500">
+                  Loading itemized payroll breakdown...
+                </div>
+              ) : runPayslips.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-500">
+                  No itemized payroll records found for this pay run.
+                </div>
+              ) : (
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-400 uppercase tracking-wider sticky top-0">
+                    <tr>
+                      <th className="py-3 px-3.5">Employee</th>
+                      <th className="py-3 px-3.5 text-right">Basic</th>
+                      <th className="py-3 px-3.5 text-right">Allowances</th>
+                      <th className="py-3 px-3.5 text-right">Overtime</th>
+                      <th className="py-3 px-3.5 text-right">Attendance / Leave</th>
+                      <th className="py-3 px-3.5 text-right">Gross</th>
+                      <th className="py-3 px-3.5 text-right">Deductions</th>
+                      <th className="py-3 px-3.5 text-right">Net Payout</th>
+                      <th className="py-3 px-3.5 text-center">Payment</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {runPayslips.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-3.5">
+                          <div className="font-bold text-slate-900">
+                            {item.employee?.full_name ||
+                              item.employee?.name ||
+                              `${item.employee?.first_name || ''} ${item.employee?.last_name || ''}`.trim() ||
+                              item.employee_id}
+                          </div>
+                          {item.employee?.staff_id && (
+                            <div className="text-[10px] text-slate-400">{item.employee.staff_id}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-medium text-slate-800">
+                          {formatMoney(item.basic_salary)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-medium text-emerald-700">
+                          +{formatMoney(item.allowance_total)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-bold text-[#174EA6]">
+                          {Number(item.overtime_hours || 0).toFixed(1)}h ({formatMoney(item.overtime_amount)})
+                        </td>
+                        <td className="py-3 px-3.5 text-right text-slate-600">
+                          {item.attendance_days ?? 0}d ({Number(item.work_duration_hours || 0).toFixed(1)}h) / {item.leave_days ?? 0}d leave
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-semibold text-slate-900">
+                          {formatMoney(item.gross_salary)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-medium text-rose-600">
+                          -{formatMoney(item.total_deduction ?? item.deduction_total ?? 0)}
+                        </td>
+                        <td className="py-3 px-3.5 text-right font-black text-emerald-700">
+                          {formatMoney(item.net_salary ?? item.net_payable ?? 0)}
+                        </td>
+                        <td className="py-3 px-3.5 text-center">
+                          {item.payment_status === 'paid' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                              Paid
+                            </span>
+                          ) : selectedRun.status !== 'draft' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleMarkPayslipPaid(item.id)}
+                              className="px-2 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                            >
+                              Mark Paid
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                              {item.payment_status}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-100 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedRun(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

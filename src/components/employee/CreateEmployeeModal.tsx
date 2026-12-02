@@ -29,12 +29,14 @@ import {
   ContractStatus,
   JobTitle,
   PayGrade,
+  ShiftRecord,
 } from '../../types';
 import {
   employeeRepository,
   organizationRepository,
   auditRepository,
   classificationRepository,
+  shiftRepository,
 } from '../../services';
 import { useAuth } from '../../context/AuthContext';
 import { ChevronStepper } from '../common/ChevronStepper';
@@ -78,6 +80,7 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
   const [localEmployees, setLocalEmployees] = useState<Employee[]>(employees || []);
   const [payGrades, setPayGrades] = useState<PayGrade[]>([]);
   const [jobTitles, setJobTitles] = useState<JobTitle[]>([]);
+  const [shifts, setShifts] = useState<ShiftRecord[]>([]);
   const [orgLoading, setOrgLoading] = useState(false);
   const [orgLoadError, setOrgLoadError] = useState<string | null>(null);
 
@@ -97,18 +100,20 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
     setOrgLoading(true);
     setOrgLoadError(null);
     try {
-      const [ents, depts, emps, grades, titles] = await Promise.all([
+      const [ents, depts, emps, grades, titles, shiftList] = await Promise.all([
         entities.length > 0 ? Promise.resolve(entities) : organizationRepository.getEntities(),
         departments.length > 0 ? Promise.resolve(departments) : organizationRepository.getDepartments(),
         employees && employees.length > 0 ? Promise.resolve(employees) : employeeRepository.getAll(),
         classificationRepository.getPayGrades().catch(() => [] as PayGrade[]),
         classificationRepository.getJobTitles().catch(() => [] as JobTitle[]),
+        shiftRepository.getAll().catch(() => [] as ShiftRecord[]),
       ]);
       if (entities.length === 0) setLocalEntities(ents);
       if (departments.length === 0) setLocalDepartments(depts);
       if (!employees || employees.length === 0) setLocalEmployees(emps);
       setPayGrades(Array.isArray(grades) ? grades : []);
       setJobTitles(Array.isArray(titles) ? titles : []);
+      setShifts(Array.isArray(shiftList) ? shiftList : []);
     } catch (err) {
       setOrgLoadError(err instanceof Error ? err.message : 'Unable to load entities, departments, and supervisors.');
     } finally {
@@ -123,7 +128,8 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
       localDepartments.length === 0 ||
       localEmployees.length === 0 ||
       payGrades.length === 0 ||
-      jobTitles.length === 0
+      jobTitles.length === 0 ||
+      shifts.length === 0
     ) {
       void refreshReferenceData();
     }
@@ -143,6 +149,7 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
   const [staffId, setStaffId] = useState('CGCC-' + Math.floor(100 + Math.random() * 900));
   const [entityId, setEntityId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
+  const [shiftId, setShiftId] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [gradeLevel, setGradeLevel] = useState('Associate (A-1)');
   const [employmentType, setEmploymentType] = useState<EmploymentType>('Full-Time');
@@ -198,6 +205,7 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
       setStaffId(editingEmployee.staffId || '');
       setEntityId(String(matchedEntity?.id || editingEmployee.entityId || localEntities[0]?.id || ''));
       setDepartmentId(String(editingEmployee.departmentId || ''));
+      setShiftId(editingEmployee.shiftId ? String(editingEmployee.shiftId) : '');
       setJobTitle(editingEmployee.jobTitle || '');
       setGradeLevel(editingEmployee.gradeLevel || 'Associate (A-1)');
       setEmploymentType(editingEmployee.employmentType || 'Full-Time');
@@ -248,6 +256,7 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
       setStaffId('CGCC-' + Math.floor(100 + Math.random() * 900));
       setEntityId(localEntities[0] ? String(localEntities[0].id) : '');
       setDepartmentId('');
+      setShiftId('');
       setJobTitle('');
       setGradeLevel('Associate (A-1)');
       setEmploymentType('Full-Time');
@@ -448,6 +457,8 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
         entityName: entityObj.name,
         departmentId: String(deptObj.id),
         departmentName: deptObj.name,
+        shiftId: shiftId ? String(shiftId) : null,
+        shiftName: shifts.find((s) => String(s.id) === String(shiftId))?.name || null,
         jobTitle: jobTitle.trim(),
         gradeLevel,
         employmentType,
@@ -911,7 +922,7 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">Employment Date</label>
                   <input
@@ -930,6 +941,22 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
                     onChange={(e) => setConfirmationDate(e.target.value)}
                     className="w-full p-2.5 border border-slate-300 rounded-lg focus:border-[#174EA6] outline-none"
                   />
+                </div>
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Work Shift</label>
+                  <select
+                    data-testid="employee-shift-select"
+                    value={shiftId}
+                    onChange={(e) => setShiftId(e.target.value)}
+                    className="w-full p-2.5 border border-slate-300 rounded-lg focus:border-[#174EA6] outline-none bg-white"
+                  >
+                    <option value="">Default Entity Shift</option>
+                    {shifts.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.startTime}–{s.endTime})
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">Direct Supervisor / Manager</label>

@@ -8,15 +8,21 @@ import {
   CheckCircle2,
   X,
   CalendarDays,
+  Plus,
+  Trash2,
 } from 'lucide-react';
-import { auditRepository, leaveRepository } from '../../services';
+import { auditRepository, holidayRepository, leaveRepository } from '../../services';
+import type { HolidayRecord } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
-import { isHrOrAdminUser, isManagerUser } from '../../utils/rbac';
+import { isHrOrAdminUser, isManagerUser, normalizeRole } from '../../utils/rbac';
 import { buildCalendarIcs } from '../../utils/hrisAuditHelpers';
 
 export interface CalendarEventItem {
   id: string;
+  holidayId?: string;
+  isApproved?: boolean;
+  recurring?: boolean;
   date: string; // e.g. '21 Oct 2026'
   time: string;
   title: string;
@@ -46,8 +52,29 @@ export const CalendarView: React.FC = () => {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [filterByMonth, setFilterByMonth] = useState(false); // Default shows all upcoming, toggleable
   const [liveLeaveEvents, setLiveLeaveEvents] = useState<CalendarEventItem[]>([]);
+  const [holidays, setHolidays] = useState<HolidayRecord[]>([]);
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const [holidayTitle, setHolidayTitle] = useState('');
+  const [holidayFromDate, setHolidayFromDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [holidayToDate, setHolidayToDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [holidayRegion, setHolidayRegion] = useState('All Entities');
+  const [holidayRecurring, setHolidayRecurring] = useState(false);
+  const [holidayNote, setHolidayNote] = useState('');
+  const [holidayError, setHolidayError] = useState<string | null>(null);
+  const [savingHoliday, setSavingHoliday] = useState(false);
 
-  const isTeamOrHr = isHrOrAdminUser(currentUser) || isManagerUser(currentUser);
+  const isHrOrAdmin = isHrOrAdminUser(currentUser);
+  const isViewer = normalizeRole(currentUser?.role) === 'VIEWER';
+  const isTeamOrHr = isHrOrAdmin || isManagerUser(currentUser);
+
+  const loadHolidays = useCallback(async () => {
+    try {
+      const list = await holidayRepository.getAll();
+      setHolidays(Array.isArray(list) ? list : []);
+    } catch {
+      setHolidays([]);
+    }
+  }, []);
 
   const loadCalendarLeaves = useCallback(async () => {
     try {
@@ -91,10 +118,15 @@ export const CalendarView: React.FC = () => {
 
   useEffect(() => {
     void loadCalendarLeaves();
-  }, [loadCalendarLeaves]);
+    void loadHolidays();
+  }, [loadCalendarLeaves, loadHolidays]);
 
   useRealtimeTable('leave_requests', () => {
     void loadCalendarLeaves();
+  });
+
+  useRealtimeTable('holidays', () => {
+    void loadHolidays();
   });
 
   const currentMonthLabel = useMemo(() => {
@@ -122,16 +154,6 @@ export const CalendarView: React.FC = () => {
       description: 'Quarterly governance, strategic goals calibration, and leadership address.',
     },
     {
-      id: 'evt-4',
-      date: '01 Nov 2026',
-      monthKey: '2026-11',
-      time: 'Public Holiday',
-      title: 'Citadel Monthly Thanksgiving & All-Hands',
-      category: 'Holiday',
-      entity: 'All Entities',
-      description: 'Monthly thanksgiving service and campus-wide administrative recess.',
-    },
-    {
       id: 'evt-5',
       date: '05 Nov 2026',
       monthKey: '2026-11',
@@ -151,26 +173,6 @@ export const CalendarView: React.FC = () => {
       entity: 'All Entities',
       description: 'End-of-year excellence awards, musical presentations, and institutional thanksgiving dinner.',
     },
-    {
-      id: 'evt-7',
-      date: '25 Dec 2026',
-      monthKey: '2026-12',
-      time: 'Public Holiday',
-      title: 'Christmas Day Observance',
-      category: 'Holiday',
-      entity: 'All Entities',
-      description: 'Statutory public holiday and campus administrative recess.',
-    },
-    {
-      id: 'evt-8',
-      date: '01 Jan 2027',
-      monthKey: '2027-01',
-      time: 'Public Holiday',
-      title: 'New Year Statutory Holiday',
-      category: 'Holiday',
-      entity: 'All Entities',
-      description: 'Campus recess for New Year celebration and spiritual reflection.',
-    },
   ];
 
   const handlePrevMonth = () => {
@@ -186,10 +188,74 @@ export const CalendarView: React.FC = () => {
     setCurrentMonthDate(new Date(today.getFullYear(), today.getMonth(), 1));
   };
 
+  const liveHolidayEvents: CalendarEventItem[] = useMemo(() => {
+    return holidays.map((h) => ({
+      id: `holiday-${h.id}`,
+      holidayId: String(h.id),
+      isApproved: h.isApproved,
+      recurring: h.recurring,
+      date: formatDisplayDate(h.fromDate),
+      monthKey: (h.fromDate || '').slice(0, 7),
+      time: h.isApproved ? (h.recurring ? 'Annual Public Holiday' : 'Public Holiday') : 'Pending HR Approval',
+      title: h.title || h.note || 'Public Holiday',
+      category: 'Holiday',
+      entity: h.region || 'All Entities',
+      description: `${h.fromDate}${h.toDate && h.toDate !== h.fromDate ? ` to ${h.toDate}` : ''}${h.note ? ` · ${h.note}` : ''}`,
+    }));
+  }, [holidays]);
+
   const combinedEvents = useMemo(() => {
     const base = liveLeaveEvents.length > 0 ? allEvents.filter((e) => e.category !== 'Leave') : allEvents;
-    return [...liveLeaveEvents, ...base];
-  }, [liveLeaveEvents]);
+    return [...liveHolidayEvents, ...liveLeaveEvents, ...base];
+  }, [liveHolidayEvents, liveLeaveEvents]);
+
+  const handleSaveHoliday = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setHolidayError(null);
+    setSavingHoliday(true);
+    try {
+      await holidayRepository.create({
+        title: holidayTitle.trim() || undefined,
+        fromDate: holidayFromDate,
+        toDate: holidayToDate || holidayFromDate,
+        note: holidayNote.trim() || holidayTitle.trim(),
+        recurring: holidayRecurring,
+        region: holidayRegion.trim() || 'All Entities',
+      });
+      await loadHolidays();
+      setShowHolidayModal(false);
+      setHolidayTitle('');
+      setHolidayNote('');
+      setSyncNotice(isHrOrAdmin ? 'Holiday created and approved.' : 'Holiday proposal submitted for HR approval.');
+      setTimeout(() => setSyncNotice(null), 4000);
+    } catch (err: any) {
+      setHolidayError(err?.message || 'Unable to save holiday.');
+    } finally {
+      setSavingHoliday(false);
+    }
+  };
+
+  const handleApproveHoliday = async (holidayId: string) => {
+    try {
+      await holidayRepository.approve(holidayId);
+      await loadHolidays();
+      setSyncNotice('Holiday approved and published to company calendar.');
+      setTimeout(() => setSyncNotice(null), 4000);
+    } catch (err: any) {
+      setSyncNotice(err?.message || 'Unable to approve holiday.');
+    }
+  };
+
+  const handleDeleteHoliday = async (holidayId: string) => {
+    try {
+      await holidayRepository.delete(holidayId);
+      await loadHolidays();
+      setSyncNotice('Holiday removed from calendar.');
+      setTimeout(() => setSyncNotice(null), 4000);
+    } catch (err: any) {
+      setSyncNotice(err?.message || 'Unable to delete holiday.');
+    }
+  };
 
   const filteredEvents = combinedEvents.filter((e) => {
     if (activeCategory !== 'All' && e.category !== activeCategory) return false;
@@ -297,6 +363,21 @@ export const CalendarView: React.FC = () => {
           >
             {filterByMonth ? 'Month View' : 'All Upcoming'}
           </button>
+
+          {!isViewer && (
+            <button
+              type="button"
+              onClick={() => {
+                setHolidayError(null);
+                setShowHolidayModal(true);
+              }}
+              data-testid="add-holiday-btn"
+              className="px-3.5 py-2 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isHrOrAdmin ? 'Add Holiday' : 'Request Holiday'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -381,19 +462,148 @@ export const CalendarView: React.FC = () => {
                   </div>
                 </div>
 
-                <button
-                  onClick={() => handleSyncToOutlook(evt)}
-                  data-testid={`btn-sync-calendar-${evt.id}`}
-                  className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-[#174EA6] text-slate-700 hover:text-white border border-slate-200/90 text-xs font-semibold flex items-center gap-1.5 transition self-start sm:self-center shrink-0 active:scale-95 cursor-pointer shadow-2xs group"
-                >
-                  <CalendarDays className="w-3.5 h-3.5 text-slate-500 group-hover:text-blue-100 transition" />
-                  <span>Add to Calendar (.ics)</span>
-                </button>
+                <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+                  {evt.holidayId && isHrOrAdmin && evt.isApproved === false && (
+                    <button
+                      type="button"
+                      onClick={() => void handleApproveHoliday(evt.holidayId!)}
+                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Approve
+                    </button>
+                  )}
+                  {evt.holidayId && isHrOrAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteHoliday(evt.holidayId!)}
+                      aria-label={`Delete ${evt.title}`}
+                      className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleSyncToOutlook(evt)}
+                    data-testid={`btn-sync-calendar-${evt.id}`}
+                    className="px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-[#174EA6] text-slate-700 hover:text-white border border-slate-200/90 text-xs font-semibold flex items-center gap-1.5 transition active:scale-95 cursor-pointer shadow-2xs group"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5 text-slate-500 group-hover:text-blue-100 transition" />
+                    <span>Add to Calendar (.ics)</span>
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {showHolidayModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add Holiday"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
+        >
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-[#0B1F3A] text-white p-4 flex items-center justify-between">
+              <h3 className="text-sm font-bold">{isHrOrAdmin ? 'Create Company Holiday' : 'Propose Holiday'}</h3>
+              <button
+                type="button"
+                onClick={() => setShowHolidayModal(false)}
+                className="text-slate-300 hover:text-white p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveHoliday} className="p-4 space-y-3 text-xs">
+              {holidayError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 font-medium">
+                  {holidayError}
+                </div>
+              )}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Holiday Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={holidayTitle}
+                  onChange={(e) => setHolidayTitle(e.target.value)}
+                  placeholder="e.g. Workers Day Observance"
+                  className="w-full p-2 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">From Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={holidayFromDate}
+                    onChange={(e) => setHolidayFromDate(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">To Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={holidayToDate}
+                    onChange={(e) => setHolidayToDate(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Region / Entity</label>
+                  <input
+                    type="text"
+                    value={holidayRegion}
+                    onChange={(e) => setHolidayRegion(e.target.value)}
+                    className="w-full p-2 rounded-lg border border-slate-300"
+                  />
+                </div>
+                <label className="flex items-center gap-2 pb-2 font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={holidayRecurring}
+                    onChange={(e) => setHolidayRecurring(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Recurring Annually</span>
+                </label>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={holidayNote}
+                  onChange={(e) => setHolidayNote(e.target.value)}
+                  placeholder="Optional observance notes..."
+                  className="w-full p-2 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowHolidayModal(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 text-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingHoliday}
+                  className="px-4 py-2 rounded-lg bg-[#174EA6] text-white font-semibold disabled:opacity-50"
+                >
+                  {savingHoliday ? 'Saving...' : 'Save Holiday'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

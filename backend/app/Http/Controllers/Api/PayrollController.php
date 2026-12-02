@@ -1542,6 +1542,44 @@ class PayrollController extends Controller
     }
 
     /**
+     * Preview monthly payroll cards with attendance, approved leaves, and approved overtime totals.
+     *
+     * GET /api/v1/payroll/monthly-summary
+     */
+    public function monthlySummary(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $data = $request->validate([
+            'month' => ['sometimes', 'regex:/^\d{4}-\d{2}$/'],
+            'period_start' => ['sometimes', 'date_format:Y-m-d'],
+            'period_end' => ['sometimes', 'date_format:Y-m-d', 'after_or_equal:period_start'],
+            'employee_id' => ['sometimes', 'nullable', 'integer', 'exists:employees,id'],
+            'entity_id' => ['sometimes', 'nullable', 'string'],
+            'department_id' => ['sometimes', 'nullable', 'integer'],
+        ]);
+
+        if (! empty($data['period_start']) && ! empty($data['period_end'])) {
+            $start = \Carbon\CarbonImmutable::parse($data['period_start']);
+            $end = \Carbon\CarbonImmutable::parse($data['period_end']);
+        } else {
+            $month = $data['month'] ?? now()->format('Y-m');
+            $start = \Carbon\CarbonImmutable::createFromFormat('Y-m', $month)->startOfMonth();
+            $end = $start->endOfMonth();
+        }
+
+        $summary = $this->payrollService->getMonthlySummary(
+            $start,
+            $end,
+            isset($data['employee_id']) ? (int) $data['employee_id'] : null,
+            $data['entity_id'] ?? null,
+            isset($data['department_id']) ? (int) $data['department_id'] : null
+        );
+
+        return response()->json(['data' => $summary]);
+    }
+
+    /**
      * Guard access against unauthorized caller roles.
      *
      * @param  array<int, string>  $roles

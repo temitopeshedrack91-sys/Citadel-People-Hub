@@ -15,6 +15,11 @@ class PayrollItem extends Model
         'basic_salary',
         'allowance_total',
         'bonus_total',
+        'overtime_hours',
+        'overtime_amount',
+        'attendance_days',
+        'work_duration_hours',
+        'leave_days',
         'loan_deduction',
         'other_deduction',
         'provident_fund_deduction',
@@ -32,6 +37,11 @@ class PayrollItem extends Model
             'basic_salary' => 'decimal:2',
             'allowance_total' => 'decimal:2',
             'bonus_total' => 'decimal:2',
+            'overtime_hours' => 'decimal:2',
+            'overtime_amount' => 'decimal:2',
+            'attendance_days' => 'integer',
+            'work_duration_hours' => 'decimal:2',
+            'leave_days' => 'integer',
             'loan_deduction' => 'decimal:2',
             'other_deduction' => 'decimal:2',
             'provident_fund_deduction' => 'decimal:2',
@@ -52,7 +62,10 @@ class PayrollItem extends Model
 
     public function getGrossSalaryAttribute(): float
     {
-        return (float) ($this->basic_salary ?? 0) + (float) ($this->allowance_total ?? 0) + (float) ($this->bonus_total ?? 0);
+        return (float) ($this->basic_salary ?? 0)
+            + (float) ($this->allowance_total ?? 0)
+            + (float) ($this->bonus_total ?? 0)
+            + (float) ($this->overtime_amount ?? 0);
     }
 
     public function getNetSalaryAttribute(): float

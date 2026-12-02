@@ -35,7 +35,7 @@ interface DemoAccount {
   password: string;
 }
 
-const DEMO_ACCOUNTS: DemoAccount[] = (import.meta.env.DEV || import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true') ? [
+const DEMO_ACCOUNTS: DemoAccount[] = (import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true') ? [
   {
     label: 'System Admin',
     name: 'Engr. Tunde Afolabi',
@@ -101,7 +101,7 @@ const DEMO_ACCOUNTS: DemoAccount[] = (import.meta.env.DEV || import.meta.env.VIT
   },
 ] : [];
 
-const KELVORA_ALIASES: Record<string, string> = (import.meta.env.DEV || import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true') ? {
+const KELVORA_ALIASES: Record<string, string> = (import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true') ? {
   'admin@kelvora.com': 'dr.adeleke@citadel.ng',
   'requester@kelvora.com': 'femi.olatunji@citadel.ng',
   'approver@kelvora.com': 'pastor.bakare@citadel.ng',
@@ -121,8 +121,12 @@ export const AuthPage: React.FC = () => {
   const showDevSeededAccounts = DEMO_ACCOUNTS.length > 0;
 
   const [activeTab, setActiveTab] = useState<'signin' | 'register'>('signin');
-  const [email, setEmail] = useState(localDemoAuthenticationEnabled ? 'dr.adeleke@citadel.ng' : '');
-  const [password, setPassword] = useState(localDemoAuthenticationEnabled ? 'Password123!' : '');
+  const [email, setEmail] = useState(
+    import.meta.env.DEV && localDemoAuthenticationEnabled ? DEMO_ACCOUNTS[1]?.email || '' : ''
+  );
+  const [password, setPassword] = useState(
+    import.meta.env.DEV && localDemoAuthenticationEnabled ? DEMO_ACCOUNTS[1]?.password || '' : ''
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
 
@@ -131,7 +135,9 @@ export const AuthPage: React.FC = () => {
 
   // UI state
   const [isDemoAccordionOpen, setIsDemoAccordionOpen] = useState(showDevSeededAccounts);
-  const [selectedDemoEmail, setSelectedDemoEmail] = useState<string>(localDemoAuthenticationEnabled ? 'dr.adeleke@citadel.ng' : '');
+  const [selectedDemoEmail, setSelectedDemoEmail] = useState<string>(
+    import.meta.env.DEV && localDemoAuthenticationEnabled ? DEMO_ACCOUNTS[1]?.email || '' : ''
+  );
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -218,17 +224,18 @@ export const AuthPage: React.FC = () => {
   };
 
   const handleGoogleSignIn = () => {
-    if (!localDemoAuthenticationEnabled) {
+    if (!import.meta.env.DEV || !localDemoAuthenticationEnabled || DEMO_ACCOUNTS.length === 0) {
       setErrorMessage('Google sign-in is not configured for this deployment. Use your work email and password.');
       return;
     }
 
-    setEmail('dr.adeleke@citadel.ng');
-    setPassword('Password123!');
-    setSelectedDemoEmail('dr.adeleke@citadel.ng');
+    const demoLead = DEMO_ACCOUNTS[1] || DEMO_ACCOUNTS[0];
+    setEmail(demoLead.email);
+    setPassword(demoLead.password);
+    setSelectedDemoEmail(demoLead.email);
     setSuccessMessage('Google Workspace token verified for Citadel Community domain.');
     setTimeout(() => {
-      login('dr.adeleke@citadel.ng', 'Password123!').catch(() => switchPersona('emp-1'));
+      login(demoLead.email, demoLead.password).catch(() => switchPersona('emp-1'));
     }, 600);
   };
 

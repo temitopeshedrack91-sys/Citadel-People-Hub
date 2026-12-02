@@ -13,8 +13,13 @@ import {
   LeaveRequest,
   LeaveBalanceRecord,
   LeaveCategoryRecord,
+  HolidayRecord,
   TeamCalendarLeaveEvent,
   AttendanceRecord,
+  ShiftRecord,
+  OvertimeRecord,
+  HrmSettingRecord,
+  PayrollMonthlySummaryRow,
   WorkflowRequest,
   WorkflowActionRecord,
   WorkflowStatus,
@@ -96,6 +101,23 @@ export interface ILeaveRepository {
   }): Promise<CursorPage<LeaveRequest>>;
   getByEmployee(employeeId: string): Promise<LeaveRequest[]>;
   getCategories(): Promise<LeaveCategoryRecord[]>;
+  createCategory?(payload: {
+    name: string;
+    code?: string;
+    annualQuota: number;
+    encashable: boolean;
+    carryForwardLimit: number;
+    description?: string;
+  }): Promise<LeaveCategoryRecord>;
+  updateCategory?(id: string | number, payload: Partial<{
+    name: string;
+    code: string;
+    annualQuota: number;
+    encashable: boolean;
+    carryForwardLimit: number;
+    description: string;
+  }>): Promise<LeaveCategoryRecord>;
+  deleteCategory?(id: string | number): Promise<void>;
   getBalances(employeeId?: string): Promise<LeaveBalanceRecord[]>;
   getTeamCalendar(params?: { startDate?: string; endDate?: string }): Promise<TeamCalendarLeaveEvent[]>;
   submitRequest(request: Omit<LeaveRequest, 'id' | 'appliedDate' | 'status'>): Promise<LeaveRequest>;
@@ -244,6 +266,41 @@ export interface IPayrollRepository {
     employer_rate?: number;
     status?: 'active' | 'inactive';
   }): Promise<EmployeeProvidentFund>;
+  getMonthlySummary?(params?: {
+    month?: string;
+    period_start?: string;
+    period_end?: string;
+    employee_id?: string;
+    entity_id?: string;
+    department_id?: string;
+  }): Promise<PayrollMonthlySummaryRow[]>;
+}
+
+export interface IShiftRepository {
+  getAll(includeInactive?: boolean): Promise<ShiftRecord[]>;
+  create(payload: Omit<ShiftRecord, 'id' | 'isActive' | 'employeesCount' | 'totalHours'> & { totalHours?: number }): Promise<ShiftRecord>;
+  update(id: string, payload: Partial<ShiftRecord>): Promise<ShiftRecord>;
+  delete(id: string): Promise<void>;
+}
+
+export interface IOvertimeRepository {
+  getAll(filter?: { employeeId?: string; status?: string; month?: string }): Promise<OvertimeRecord[]>;
+  create(payload: { employeeId: string; date: string; hours: number; rate: number; notes?: string; status?: string }): Promise<OvertimeRecord>;
+  update(id: string, payload: Partial<OvertimeRecord>): Promise<OvertimeRecord>;
+  delete(id: string): Promise<void>;
+}
+
+export interface IHolidayRepository {
+  getAll(filter?: { year?: number; region?: string; approvedOnly?: boolean }): Promise<HolidayRecord[]>;
+  create(payload: { title?: string; fromDate: string; toDate: string; note?: string; recurring?: boolean; region?: string }): Promise<HolidayRecord>;
+  update(id: string, payload: Partial<HolidayRecord>): Promise<HolidayRecord>;
+  approve(id: string): Promise<HolidayRecord>;
+  delete(id: string): Promise<void>;
+}
+
+export interface IHrmSettingRepository {
+  get(): Promise<HrmSettingRecord>;
+  save(payload: HrmSettingRecord): Promise<HrmSettingRecord>;
 }
 
 export interface IClassificationRepository {

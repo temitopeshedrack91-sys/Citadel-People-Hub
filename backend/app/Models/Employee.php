@@ -13,7 +13,7 @@ class Employee extends Model
     protected $fillable = [
         'staff_id', 'biometric_device_id', 'full_name', 'first_name', 'last_name', 'profile_photo', 'date_of_birth',
         'gender', 'phone', 'email', 'address', 'emergency_contact', 'next_of_kin', 'entity_id',
-        'department_id', 'job_title', 'grade_level', 'employment_type', 'employment_date',
+        'department_id', 'shift_id', 'job_title', 'grade_level', 'employment_type', 'employment_date',
         'confirmation_date', 'manager_id', 'manager_name', 'contract_status', 'years_of_service',
         'qualifications', 'certifications', 'bank_payroll', 'pension_hmo', 'status', 'notes',
     ];
@@ -56,6 +56,11 @@ class Employee extends Model
     public function department(): BelongsTo
     {
         return $this->belongsTo(Department::class);
+    }
+
+    public function shift(): BelongsTo
+    {
+        return $this->belongsTo(Shift::class, 'shift_id');
     }
 
     public function supervisor(): BelongsTo

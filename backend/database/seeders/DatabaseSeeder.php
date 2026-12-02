@@ -16,6 +16,8 @@ use App\Models\EmployeeProvidentFund;
 use App\Models\EmployeeSalaryTemplate;
 use App\Models\Entity;
 use App\Models\ExpenseType;
+use App\Models\Holiday;
+use App\Models\HrmSetting;
 use App\Models\HubDocument;
 use App\Models\JobVacancy;
 use App\Models\Kpi;
@@ -32,6 +34,7 @@ use App\Models\Project;
 use App\Models\RecruitmentRequisition;
 use App\Models\ReviewRating;
 use App\Models\SalaryTemplate;
+use App\Models\Shift;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Database\Seeder;
@@ -125,9 +128,16 @@ class DatabaseSeeder extends Seeder
         ];
         $categories = [];
         foreach ($leaveSpecs as $spec) {
-            $category = LeaveCategory::firstOrCreate(
+            $category = LeaveCategory::updateOrCreate(
                 ['name' => $spec['name']],
-                ['code' => $spec['code'], 'is_paid' => $spec['is_paid'], 'is_active' => true]
+                [
+                    'code' => $spec['code'],
+                    'is_paid' => $spec['is_paid'],
+                    'annual_quota' => $spec['days'],
+                    'encashable' => $spec['is_paid'],
+                    'carry_forward_limit' => 5,
+                    'is_active' => true,
+                ]
             );
             LeavePolicy::firstOrCreate(
                 ['leave_category_id' => $category->id, 'effective_year' => $year],
@@ -993,6 +1003,60 @@ class DatabaseSeeder extends Seeder
             Candidate::create(['vacancy_id' => $vac1->id, 'first_name' => 'Chinedu', 'last_name' => 'Okonkwo', 'email' => 'chinedu.okonkwo@example.com', 'phone' => '+234 803 555 0142', 'status' => 'INTERVIEW_SCHEDULED', 'notes' => 'Strong Cisco & Mikrotik experience.', 'applied_date' => now()->subDays(5)->toDateString()]);
             Candidate::create(['vacancy_id' => $vac1->id, 'first_name' => 'Amina', 'last_name' => 'Bello', 'email' => 'amina.bello@example.com', 'phone' => '+234 805 555 0198', 'status' => 'SHORTLISTED', 'notes' => '5 years enterprise sysadmin.', 'applied_date' => now()->subDays(3)->toDateString()]);
             Candidate::create(['vacancy_id' => $vac2->id, 'first_name' => 'Toluwalope', 'last_name' => 'Adeyemi', 'email' => 'tolu.adeyemi@example.com', 'phone' => '+234 809 555 0114', 'status' => 'APPLICATION_INITIATED', 'notes' => 'CIPM certified HR generalist.', 'applied_date' => now()->subDays(2)->toDateString()]);
+        }
+
+        // 7. Shifts, Default HRM Settings & Holidays (Ported SalePro HR baseline)
+        if (Shift::count() === 0) {
+            Shift::create([
+                'name' => 'Standard Office Shift',
+                'start_time' => '09:00:00',
+                'end_time' => '17:00:00',
+                'grace_in' => 10,
+                'grace_out' => 0,
+                'total_hours' => 8.00,
+                'is_active' => true,
+            ]);
+            Shift::create([
+                'name' => 'Facilities & Early Operations Shift',
+                'start_time' => '07:00:00',
+                'end_time' => '15:00:00',
+                'grace_in' => 10,
+                'grace_out' => 0,
+                'total_hours' => 8.00,
+                'is_active' => true,
+            ]);
+        }
+
+        if (HrmSetting::count() === 0) {
+            HrmSetting::create(['checkin' => '09:00', 'checkout' => '17:00']);
+        }
+
+        if (Holiday::count() === 0) {
+            $year = (int) now()->year;
+            Holiday::create([
+                'user_id' => $hrUser->id,
+                'title' => 'Christmas Day Observance',
+                'from_date' => "{$year}-12-25",
+                'to_date' => "{$year}-12-25",
+                'note' => 'Statutory public holiday and campus administrative recess.',
+                'recurring' => true,
+                'region' => 'All Entities',
+                'is_approved' => true,
+                'approved_by' => $hrUser->id,
+                'approved_at' => now(),
+            ]);
+            Holiday::create([
+                'user_id' => $hrUser->id,
+                'title' => 'New Year Statutory Holiday',
+                'from_date' => ($year + 1).'-01-01',
+                'to_date' => ($year + 1).'-01-01',
+                'note' => 'Campus recess for New Year celebration and spiritual reflection.',
+                'recurring' => true,
+                'region' => 'All Entities',
+                'is_approved' => true,
+                'approved_by' => $hrUser->id,
+                'approved_at' => now(),
+            ]);
         }
     }
 }
