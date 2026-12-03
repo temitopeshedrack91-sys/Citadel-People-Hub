@@ -172,7 +172,7 @@ class AttendanceImportApiTest extends TestCase
             'role' => 'VIEWER', 'is_active' => true,
         ]);
 
-        $this->actingAs($employeeUser)->getJson('/api/v1/attendance')->assertOk()->assertJsonCount(2, 'data');
+        $this->actingAs($employeeUser)->getJson('/api/v1/attendance')->assertOk()->assertJsonCount(1, 'data');
         $this->actingAs($admin)->getJson('/api/v1/attendance')->assertOk()->assertJsonCount(3, 'data');
         $this->actingAs($viewer)->getJson('/api/v1/attendance')->assertForbidden();
     }

@@ -69,6 +69,7 @@ export interface EmployeeSalaryAssignment {
   tax_percent?: number;
   ctc_amount?: number | null;
   effective_date: string;
+  effective_from?: string | null;
   effective_to?: string | null;
   override_basic_salary?: number | null;
   custom_allowances?: SalaryStructureAllowance[] | null;

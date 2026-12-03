@@ -109,8 +109,9 @@ class GovernanceController extends Controller
             }
         }
 
-        $record = DB::transaction(function () use ($request, $user, $employee, $data, $isHr): ProfileChangeRequest {
-            $status = ($isHr && ! $isSelf) ? 'APPROVED' : 'PENDING_HR_APPROVAL';
+        $record = DB::transaction(function () use ($request, $user, $employee, $data, $isHr, $isSelf): ProfileChangeRequest {
+            $autoApprove = $isHr && ! $isSelf;
+            $status = $autoApprove ? 'APPROVED' : 'PENDING_HR_APPROVAL';
             $record = ProfileChangeRequest::create([
                 'employee_id' => $employee->id,
                 'employee_staff_id' => $employee->staff_id,
@@ -120,19 +121,19 @@ class GovernanceController extends Controller
                 'changes' => $data['changes'],
                 'reason' => trim($data['reason']),
                 'status' => $status,
-                'reviewed_by_name' => $isHr ? $user->name : null,
-                'reviewed_at' => $isHr ? now() : null,
-                'review_comments' => $isHr ? 'Applied directly by HR Super Admin.' : null,
+                'reviewed_by_name' => $autoApprove ? $user->name : null,
+                'reviewed_at' => $autoApprove ? now() : null,
+                'review_comments' => $autoApprove ? 'Applied directly by HR Super Admin.' : null,
             ]);
 
-            if ($isHr) {
+            if ($autoApprove) {
                 $this->applyProfileChangesToEmployee($employee, $data['changes']);
             }
 
             AuditLogger::record(
                 $request,
                 'Employee Governance',
-                $isHr ? 'Applied direct profile update' : 'Submitted staged profile change request',
+                $autoApprove ? 'Applied direct profile update' : 'Submitted staged profile change request',
                 (string) $record->id,
                 $employee->full_name,
                 null,

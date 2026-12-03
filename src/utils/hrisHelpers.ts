@@ -93,7 +93,8 @@ export function calculatePayrollDraftSummary(params: {
   const todayIso = new Date().toISOString().split('T')[0];
   const assignments = (params.assignments ?? []).filter((a) => {
     if (a.is_active === false) return false;
-    if (a.effective_from && a.effective_from > todayIso) return false;
+    const effFrom = a.effective_from || a.effective_date;
+    if (effFrom && effFrom > todayIso) return false;
     if (a.effective_to && a.effective_to < todayIso) return false;
     return true;
   });

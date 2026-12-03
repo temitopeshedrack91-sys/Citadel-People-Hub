@@ -459,6 +459,14 @@ class SaleProHrModulesTest extends TestCase
             'is_paid' => true,
             'is_active' => true,
         ]);
+        LeavePolicy::create([
+            'leave_category_id' => $annualCat->id,
+            'name' => 'Standard Annual Leave 2026',
+            'days_allowed' => 20,
+            'carry_forward_days' => 5,
+            'effective_year' => 2026,
+            'is_active' => true,
+        ]);
         $leave = $this->actingAs($this->employeeUser)
             ->postJson('/api/v1/leave-requests', [
                 'employeeId' => (string) $this->staffEmployee->id,

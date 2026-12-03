@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\Entity;
+use App\Models\LeaveCategory;
+use App\Models\LeavePolicy;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -134,6 +136,29 @@ class SyncRoundTripTest extends TestCase
             'totalDays' => 5,
             'reason' => 'Annual vacation rest',
         ];
+
+        // Fail closed when leave categories / policies are not configured
+        $this->actingAs($this->adminUser)
+            ->postJson('/api/v1/leave-requests', $leavePayload)
+            ->assertStatus(422);
+
+        $annualCategory = LeaveCategory::create([
+            'name' => 'Annual Leave',
+            'code' => 'AL',
+            'is_paid' => true,
+            'encashable' => true,
+            'annual_quota' => 21,
+            'carry_forward_limit' => 5,
+            'is_active' => true,
+        ]);
+        LeavePolicy::create([
+            'leave_category_id' => $annualCategory->id,
+            'name' => 'Standard Annual Leave 2026',
+            'days_allowed' => 21,
+            'carry_forward_days' => 5,
+            'effective_year' => 2026,
+            'is_active' => true,
+        ]);
 
         $createResponse = $this->actingAs($this->adminUser)
             ->postJson('/api/v1/leave-requests', $leavePayload);

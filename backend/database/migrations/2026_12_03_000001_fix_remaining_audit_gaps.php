@@ -21,6 +21,17 @@ return new class extends Migration
             });
         }
 
+        if (Schema::hasTable('employee_proration_records')) {
+            Schema::table('employee_proration_records', function (Blueprint $table) {
+                if (Schema::hasColumn('employee_proration_records', 'payroll_item_id')) {
+                    $table->unsignedBigInteger('payroll_item_id')->nullable()->change();
+                }
+                if (Schema::hasColumn('employee_proration_records', 'payroll_run_id')) {
+                    $table->unsignedBigInteger('payroll_run_id')->nullable()->change();
+                }
+            });
+        }
+
         if (Schema::hasTable('leave_categories')) {
             Schema::table('leave_categories', function (Blueprint $table) {
                 if (Schema::hasColumn('leave_categories', 'annual_quota')) {

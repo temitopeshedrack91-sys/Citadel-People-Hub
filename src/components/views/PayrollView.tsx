@@ -138,7 +138,13 @@ export const PayrollView: React.FC = () => {
   });
 
   // Structure Form State
-  const [structureForm, setStructureForm] = useState({
+  const [structureForm, setStructureForm] = useState<{
+    name: string;
+    basic_salary: number;
+    description: string;
+    allowances: Array<{ name: string; amount: number; is_percentage?: boolean }>;
+    deductions: Array<{ name: string; amount: number; is_percentage?: boolean }>;
+  }>({
     name: '',
     basic_salary: 300000,
     description: '',

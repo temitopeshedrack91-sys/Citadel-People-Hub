@@ -2345,11 +2345,6 @@ export class MockPerformanceRepository implements IPerformanceRepository {
     saveStorage('performance_reviews', this.reviews);
     return rev;
   }
-    rev.status = 'EVALUATED';
-    rev.version = (rev.version ?? 1) + 1;
-    saveStorage('performance_reviews', this.reviews);
-    return { ...rev };
-  }
 
   async approveReview(id: number, version?: number): Promise<PerformanceReview> {
     await sleep();
