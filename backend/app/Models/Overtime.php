@@ -13,6 +13,7 @@ class Overtime extends Model
         'hours',
         'rate',
         'amount',
+        'currency',
         'status',
         'notes',
         'approved_by',

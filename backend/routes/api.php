@@ -128,6 +128,7 @@ Route::prefix('v1')->group(function () {
             Route::patch('/penalty-rules/{rule}', [PayrollController::class, 'updatePenaltyRule'])->middleware('throttle:mutations');
             Route::delete('/penalty-rules/{rule}', [PayrollController::class, 'destroyPenaltyRule'])->middleware('throttle:mutations');
             Route::get('/proration-records', [PayrollController::class, 'prorationRecords']);
+            Route::post('/proration-records', [PayrollController::class, 'storeProrationRecord'])->middleware('throttle:mutations');
         });
 
         // Projects & Tasks (Trellis)

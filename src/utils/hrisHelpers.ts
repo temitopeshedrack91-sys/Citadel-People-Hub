@@ -90,7 +90,13 @@ export function calculatePayrollDraftSummary(params: {
   deductions?: EmployeeDeduction[];
 }): PayrollDraftSummary {
   const employees = params.employees ?? [];
-  const assignments = (params.assignments ?? []).filter((a) => a.is_active !== false);
+  const todayIso = new Date().toISOString().split('T')[0];
+  const assignments = (params.assignments ?? []).filter((a) => {
+    if (a.is_active === false) return false;
+    if (a.effective_from && a.effective_from > todayIso) return false;
+    if (a.effective_to && a.effective_to < todayIso) return false;
+    return true;
+  });
   const templates = params.templates ?? [];
   const loans = params.loans ?? [];
   const deductions = (params.deductions ?? []).filter((d) => d.is_active !== false);
@@ -130,23 +136,31 @@ export function calculatePayrollDraftSummary(params: {
         0
     );
 
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const flatAssignmentAllowances =
+      Number(assignment.house_rent || 0) +
+      Number(assignment.medical_allowance || 0) +
+      Number(assignment.conveyance_allowance || 0) +
+      Number(assignment.other_allowance || 0);
+
     const allowanceList =
       assignment.custom_allowances && assignment.custom_allowances.length > 0
         ? assignment.custom_allowances
         : tpl?.allowances ?? [];
 
     const allowanceTotal =
-      allowanceList.length > 0
-        ? allowanceList.reduce((sum, a) => {
-            const raw = Number(a.amount) || 0;
-            return sum + (a.is_percentage ? Math.round((basic * raw) / 100) : raw);
-          }, 0)
-        : Number(assignment.house_rent || 0) +
-          Number(assignment.medical_allowance || 0) +
-          Number(assignment.conveyance_allowance || 0) +
-          Number(assignment.other_allowance || 0);
+      flatAssignmentAllowances > 0
+        ? round2(flatAssignmentAllowances)
+        : allowanceList.length > 0
+        ? round2(
+            allowanceList.reduce((sum, a) => {
+              const raw = Number(a.amount) || 0;
+              return sum + (a.is_percentage ? round2((basic * raw) / 100) : raw);
+            }, 0)
+          )
+        : 0;
 
-    const gross = basic + allowanceTotal;
+    const gross = round2(basic + allowanceTotal);
 
     const templateDeductions =
       assignment.custom_deductions && assignment.custom_deductions.length > 0
@@ -159,7 +173,7 @@ export function calculatePayrollDraftSummary(params: {
 
     for (const d of templateDeductions) {
       const raw = Number(d.amount) || 0;
-      const amt = d.is_percentage ? Math.round((basic * raw) / 100) : raw;
+      const amt = d.is_percentage ? round2((basic * raw) / 100) : raw;
       const lower = (d.name || '').toLowerCase();
       if (lower.includes('tax') || lower.includes('paye')) {
         taxAmount += amt;
@@ -170,6 +184,13 @@ export function calculatePayrollDraftSummary(params: {
       }
     }
 
+    if (taxAmount === 0 && Number((assignment as any).tax_percent ?? tpl?.tax_percent ?? 0) > 0) {
+      taxAmount = round2((basic * Number((assignment as any).tax_percent ?? tpl?.tax_percent ?? 0)) / 100);
+    }
+    if (pensionAmount === 0 && Number((assignment as any).provident_fund_percent ?? tpl?.provident_fund_percent ?? 0) > 0) {
+      pensionAmount = round2((basic * Number((assignment as any).provident_fund_percent ?? tpl?.provident_fund_percent ?? 0)) / 100);
+    }
+
     const empLoans = activeLoans.filter((l) => l.employee_id === assignment.employee_id);
     const loanRepayment = empLoans.reduce((sum, l) => {
       const installment = Number(l.monthly_installment ?? l.installment_amount ?? 0);
@@ -178,11 +199,13 @@ export function calculatePayrollDraftSummary(params: {
     }, 0);
 
     const empCustomDeductions = deductions.filter((d) => d.employee_id === assignment.employee_id);
-    const customDeductionTotal = empCustomDeductions.reduce((sum, d) => {
-      const raw = Number(d.amount) || 0;
-      const isPercent = d.is_percentage || d.calculation_type === 'percent';
-      return sum + (isPercent ? Math.round((basic * raw) / 100) : raw);
-    }, 0);
+    const customDeductionTotal = round2(
+      empCustomDeductions.reduce((sum, d) => {
+        const raw = Number(d.amount) || 0;
+        const isPercent = d.is_percentage || d.calculation_type === 'percent';
+        return sum + (isPercent ? round2((basic * raw) / 100) : raw);
+      }, 0)
+    );
 
     const statutoryForEmp = taxAmount + pensionAmount + templateOtherStatutory;
     const totalDeductionForEmp = statutoryForEmp + loanRepayment + customDeductionTotal;
@@ -251,9 +274,9 @@ export function calculatePayrollDraftSummary(params: {
 }
 
 export interface DailyAttendanceStatusResult {
-  label: 'Single Punch' | 'On Time' | 'Late Arrival' | 'Half-Day' | 'Missing Punch' | 'Absent';
-  dashboardStatus: AttendanceEvaluationResult['status'];
-  badgeTone: 'slate' | 'emerald' | 'amber' | 'rose';
+  label: 'Single Punch' | 'On Time' | 'Late Arrival' | 'Half-Day' | 'Missing Punch' | 'Absent' | 'On Leave';
+  dashboardStatus: AttendanceEvaluationResult['status'] | 'On Leave';
+  badgeTone: 'slate' | 'emerald' | 'amber' | 'rose' | 'blue';
   evaluation: AttendanceEvaluationResult;
 }
 
@@ -265,6 +288,8 @@ export function classifyDailySummaryStatus(
     clockInTime?: string | null;
     clockOutTime?: string | null;
     punchCount?: number;
+    status?: string | null;
+    verificationSource?: string | null;
   },
   employee?: Pick<Employee, 'entityName' | 'departmentName'>
 ): DailyAttendanceStatusResult {
@@ -275,9 +300,18 @@ export function classifyDailySummaryStatus(
     date: summary.date,
     clockInTime: summary.clockInTime || null,
     clockOutTime: isSinglePunch ? null : summary.clockOutTime || null,
-    verificationSource: 'Biometric_ZKTeco',
+    verificationSource: summary.verificationSource || 'Biometric_ZKTeco',
     punchCount: summary.punchCount,
   });
+
+  if (summary.status === 'On Leave' || summary.verificationSource === 'Leave_Approval') {
+    return {
+      label: 'On Leave',
+      dashboardStatus: 'On Leave',
+      badgeTone: 'blue',
+      evaluation,
+    };
+  }
 
   if (isSinglePunch) {
     return {

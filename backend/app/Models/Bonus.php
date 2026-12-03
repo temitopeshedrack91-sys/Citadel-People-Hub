@@ -17,12 +17,19 @@ class Bonus extends Model
         'created_by',
     ];
 
+    protected $appends = ['bonus_name'];
+
     protected function casts(): array
     {
         return [
             'amount' => 'decimal:2',
             'bonus_date' => 'date:Y-m-d',
         ];
+    }
+
+    public function getBonusNameAttribute(): string
+    {
+        return (string) ($this->attributes['title'] ?? '');
     }
 
     public function employee(): BelongsTo

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
+use App\Models\Holiday;
 use App\Models\LeaveCategory;
 use App\Models\LeaveRequest;
 use App\Models\SystemNotification;
@@ -68,6 +69,8 @@ class LeaveWorkflowService
             ]);
         }
 
+        $this->assertEmployeeEligibleForLeave($employee, $data['leaveType']);
+
         $start = Carbon::createFromFormat('Y-m-d', $data['startDate'])->startOfDay();
         $end = Carbon::createFromFormat('Y-m-d', $data['endDate'])->startOfDay();
         if ($end->lt($start)) {
@@ -96,11 +99,9 @@ class LeaveWorkflowService
 
             $category = $this->leaves->findCategoryByName($data['leaveType'], true);
             if ($category === null) {
-                if (LeaveCategory::query()->exists()) {
-                    throw ValidationException::withMessages([
-                        'leaveType' => ["Leave category '{$data['leaveType']}' is not configured or is currently inactive."],
-                    ]);
-                }
+                throw ValidationException::withMessages([
+                    'leaveType' => ["Leave category '{$data['leaveType']}' is not configured or is currently inactive."],
+                ]);
             } else {
                 $yearBuckets = $this->computeYearDayBuckets($data['startDate'], $data['endDate'], $requestedDays);
                 $lockedBalances = [];
@@ -402,6 +403,7 @@ class LeaveWorkflowService
             );
 
             $leaveType = $data['leaveType'] ?? $record->leave_type;
+            $this->assertEmployeeEligibleForLeave($employee, $leaveType);
             $startDate = $data['startDate'] ?? $record->start_date->format('Y-m-d');
             $endDate = $data['endDate'] ?? $record->end_date->format('Y-m-d');
             $start = Carbon::createFromFormat('Y-m-d', $startDate)->startOfDay();
@@ -426,11 +428,9 @@ class LeaveWorkflowService
 
             $category = $this->leaves->findCategoryByName($leaveType, true);
             if ($category === null) {
-                if (LeaveCategory::query()->exists()) {
-                    throw ValidationException::withMessages([
-                        'leaveType' => ["Leave category '{$leaveType}' is not configured or is currently inactive."],
-                    ]);
-                }
+                throw ValidationException::withMessages([
+                    'leaveType' => ["Leave category '{$leaveType}' is not configured or is currently inactive."],
+                ]);
             } else {
                 $yearBuckets = $this->computeYearDayBuckets($startDate, $endDate, $requestedDays);
                 $lockedBalances = [];
@@ -587,10 +587,11 @@ class LeaveWorkflowService
         $end = $record->end_date->copy()->startOfDay();
         $entityName = $record->entity_name ?: ($employee->entity()->value('name') ?? '');
         $deptName = $record->department_name ?: ($employee->department()->value('name') ?? '');
+        $holidayDates = Holiday::approvedHolidayDateSet($cursor->format('Y-m-d'), $end->format('Y-m-d'));
 
         while ($cursor->lte($end)) {
-            if (! $cursor->isWeekend()) {
-                $dateStr = $cursor->format('Y-m-d');
+            $dateStr = $cursor->format('Y-m-d');
+            if (! $cursor->isWeekend() && ! isset($holidayDates[$dateStr])) {
                 $existing = AttendanceRecord::query()
                     ->where('employee_id', $employee->id)
                     ->whereDate('date', $dateStr)
@@ -650,11 +651,13 @@ class LeaveWorkflowService
         $requesterUser = User::query()->where('staff_id', $employee->staff_id)->first();
         if ($requesterUser !== null) {
             $stageLabel = $stage === 'MANAGER' ? 'Manager' : 'HR';
-            $statusMsg = $decision === 'Approved' && $stage === 'MANAGER'
-                ? "Approved by {$stageLabel} ({$record->manager_actor_name}); moved to HR for final approval."
-                : ($decision === 'Approved'
-                    ? "Final HR approval granted by {$record->hr_actor_name}."
-                    : "Rejected at {$stageLabel} stage.");
+            $statusMsg = match ($decision) {
+                'Approved' => $stage === 'MANAGER'
+                    ? "Approved by {$stageLabel} ({$record->manager_actor_name}); moved to HR for final approval."
+                    : "Final HR approval granted by {$record->hr_actor_name}.",
+                'Requires Correction' => "Returned for correction at {$stageLabel} stage".($record->approver_comments ? ": {$record->approver_comments}" : '.'),
+                default => "Rejected at {$stageLabel} stage.",
+            };
 
             SystemNotification::create([
                 'type' => 'Leave',
@@ -693,6 +696,42 @@ class LeaveWorkflowService
             ]);
         }
         RealtimeEventService::publish('notifications', 'INSERT');
+    }
+
+    /**
+     * Guard statutory and employment-status eligibility for leave requests.
+     *
+     * @throws ValidationException
+     */
+    private function assertEmployeeEligibleForLeave(Employee $employee, string $leaveType): void
+    {
+        $ineligibleStatuses = ['Inactive', 'Resigned', 'Terminated', 'Offboarded', 'Suspended', 'Retired'];
+        if (in_array((string) $employee->status, $ineligibleStatuses, true)) {
+            throw ValidationException::withMessages([
+                'employeeId' => ["Employees with status '{$employee->status}' are not eligible for leave requests."],
+            ]);
+        }
+
+        $normalizedType = strtolower(trim($leaveType));
+        if ((string) $employee->status === 'Probation' && $normalizedType === 'annual leave') {
+            throw ValidationException::withMessages([
+                'leaveType' => ['Employees on Probation are not eligible for Annual Leave until confirmation.'],
+            ]);
+        }
+
+        $gender = strtolower(trim((string) ($employee->gender ?? '')));
+        if ($gender !== '') {
+            if (str_contains($normalizedType, 'maternity') && $gender === 'male') {
+                throw ValidationException::withMessages([
+                    'leaveType' => ['Maternity Leave is only available to eligible female staff.'],
+                ]);
+            }
+            if (str_contains($normalizedType, 'paternity') && $gender === 'female') {
+                throw ValidationException::withMessages([
+                    'leaveType' => ['Paternity Leave is only available to eligible male staff.'],
+                ]);
+            }
+        }
     }
 
     /**

@@ -764,9 +764,11 @@ class DatabaseSeeder extends Seeder
                     continue;
                 }
                 $gross = (float) $tpl->basic_salary + (float) $tpl->house_rent + (float) $tpl->medical_allowance + (float) $tpl->conveyance_allowance + (float) $tpl->other_allowance;
-                $pf = round($gross * ((float) $tpl->provident_fund_percent / 100), 2);
-                $tax = round($gross * ((float) $tpl->tax_percent / 100), 2);
-                $net = round($gross - $pf - $tax, 2);
+                $basic = (float) $tpl->basic_salary;
+                $pf = round($basic * ((float) $tpl->provident_fund_percent / 100), 2);
+                $emprPf = round($basic * 0.10, 2);
+                $tax = round($basic * ((float) $tpl->tax_percent / 100), 2);
+                $net = max(0, round($gross - $pf - $tax, 2));
 
                 EmployeeSalaryTemplate::create([
                     'employee_id' => $emp->id,
@@ -788,14 +790,14 @@ class DatabaseSeeder extends Seeder
                     'employee_id' => $emp->id,
                     'employee_contribution_percent' => 8,
                     'employer_contribution_percent' => 10,
-                    'opening_balance' => $pf * 6,
+                    'opening_balance' => ($pf + $emprPf) * 5,
                     'effective_from' => now()->startOfYear()->toDateString(),
                 ]);
 
                 $grossSum += $gross;
                 $dedSum += ($pf + $tax);
                 $netSum += $net;
-                $itemRows[] = ['emp' => $emp, 'tpl' => $tpl, 'gross' => $gross, 'pf' => $pf, 'tax' => $tax, 'net' => $net];
+                $itemRows[] = ['emp' => $emp, 'tpl' => $tpl, 'gross' => $gross, 'pf' => $pf, 'empr_pf' => $emprPf, 'tax' => $tax, 'net' => $net];
             }
 
             $run = PayrollRun::create([
@@ -825,12 +827,27 @@ class DatabaseSeeder extends Seeder
                     'loan_deduction' => 0,
                     'other_deduction' => 0,
                     'provident_fund_deduction' => $row['pf'],
-                    'employer_pf_contribution' => round($row['gross'] * 0.10, 2),
+                    'employer_pf_contribution' => $row['empr_pf'],
                     'tax_deduction' => $row['tax'],
                     'total_deduction' => $row['pf'] + $row['tax'],
                     'net_payable' => $row['net'],
                     'payment_status' => 'paid',
                     'payment_reference' => 'GTB-BATCH-'.date('Ym').'-'.$row['emp']->id,
+                ]);
+
+                \App\Models\ProvidentFundTransaction::create([
+                    'employee_id' => $row['emp']->id,
+                    'payroll_run_id' => $run->id,
+                    'reference_no' => "PF-{$run->id}-{$row['emp']->id}",
+                    'transaction_date' => now()->endOfMonth()->toDateString(),
+                    'transaction_type' => 'contribution',
+                    'employee_contribution' => $row['pf'],
+                    'employer_contribution' => $row['empr_pf'],
+                    'adjustment_amount' => 0,
+                    'withdrawal_amount' => 0,
+                    'balance_after' => (($row['pf'] + $row['empr_pf']) * 6),
+                    'reason' => date('F Y').' monthly statutory pension contribution',
+                    'recorded_by' => $hrUser->id,
                 ]);
             }
 

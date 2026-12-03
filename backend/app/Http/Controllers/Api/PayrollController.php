@@ -233,13 +233,26 @@ class PayrollController extends Controller
         if (isset($input['effective_date']) && empty($input['effective_from'])) {
             $input['effective_from'] = $input['effective_date'];
         }
+        $tmpl = ! empty($input['salary_template_id']) ? SalaryTemplate::find($input['salary_template_id']) : null;
         if (empty($input['basic_salary'])) {
-            if (isset($input['override_basic_salary']) && $input['override_basic_salary'] !== null) {
+            if (isset($input['override_basic_salary']) && $input['override_basic_salary'] !== null && $input['override_basic_salary'] !== '') {
                 $input['basic_salary'] = $input['override_basic_salary'];
-            } elseif (!empty($input['salary_template_id'])) {
-                $tmpl = SalaryTemplate::find($input['salary_template_id']);
-                if ($tmpl) {
-                    $input['basic_salary'] = $tmpl->basic_salary;
+            } elseif ($tmpl) {
+                $input['basic_salary'] = $tmpl->basic_salary;
+            }
+        }
+        if ($tmpl) {
+            foreach ([
+                'pay_frequency',
+                'house_rent',
+                'medical_allowance',
+                'conveyance_allowance',
+                'other_allowance',
+                'provident_fund_percent',
+                'tax_percent',
+            ] as $inheritedField) {
+                if (! array_key_exists($inheritedField, $input) || $input[$inheritedField] === null || $input[$inheritedField] === '') {
+                    $input[$inheritedField] = $tmpl->{$inheritedField};
                 }
             }
         }
@@ -714,6 +727,30 @@ class PayrollController extends Controller
         $query = EmployeeProvidentFund::query()->with('employee:id,staff_id,full_name');
         $funds = $request->boolean('paginate') ? $query->paginate(50) : $query->get();
 
+        $collection = $funds instanceof \Illuminate\Pagination\AbstractPaginator ? $funds->getCollection() : $funds;
+        $employeeIds = $collection->pluck('employee_id')->filter()->unique()->values()->all();
+        $txTotals = $employeeIds === []
+            ? collect()
+            : \App\Models\ProvidentFundTransaction::query()
+                ->whereIn('employee_id', $employeeIds)
+                ->selectRaw('employee_id, COALESCE(SUM(employee_contribution), 0) as emp_sum, COALESCE(SUM(employer_contribution), 0) as empr_sum, COALESCE(SUM(adjustment_amount), 0) as adj_sum, COALESCE(SUM(withdrawal_amount), 0) as with_sum')
+                ->groupBy('employee_id')
+                ->get()
+                ->keyBy('employee_id');
+
+        $collection->transform(function (EmployeeProvidentFund $fund) use ($txTotals) {
+            $tx = $txTotals->get($fund->employee_id);
+            $empContrib = round((float) ($tx->emp_sum ?? 0), 2);
+            $emprContrib = round((float) ($tx->empr_sum ?? 0), 2);
+            $adj = round((float) ($tx->adj_sum ?? 0), 2);
+            $with = round((float) ($tx->with_sum ?? 0), 2);
+            $fund->setAttribute('total_employee_contribution', $empContrib);
+            $fund->setAttribute('total_employer_contribution', $emprContrib);
+            $fund->setAttribute('current_balance', round((float) $fund->opening_balance + $empContrib + $emprContrib + $adj - $with, 2));
+
+            return $fund;
+        });
+
         return response()->json(['data' => $funds]);
     }
 
@@ -768,16 +805,23 @@ class PayrollController extends Controller
     {
         $this->authorizeRole($request, self::HR_ROLES);
 
+        $input = $request->all();
+        if (empty($input['bonus_name']) && ! empty($input['title'])) {
+            $input['bonus_name'] = $input['title'];
+        }
+        $request->replace($input);
+
         $validated = $request->validate([
             'employee_id' => ['required', 'integer', 'exists:employees,id'],
             'bonus_name' => ['required', 'string', 'max:150'],
+            'bonus_type' => ['sometimes', 'nullable', 'string', 'max:60'],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'bonus_date' => ['required', 'date_format:Y-m-d'],
             'remarks' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $bonus = $this->payrollService->saveBonus($validated, (int) $request->user()->id);
-        AuditLogger::record($request, 'Payroll', 'Recorded employee bonus', $bonus->id, $bonus->bonus_name, null, (string) $bonus->amount);
+        AuditLogger::record($request, 'Payroll', 'Recorded employee bonus', $bonus->id, $bonus->title, null, (string) $bonus->amount);
         RealtimeEventService::publish('bonuses', 'INSERT', $bonus->id, ['employeeId' => $bonus->employee_id], (int) $request->user()->id);
 
         return response()->json(['data' => $bonus->load('employee:id,staff_id,full_name')], 201);
@@ -793,7 +837,7 @@ class PayrollController extends Controller
         $this->authorizeRole($request, self::HR_ROLES);
 
         $bonusId = $bonus->id;
-        $bonusName = $bonus->bonus_name;
+        $bonusName = $bonus->title ?: $bonus->bonus_name;
         $bonus->delete();
         AuditLogger::record($request, 'Payroll', 'Deleted employee bonus', $bonusId, $bonusName, 'Active', 'Deleted');
 
@@ -1387,6 +1431,28 @@ class PayrollController extends Controller
             ->get();
 
         return response()->json(['data' => $records]);
+    }
+
+    public function storeProrationRecord(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+        $validated = $request->validate([
+            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'period_start' => ['required', 'date_format:Y-m-d'],
+            'period_end' => ['required', 'date_format:Y-m-d', 'after_or_equal:period_start'],
+            'effective_start' => ['nullable', 'date_format:Y-m-d'],
+            'effective_end' => ['nullable', 'date_format:Y-m-d'],
+            'proration_reason' => ['nullable', 'string', 'max:80'],
+            'calculation_method' => ['nullable', Rule::in(['calendar_days', 'working_days', 'custom'])],
+            'proration_factor' => ['nullable', 'numeric', 'gt:0', 'lte:1'],
+            'full_basic_salary' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $record = $this->payrollService->saveProrationRecord($validated);
+        AuditLogger::record($request, 'Payroll', 'Recorded employee salary proration', $record->id, "Employee {$record->employee_id}", null, (string) $record->proration_factor);
+
+        return response()->json(['data' => $record->load('employee:id,staff_id,full_name')], 201);
     }
 
     /** @return array{name: array<int, string>, description: array<int, string>, entity_id: array<int, string>, penalty_type: array<int, string>, calculation_method: array<int, string>, amount_per_incident: array<int, string>, percentage_of_daily_rate: array<int, string>, tiered_rules: array<int, string>, grace_period_minutes: array<int, string>, max_incidents_per_period: array<int, string>, apply_to_gross: array<int, string>, is_active: array<int, string>} */

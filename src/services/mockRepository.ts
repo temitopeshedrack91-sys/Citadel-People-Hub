@@ -567,17 +567,19 @@ export class MockLeaveRepository implements ILeaveRepository {
   async createCategory(payload: {
     name: string;
     code?: string;
+    isPaid?: boolean;
     annualQuota: number;
     encashable: boolean;
     carryForwardLimit: number;
     description?: string;
   }): Promise<LeaveCategoryRecord> {
     await sleep();
+    const isPaid = payload.isPaid ?? payload.encashable;
     const created: LeaveCategoryRecord = {
       id: Date.now(),
       name: payload.name,
       code: payload.code || payload.name.slice(0, 4).toUpperCase(),
-      is_paid: payload.encashable,
+      is_paid: isPaid,
       encashable: payload.encashable,
       annualQuota: payload.annualQuota,
       carryForwardLimit: payload.carryForwardLimit,
@@ -594,6 +596,7 @@ export class MockLeaveRepository implements ILeaveRepository {
     payload: Partial<{
       name: string;
       code: string;
+      isPaid: boolean;
       annualQuota: number;
       encashable: boolean;
       carryForwardLimit: number;
@@ -607,7 +610,7 @@ export class MockLeaveRepository implements ILeaveRepository {
     const updated: LeaveCategoryRecord = {
       ...existing,
       ...payload,
-      is_paid: payload.encashable ?? existing.is_paid,
+      is_paid: payload.isPaid ?? payload.encashable ?? existing.is_paid,
     };
     this.categoriesStore[idx] = updated;
     return updated;
@@ -684,6 +687,7 @@ export class MockLeaveRepository implements ILeaveRepository {
         String(existing.employeeId) === String(request.employeeId) &&
         existing.status !== 'Rejected' &&
         existing.status !== 'Cancelled' &&
+        existing.status !== 'Requires Correction' &&
         existing.startDate <= request.endDate &&
         existing.endDate >= request.startDate
     );
@@ -720,6 +724,46 @@ export class MockLeaveRepository implements ILeaveRepository {
     leaveRequests.unshift(newRequest);
     saveStorage('leaves', leaveRequests);
     return newRequest;
+  }
+
+  async resubmitRequest(
+    requestId: string,
+    payload: {
+      leaveType?: string;
+      startDate?: string;
+      endDate?: string;
+      totalDays?: number;
+      reason?: string;
+      relievingStaffId?: string | null;
+      relievingStaffName?: string | null;
+      handoverColleague?: string | null;
+    }
+  ): Promise<LeaveRequest> {
+    await sleep();
+    this.refreshFromStorage();
+    const index = leaveRequests.findIndex((l) => String(l.id) === String(requestId));
+    if (index === -1) throw new Error('Leave request not found');
+    const existing = leaveRequests[index];
+    const nextStage = existing.managerId ? 'MANAGER' : 'HR';
+    const nextStatus = nextStage === 'MANAGER' ? 'Submitted' : 'Pending Review';
+    const updated: LeaveRequest = {
+      ...existing,
+      leaveType: (payload.leaveType as LeaveRequest['leaveType']) || existing.leaveType,
+      startDate: payload.startDate || existing.startDate,
+      endDate: payload.endDate || existing.endDate,
+      totalDays: payload.totalDays ?? existing.totalDays,
+      daysRequested: payload.totalDays ?? existing.daysRequested,
+      reason: payload.reason ?? existing.reason,
+      relievingStaffId: payload.relievingStaffId ?? existing.relievingStaffId,
+      relievingStaffName: payload.relievingStaffName ?? existing.relievingStaffName,
+      handoverColleague: payload.handoverColleague ?? existing.handoverColleague,
+      status: nextStatus as WorkflowStatus,
+      approvalStage: nextStage,
+      stoppedAtStage: null,
+    };
+    leaveRequests[index] = updated;
+    saveStorage('leaves', leaveRequests);
+    return updated;
   }
 
   async updateStatus(
@@ -1821,10 +1865,51 @@ export class MockPayrollRepository implements IPayrollRepository {
     return newPf;
   }
 
+  private mockBonuses: any[] = [];
+
+  async getBonuses(filter?: { employee_id?: string }): Promise<any[]> {
+    await sleep();
+    if (filter?.employee_id) {
+      return this.mockBonuses.filter((b) => String(b.employee_id) === String(filter.employee_id));
+    }
+    return [...this.mockBonuses];
+  }
+
+  async createBonus(data: {
+    employee_id: string;
+    bonus_name: string;
+    amount: number;
+    bonus_date: string;
+    remarks?: string;
+  }): Promise<any> {
+    await sleep();
+    const matchedEmp = employees.find((e) => String(e.id) === String(data.employee_id));
+    const entry = {
+      id: `bonus-${Date.now()}`,
+      employee_id: data.employee_id,
+      title: data.bonus_name,
+      bonus_name: data.bonus_name,
+      amount: data.amount,
+      bonus_date: data.bonus_date,
+      remarks: data.remarks || '',
+      employee: matchedEmp
+        ? { id: matchedEmp.id, staff_id: matchedEmp.staffId, full_name: matchedEmp.fullName }
+        : undefined,
+      created_at: new Date().toISOString(),
+    };
+    this.mockBonuses = [entry, ...this.mockBonuses];
+    return entry;
+  }
+
+  async deleteBonus(id: string): Promise<void> {
+    await sleep();
+    this.mockBonuses = this.mockBonuses.filter((b) => String(b.id) !== String(id));
+  }
+
   async getMonthlySummary(): Promise<PayrollMonthlySummaryRow[]> {
     await sleep();
     return employees
-      .filter((e) => e.status === 'Active')
+      .filter((e) => ['Active', 'Confirmed', 'Probation', 'On Leave'].includes(e.status))
       .map((e) => {
         const assignment = payrollAssignments.find((a) => String(a.employee_id) === String(e.id));
         const basic = Number(assignment?.basic_salary ?? 300000);
@@ -3288,7 +3373,7 @@ export class MockHolidayRepository implements IHolidayRepository {
     },
   ];
 
-  async getAll(): Promise<HolidayRecord[]> {
+  async getAll(_filter?: { year?: number; month?: number; region?: string; approvedOnly?: boolean }): Promise<HolidayRecord[]> {
     await sleep();
     return [...this.store];
   }

@@ -464,6 +464,32 @@ export class SupabaseLeaveRepository implements ILeaveRepository {
     return found ? { ...found, status } : all[0];
   }
 
+  async resubmitRequest(
+    requestId: string,
+    payload: {
+      leaveType?: string;
+      startDate?: string;
+      endDate?: string;
+      totalDays?: number;
+      reason?: string;
+    }
+  ): Promise<LeaveRequest> {
+    await supabase
+      .from('leave_requests')
+      .update({
+        type: payload.leaveType,
+        start_date: payload.startDate,
+        end_date: payload.endDate,
+        days_requested: payload.totalDays,
+        reason: payload.reason,
+        status: 'Submitted',
+      })
+      .eq('id', requestId);
+    const all = await this.getAll();
+    const found = all.find((l) => l.id === requestId);
+    return found ?? all[0];
+  }
+
   async getCategories(): Promise<LeaveCategoryRecord[]> {
     return [
       { id: 1, name: 'Annual Leave', code: 'ANNUAL', is_paid: true, is_active: true },
@@ -964,6 +990,28 @@ export class SupabasePayrollRepository implements IPayrollRepository {
         estimatedGross: basic + allowanceTotal,
       };
     });
+  }
+
+  async getBonuses(_filter?: { employee_id?: string }): Promise<any[]> {
+    return [];
+  }
+
+  async createBonus(data: {
+    employee_id: string;
+    bonus_name: string;
+    amount: number;
+    bonus_date: string;
+    remarks?: string;
+  }): Promise<any> {
+    return {
+      id: `bonus-${Date.now()}`,
+      title: data.bonus_name,
+      ...data,
+    };
+  }
+
+  async deleteBonus(_id: string): Promise<void> {
+    return;
   }
 
   async getLoans(filter?: { employee_id?: string; status?: string }): Promise<EmployeeLoan[]> {

@@ -98,6 +98,26 @@ export const PayrollView: React.FC = () => {
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
   const [isAssignmentModalOpen, setIsAssignmentModalOpen] = useState(false);
   const [isLoanModalOpen, setIsLoanModalOpen] = useState(false);
+  const [bonuses, setBonuses] = useState<any[]>([]);
+  const [isDeductionModalOpen, setIsDeductionModalOpen] = useState(false);
+  const [isBonusModalOpen, setIsBonusModalOpen] = useState(false);
+  const [deductionForm, setDeductionForm] = useState({
+    employee_id: '',
+    title: '',
+    deduction_type: 'other',
+    amount: 5000,
+    is_percentage: false,
+    start_date: new Date().toISOString().split('T')[0],
+    end_date: '',
+    is_recurring: true,
+  });
+  const [bonusForm, setBonusForm] = useState({
+    employee_id: '',
+    bonus_name: '',
+    amount: 25000,
+    bonus_date: new Date().toISOString().split('T')[0],
+    remarks: '',
+  });
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
   const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
@@ -189,7 +209,7 @@ export const PayrollView: React.FC = () => {
       };
 
       if (payrollPerms.canManagePayroll) {
-        const [rList, pList, tList, aList, lList, dList, pfList, empList, summaryRes] = await Promise.allSettled([
+        const [rList, pList, tList, aList, lList, dList, pfList, empList, summaryRes, bonusRes] = await Promise.allSettled([
           payrollRepository.getPayrollRuns(),
           payrollRepository.getPayslips(),
           payrollRepository.getSalaryTemplates(),
@@ -201,6 +221,7 @@ export const PayrollView: React.FC = () => {
           payrollRepository.getMonthlySummary
             ? payrollRepository.getMonthlySummary({ month: summaryMonth })
             : Promise.resolve([]),
+          payrollRepository.getBonuses ? payrollRepository.getBonuses() : Promise.resolve([]),
         ]);
 
         const failed = [rList, pList, tList, aList, lList, dList, pfList, empList]
@@ -216,6 +237,7 @@ export const PayrollView: React.FC = () => {
         if (pfList.status === 'fulfilled') setProvidentFunds(toArr(pfList.value));
         if (empList.status === 'fulfilled') setEmployees(toArr(empList.value));
         if (summaryRes.status === 'fulfilled') setMonthlySummary(toArr(summaryRes.value));
+        if (bonusRes.status === 'fulfilled') setBonuses(toArr(bonusRes.value));
         if (failed.length > 0) setDataLoadError(failed.join('; '));
         else setDataLoadError(null);
       } else {
@@ -632,6 +654,84 @@ export const PayrollView: React.FC = () => {
     }
   };
 
+  // Handle Create Custom Deduction
+  const handleCreateDeduction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deductionForm.employee_id || !deductionForm.title.trim()) {
+      showError('Please select an employee and enter a deduction title.');
+      return;
+    }
+    try {
+      await payrollRepository.createDeduction({
+        employee_id: deductionForm.employee_id,
+        title: deductionForm.title.trim(),
+        deduction_type: deductionForm.deduction_type,
+        amount: Number(deductionForm.amount),
+        is_percentage: deductionForm.is_percentage,
+        start_date: deductionForm.start_date,
+        end_date: deductionForm.end_date ? deductionForm.end_date : null,
+        is_recurring: deductionForm.is_recurring,
+      });
+      setIsDeductionModalOpen(false);
+      setDeductionForm({
+        employee_id: '',
+        title: '',
+        deduction_type: 'other',
+        amount: 5000,
+        is_percentage: false,
+        start_date: new Date().toISOString().split('T')[0],
+        end_date: '',
+        is_recurring: true,
+      });
+      showNotification('Custom staff deduction recorded.');
+      loadData();
+    } catch (err: any) {
+      showError(`Failed to create deduction: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  // Handle Create Bonus
+  const handleCreateBonus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bonusForm.employee_id || !bonusForm.bonus_name.trim() || !payrollRepository.createBonus) {
+      showError('Please select an employee and enter a bonus title.');
+      return;
+    }
+    try {
+      await payrollRepository.createBonus({
+        employee_id: bonusForm.employee_id,
+        bonus_name: bonusForm.bonus_name.trim(),
+        amount: Number(bonusForm.amount),
+        bonus_date: bonusForm.bonus_date,
+        remarks: bonusForm.remarks || undefined,
+      });
+      setIsBonusModalOpen(false);
+      setBonusForm({
+        employee_id: '',
+        bonus_name: '',
+        amount: 25000,
+        bonus_date: new Date().toISOString().split('T')[0],
+        remarks: '',
+      });
+      showNotification('Employee bonus recorded for payroll accrual.');
+      loadData();
+    } catch (err: any) {
+      showError(`Failed to save bonus: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  // Handle Delete Bonus
+  const handleDeleteBonus = async (bonusId: string) => {
+    if (!payrollRepository.deleteBonus) return;
+    try {
+      await payrollRepository.deleteBonus(bonusId);
+      showNotification('Bonus entry deleted.');
+      loadData();
+    } catch (err: any) {
+      showError(`Failed to delete bonus: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
   // Download official CGCC CSV Payroll Worksheet template
   const handleDownloadTemplate = () => {
     try {
@@ -667,8 +767,8 @@ export const PayrollView: React.FC = () => {
         const transport = Math.round(gross * 0.15);
         const medical = Math.round(gross * 0.10);
         const other = Math.round(gross * 0.10);
-        const paye = Math.round(gross * 0.095);
-        const pension = Math.round((basic + housing + transport) * 0.08);
+        const paye = Math.round(basic * 0.10);
+        const pension = Math.round(basic * 0.08);
         const loan = idx === 1 ? 25000 : 0;
         const penalty = 0;
         const deductions = paye + pension + loan + penalty;
@@ -728,8 +828,8 @@ export const PayrollView: React.FC = () => {
       const transport = Math.round(gross * 0.15);
       const medical = Math.round(gross * 0.10);
       const other = Math.round(gross * 0.10);
-      const paye = Math.round(gross * 0.095);
-      const pension = Math.round((basic + housing + transport) * 0.08);
+      const paye = Math.round(basic * 0.10);
+      const pension = Math.round(basic * 0.08);
       const loan = idx === 1 ? 25000 : 0;
       const penalty = idx === 3 ? 15000 : 0;
       const totalDeductions = paye + pension + loan + penalty;
@@ -852,40 +952,88 @@ export const PayrollView: React.FC = () => {
       let createdRunLabel = periodLabel;
 
       if (
-        uploadedWorksheetFile &&
         'importExcelPayroll' in payrollRepository &&
         typeof payrollRepository.importExcelPayroll === 'function' &&
         'processImportBatch' in payrollRepository &&
         typeof payrollRepository.processImportBatch === 'function'
       ) {
-        const mappings = [
-          { excel_column: 'Staff ID', payroll_field: 'staff_id', field_type: 'identifier', is_required: true, is_identifier: true },
-          { excel_column: 'Basic Salary (40%)', payroll_field: 'basic_salary', field_type: 'earning' },
-          { excel_column: 'Housing Allowance (25%)', payroll_field: 'house_rent', field_type: 'earning' },
-          { excel_column: 'Transport Allowance (15%)', payroll_field: 'conveyance_allowance', field_type: 'earning' },
-          { excel_column: 'Medical Allowance (10%)', payroll_field: 'medical_allowance', field_type: 'earning' },
-          { excel_column: 'Other Allowance (10%)', payroll_field: 'other_allowance', field_type: 'earning' },
-          { excel_column: 'PAYE Tax', payroll_field: 'tax_deduction', field_type: 'deduction' },
-          { excel_column: 'Pension Employee (8%)', payroll_field: 'provident_fund_deduction', field_type: 'deduction' },
-          { excel_column: 'Loan Deduction', payroll_field: 'loan_deduction', field_type: 'deduction' },
-          { excel_column: 'Attendance Penalty', payroll_field: 'attendance_penalty', field_type: 'deduction' },
-        ];
-        const batch = await payrollRepository.importExcelPayroll({
-          file: uploadedWorksheetFile,
-          mappings,
-          import_options: { pay_frequency: 'monthly' },
-        });
-        const processed = await payrollRepository.processImportBatch(String(batch.id), {
-          create_payroll_run: true,
-          period_start: periodStart,
-          period_end: periodEnd,
-          pay_date: payDate,
-          pay_frequency: 'monthly',
-          period_label: periodLabel,
-        });
-        createdRunId = String(processed?.payroll_run?.id ?? batch.payroll_run_id ?? batch.id);
-        createdRunLabel = processed?.payroll_run?.period_label || periodLabel;
-      } else {
+        let fileToImport = uploadedWorksheetFile;
+        if (!fileToImport && worksheetData.length > 0 && typeof File !== 'undefined') {
+          const csvHeaders = [
+            'Staff ID',
+            'Full Name',
+            'Department',
+            'Basic Salary (40%)',
+            'Housing Allowance (25%)',
+            'Transport Allowance (15%)',
+            'Medical Allowance (10%)',
+            'Other Allowance (10%)',
+            'Gross Salary (100%)',
+            'PAYE Tax',
+            'Pension Employee (8%)',
+            'Loan Deduction',
+            'Attendance Penalty',
+            'Total Deductions',
+            'Net Take-Home',
+          ];
+          const csvRows = worksheetData.map((r) =>
+            [
+              r.staffId,
+              `"${String(r.fullName).replace(/"/g, '""')}"`,
+              `"${String(r.department).replace(/"/g, '""')}"`,
+              r.basic,
+              r.housing,
+              r.transport,
+              r.medical,
+              r.other,
+              r.gross,
+              r.paye,
+              r.pension,
+              r.loan,
+              r.penalty,
+              r.totalDeductions,
+              r.net,
+            ].join(',')
+          );
+          fileToImport = new File(
+            [[csvHeaders.join(','), ...csvRows].join('\n')],
+            worksheetFilename || 'CGCC_Official_Monthly_Payroll_Worksheet.csv',
+            { type: 'text/csv' }
+          );
+        }
+
+        if (fileToImport) {
+          const mappings = [
+            { excel_column: 'Staff ID', payroll_field: 'staff_id', field_type: 'identifier', is_required: true, is_identifier: true },
+            { excel_column: 'Basic Salary (40%)', payroll_field: 'basic_salary', field_type: 'earning' },
+            { excel_column: 'Housing Allowance (25%)', payroll_field: 'house_rent', field_type: 'earning' },
+            { excel_column: 'Transport Allowance (15%)', payroll_field: 'conveyance_allowance', field_type: 'earning' },
+            { excel_column: 'Medical Allowance (10%)', payroll_field: 'medical_allowance', field_type: 'earning' },
+            { excel_column: 'Other Allowance (10%)', payroll_field: 'other_allowance', field_type: 'earning' },
+            { excel_column: 'PAYE Tax', payroll_field: 'tax_deduction', field_type: 'deduction' },
+            { excel_column: 'Pension Employee (8%)', payroll_field: 'provident_fund_deduction', field_type: 'deduction' },
+            { excel_column: 'Loan Deduction', payroll_field: 'loan_deduction', field_type: 'deduction' },
+            { excel_column: 'Attendance Penalty', payroll_field: 'attendance_penalty', field_type: 'deduction' },
+          ];
+          const batch = await payrollRepository.importExcelPayroll({
+            file: fileToImport,
+            mappings,
+            import_options: { pay_frequency: 'monthly' },
+          });
+          const processed = await payrollRepository.processImportBatch(String(batch.id), {
+            create_payroll_run: true,
+            period_start: periodStart,
+            period_end: periodEnd,
+            pay_date: payDate,
+            pay_frequency: 'monthly',
+            period_label: periodLabel,
+          });
+          createdRunId = String(processed?.payroll_run?.id ?? batch.payroll_run_id ?? batch.id);
+          createdRunLabel = processed?.payroll_run?.period_label || periodLabel;
+        }
+      }
+
+      if (!createdRunId) {
         const created = await payrollRepository.generatePayrollRun({
           title: periodLabel,
           period_label: periodLabel,
@@ -898,6 +1046,7 @@ export const PayrollView: React.FC = () => {
         createdRunId = created.id;
         createdRunLabel = created.run_number || periodLabel;
       }
+      setUploadedWorksheetFile(null);
 
       await auditRepository.logAction({
         userId: currentUser?.id || 'sys-admin',
@@ -1625,6 +1774,7 @@ export const PayrollView: React.FC = () => {
                   onClick={() => {
                     setWorksheetData([]);
                     setWorksheetFilename(null);
+                    setUploadedWorksheetFile(null);
                   }}
                   className="text-slate-400 hover:text-slate-600"
                   title="Clear worksheet"
@@ -1839,7 +1989,9 @@ export const PayrollView: React.FC = () => {
                     {tpl.deductions?.map((d, i) => (
                       <div key={i} className="flex justify-between text-xs text-rose-600">
                         <span>{d.name}</span>
-                        <span className="font-semibold">-{formatMoney(d.amount)}</span>
+                        <span className="font-semibold">
+                          {d.is_percentage ? `-${Number(d.amount || 0)}%` : `-${formatMoney(d.amount)}`}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -1900,6 +2052,7 @@ export const PayrollView: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {assignments.map((asgn) => {
                     const basic =
+                      asgn.basic_salary ??
                       asgn.override_basic_salary ??
                       asgn.salary_template?.basic_salary ??
                       0;
@@ -2068,80 +2221,156 @@ export const PayrollView: React.FC = () => {
 
       {/* TAB CONTENT 6: DEDUCTIONS & PROVIDENT FUND */}
       {activeTab === 'deductions' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Custom Recurring Deductions */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Custom Staff Deductions</h3>
-                <p className="text-xs text-slate-500">
-                  Cooperative dues, voluntary savings, union contributions.
-                </p>
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Custom Recurring Deductions */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Custom Staff Deductions</h3>
+                  <p className="text-xs text-slate-500">
+                    Cooperative dues, voluntary savings, union contributions.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsDeductionModalOpen(true)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold rounded-xl cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Deduction</span>
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-400">
+                    <tr>
+                      <th className="p-2.5">Staff</th>
+                      <th className="p-2.5">Deduction Title</th>
+                      <th className="p-2.5 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {deductions.map((d) => (
+                      <tr key={d.id}>
+                        <td className="p-2.5 font-bold text-slate-900">
+                          {(d.employee as any)?.full_name || d.employee?.name || d.employee_id}
+                        </td>
+                        <td className="p-2.5">{d.title || d.deduction_type || d.reason || 'Custom Deduction'}</td>
+                        <td className="p-2.5 text-right font-black text-rose-600">
+                          {d.is_percentage || d.calculation_type === 'percent'
+                            ? `-${Number(d.amount || 0)}%`
+                            : `-${formatMoney(d.amount)}`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-600">
-                <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-400">
-                  <tr>
-                    <th className="p-2.5">Staff</th>
-                    <th className="p-2.5">Deduction Title</th>
-                    <th className="p-2.5 text-right">Amount</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {deductions.map((d) => (
-                    <tr key={d.id}>
-                      <td className="p-2.5 font-bold text-slate-900">
-                        {(d.employee as any)?.full_name || d.employee?.name || d.employee_id}
-                      </td>
-                      <td className="p-2.5">{d.title || d.deduction_type || d.reason || 'Custom Deduction'}</td>
-                      <td className="p-2.5 text-right font-black text-rose-600">
-                        -{formatMoney(d.amount)}
-                      </td>
+
+            {/* Provident Fund & Pension Pool */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Provident Fund & Pension Pool</h3>
+                  <p className="text-xs text-slate-500">
+                    8% Employee contribution matched by 10% Employer contribution.
+                  </p>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-400">
+                    <tr>
+                      <th className="p-2.5">Staff</th>
+                      <th className="p-2.5 text-right">Employee (8%)</th>
+                      <th className="p-2.5 text-right">Employer (10%)</th>
+                      <th className="p-2.5 text-right">Cumulative Balance</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {providentFunds.map((pf) => (
+                      <tr key={pf.id}>
+                        <td className="p-2.5 font-bold text-slate-900">
+                          {pf.employee?.full_name || pf.employee?.name || pf.employee_id}
+                        </td>
+                        <td className="p-2.5 text-right font-medium text-slate-700">
+                          {formatMoney(pf.total_employee_contribution)}
+                        </td>
+                        <td className="p-2.5 text-right font-medium text-emerald-700">
+                          {formatMoney(pf.total_employer_contribution)}
+                        </td>
+                        <td className="p-2.5 text-right font-black text-[#0B1F3A]">
+                          {formatMoney(pf.current_balance)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
 
-          {/* Provident Fund & Pension Pool */}
+          {/* Discretionary & Performance Bonuses */}
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Provident Fund & Pension Pool</h3>
+                <h3 className="text-sm font-bold text-slate-900">Employee Bonuses &amp; Incentives</h3>
                 <p className="text-xs text-slate-500">
-                  8% Employee contribution matched by 10% Employer contribution.
+                  Bonuses dated inside a pay run period automatically accrue into gross salary.
                 </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsBonusModalOpen(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#0B1F3A] hover:bg-[#174EA6] text-white text-xs font-bold rounded-xl cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Record Bonus</span>
+              </button>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-600">
                 <thead className="bg-slate-50 text-[10px] font-bold uppercase text-slate-400">
                   <tr>
                     <th className="p-2.5">Staff</th>
-                    <th className="p-2.5 text-right">Employee (8%)</th>
-                    <th className="p-2.5 text-right">Employer (10%)</th>
-                    <th className="p-2.5 text-right">Cumulative Balance</th>
+                    <th className="p-2.5">Bonus Title</th>
+                    <th className="p-2.5">Bonus Date</th>
+                    <th className="p-2.5 text-right">Amount</th>
+                    <th className="p-2.5 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {providentFunds.map((pf) => (
-                    <tr key={pf.id}>
-                      <td className="p-2.5 font-bold text-slate-900">
-                        {pf.employee?.full_name || pf.employee?.name || pf.employee_id}
-                      </td>
-                      <td className="p-2.5 text-right font-medium text-slate-700">
-                        {formatMoney(pf.total_employee_contribution)}
-                      </td>
-                      <td className="p-2.5 text-right font-medium text-emerald-700">
-                        {formatMoney(pf.total_employer_contribution)}
-                      </td>
-                      <td className="p-2.5 text-right font-black text-[#0B1F3A]">
-                        {formatMoney(pf.current_balance)}
+                  {bonuses.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="p-4 text-center text-slate-400">
+                        No discretionary bonuses recorded yet.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    bonuses.map((b) => (
+                      <tr key={b.id}>
+                        <td className="p-2.5 font-bold text-slate-900">
+                          {b.employee?.full_name || b.employee?.name || b.employee_id}
+                        </td>
+                        <td className="p-2.5">{b.title || b.bonus_name}</td>
+                        <td className="p-2.5 font-mono text-slate-600">{b.bonus_date}</td>
+                        <td className="p-2.5 text-right font-black text-emerald-700">
+                          +{formatMoney(Number(b.amount || 0))}
+                        </td>
+                        <td className="p-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteBonus(String(b.id))}
+                            className="px-2 py-1 text-[11px] font-bold text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -2389,8 +2618,8 @@ export const PayrollView: React.FC = () => {
                         { name: 'Other / Meal Allowance (10%)', amount: 75000 },
                       ],
                       deductions: [
-                        { name: 'Statutory PAYE Tax', amount: 48500 },
-                        { name: 'Employee Pension Contribution (8%)', amount: 39000 },
+                        { name: 'Statutory PAYE Tax (10%)', amount: 10, is_percentage: true },
+                        { name: 'Employee Pension Contribution (8%)', amount: 8, is_percentage: true },
                       ],
                     });
                   }}
@@ -2800,6 +3029,206 @@ export const PayrollView: React.FC = () => {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD CUSTOM DEDUCTION */}
+      {isDeductionModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold text-slate-900">Add Custom Staff Deduction</h2>
+              <button
+                type="button"
+                onClick={() => setIsDeductionModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateDeduction} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Employee *</label>
+                <select
+                  required
+                  value={deductionForm.employee_id}
+                  onChange={(e) => setDeductionForm({ ...deductionForm, employee_id: e.target.value })}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                >
+                  <option value="">Select Employee...</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.staffId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Deduction Title *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Staff Cooperative Savings"
+                  value={deductionForm.title}
+                  onChange={(e) => setDeductionForm({ ...deductionForm, title: e.target.value })}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Amount *</label>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={deductionForm.amount}
+                    onChange={(e) => setDeductionForm({ ...deductionForm, amount: Number(e.target.value) })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Effective From *</label>
+                  <input
+                    type="date"
+                    required
+                    value={deductionForm.start_date}
+                    onChange={(e) => setDeductionForm({ ...deductionForm, start_date: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <label className="inline-flex items-center gap-2 text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={deductionForm.is_percentage}
+                    onChange={(e) => setDeductionForm({ ...deductionForm, is_percentage: e.target.checked })}
+                  />
+                  Percentage of Basic Salary (%)
+                </label>
+                <label className="inline-flex items-center gap-2 text-slate-700 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={deductionForm.is_recurring}
+                    onChange={(e) => setDeductionForm({ ...deductionForm, is_recurring: e.target.checked })}
+                  />
+                  Recurring Monthly
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsDeductionModalOpen(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl cursor-pointer"
+                >
+                  Save Deduction
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: RECORD EMPLOYEE BONUS */}
+      {isBonusModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold text-slate-900">Record Employee Bonus</h2>
+              <button
+                type="button"
+                onClick={() => setIsBonusModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateBonus} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Employee *</label>
+                <select
+                  required
+                  value={bonusForm.employee_id}
+                  onChange={(e) => setBonusForm({ ...bonusForm, employee_id: e.target.value })}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                >
+                  <option value="">Select Employee...</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.staffId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Bonus Title *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Q4 Performance Recognition Bonus"
+                  value={bonusForm.bonus_name}
+                  onChange={(e) => setBonusForm({ ...bonusForm, bonus_name: e.target.value })}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Amount (₦) *</label>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    value={bonusForm.amount}
+                    onChange={(e) => setBonusForm({ ...bonusForm, amount: Number(e.target.value) })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Bonus Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={bonusForm.bonus_date}
+                    onChange={(e) => setBonusForm({ ...bonusForm, bonus_date: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Remarks</label>
+                <input
+                  type="text"
+                  placeholder="Optional justification..."
+                  value={bonusForm.remarks}
+                  onChange={(e) => setBonusForm({ ...bonusForm, remarks: e.target.value })}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsBonusModalOpen(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-[#0B1F3A] hover:bg-[#174EA6] text-white font-bold rounded-xl cursor-pointer"
+                >
+                  Save Bonus
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

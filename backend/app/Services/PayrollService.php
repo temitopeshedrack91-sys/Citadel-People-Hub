@@ -162,12 +162,70 @@ class PayrollService
      */
     public function saveBonus(array $payload, int $userId, ?Bonus $bonus = null): Bonus
     {
+        $title = trim((string) ($payload['title'] ?? $payload['bonus_name'] ?? 'Discretionary Bonus'));
+        $normalized = [
+            'employee_id' => $payload['employee_id'],
+            'title' => $title !== '' ? $title : 'Discretionary Bonus',
+            'amount' => $payload['amount'],
+            'bonus_date' => $payload['bonus_date'],
+            'bonus_type' => $payload['bonus_type'] ?? 'discretionary',
+            'remarks' => $payload['remarks'] ?? null,
+            'created_by' => $payload['created_by'] ?? $userId,
+        ];
+
         $bonus ??= new Bonus(['created_by' => $userId]);
-        $bonus->fill($payload);
+        $bonus->fill($normalized);
         $bonus->created_by ??= $userId;
         $bonus->save();
 
         return $bonus;
+    }
+
+    public function saveProrationRecord(array $payload): EmployeeProrationRecord
+    {
+        $periodStart = CarbonImmutable::parse($payload['period_start']);
+        $periodEnd = CarbonImmutable::parse($payload['period_end']);
+        $effectiveStart = CarbonImmutable::parse($payload['effective_start'] ?? $payload['period_start']);
+        $effectiveEnd = CarbonImmutable::parse($payload['effective_end'] ?? $payload['period_end']);
+
+        $calendarDays = max(1, (int) $periodStart->diffInDays($periodEnd) + 1);
+        $eligibleDays = max(1, min($calendarDays, (int) $effectiveStart->diffInDays($effectiveEnd) + 1));
+
+        $workingDays = 0;
+        $cursor = $periodStart;
+        while ($cursor->lte($periodEnd)) {
+            if (! $cursor->isWeekend()) {
+                $workingDays++;
+            }
+            $cursor = $cursor->addDay();
+        }
+        $workingDays = max(1, $workingDays);
+
+        $assignment = $this->activeSalaryAssignment((int) $payload['employee_id'], $periodEnd);
+        $fullBasic = (float) ($payload['full_basic_salary'] ?? $assignment?->basic_salary ?? 0);
+        $factor = isset($payload['proration_factor'])
+            ? max(0.01, min(1.0, (float) $payload['proration_factor']))
+            : round($eligibleDays / $calendarDays, 6);
+        $proratedBasic = round($fullBasic * $factor, 2);
+
+        return EmployeeProrationRecord::query()->create([
+            'employee_id' => $payload['employee_id'],
+            'payroll_run_id' => $payload['payroll_run_id'] ?? null,
+            'payroll_item_id' => $payload['payroll_item_id'] ?? null,
+            'proration_reason' => $payload['proration_reason'] ?? 'manual_adjustment',
+            'period_start' => $periodStart->toDateString(),
+            'period_end' => $periodEnd->toDateString(),
+            'effective_start' => $effectiveStart->toDateString(),
+            'effective_end' => $effectiveEnd->toDateString(),
+            'calendar_days_in_period' => $calendarDays,
+            'working_days_in_period' => $workingDays,
+            'eligible_days' => $eligibleDays,
+            'calculation_method' => $payload['calculation_method'] ?? 'calendar_days',
+            'full_basic_salary' => $fullBasic,
+            'prorated_basic_salary' => $proratedBasic,
+            'proration_factor' => $factor,
+            'notes' => $payload['notes'] ?? null,
+        ]);
     }
 
     /**
@@ -489,6 +547,9 @@ class PayrollService
             $overtimeRows = Overtime::query()
                 ->whereIn('employee_id', $employeeIds)
                 ->where('status', 'approved')
+                ->where(function ($q) {
+                    $q->whereNull('currency')->orWhereRaw("UPPER(currency) = 'NGN'");
+                })
                 ->whereBetween('date', [$periodStart->toDateString(), $periodEnd->toDateString()])
                 ->selectRaw('employee_id, COALESCE(SUM(hours), 0) as hours_total, COALESCE(SUM(amount), 0) as amount_total')
                 ->groupBy('employee_id')
@@ -669,16 +730,34 @@ class PayrollService
         $basicSalary = $fullBasicSalary;
         $allowanceTotal = $fullAllowanceTotal;
 
-        // Apply configured EmployeeProrationRecord or mid-period hire proration
+        // Apply configured EmployeeProrationRecord or mid-period hire/exit proration
         $prorationRecord = ($preloaded['prorations'][$employee->id] ?? collect())->first();
         $prorationFactor = 1.0;
         if ($prorationRecord && (float) $prorationRecord->proration_factor > 0 && (float) $prorationRecord->proration_factor < 1.0) {
             $prorationFactor = (float) $prorationRecord->proration_factor;
-        } elseif ($employee->hire_date !== null) {
-            $hireDate = CarbonImmutable::parse($employee->hire_date);
-            if ($hireDate->greaterThan($periodStart) && $hireDate->lessThanOrEqualTo($periodEnd)) {
-                $calendarDays = max(1, (int) $periodStart->diffInDays($periodEnd) + 1);
-                $eligibleDays = max(1, (int) $hireDate->diffInDays($periodEnd) + 1);
+        } else {
+            $calendarDays = max(1, (int) $periodStart->diffInDays($periodEnd) + 1);
+            $effectiveStart = $periodStart;
+            $effectiveEnd = $periodEnd;
+
+            $joinValue = $employee->employment_date ?? $employee->hire_date;
+            if ($joinValue !== null) {
+                $hireDate = CarbonImmutable::parse($joinValue);
+                if ($hireDate->greaterThan($effectiveStart) && $hireDate->lessThanOrEqualTo($effectiveEnd)) {
+                    $effectiveStart = $hireDate;
+                }
+            }
+
+            $exitValue = $employee->termination_date ?? null;
+            if ($exitValue !== null) {
+                $exitDate = CarbonImmutable::parse($exitValue);
+                if ($exitDate->greaterThanOrEqualTo($effectiveStart) && $exitDate->lessThan($effectiveEnd)) {
+                    $effectiveEnd = $exitDate;
+                }
+            }
+
+            if ($effectiveStart->greaterThan($periodStart) || $effectiveEnd->lessThan($periodEnd)) {
+                $eligibleDays = max(1, (int) $effectiveStart->diffInDays($effectiveEnd) + 1);
                 $prorationFactor = round($eligibleDays / $calendarDays, 6);
             }
         }
@@ -721,6 +800,9 @@ class PayrollService
             $otAgg = Overtime::query()
                 ->where('employee_id', $employee->id)
                 ->where('status', 'approved')
+                ->where(function ($q) {
+                    $q->whereNull('currency')->orWhereRaw("UPPER(currency) = 'NGN'");
+                })
                 ->whereBetween('date', [$periodStart->toDateString(), $periodEnd->toDateString()])
                 ->selectRaw('COALESCE(SUM(hours), 0) as hours_total, COALESCE(SUM(amount), 0) as amount_total')
                 ->first();
@@ -1036,6 +1118,9 @@ class PayrollService
         $overtimesByEmp = Overtime::query()
             ->whereIn('employee_id', $employeeIds)
             ->where('status', 'approved')
+            ->where(function ($q) {
+                $q->whereNull('currency')->orWhereRaw("UPPER(currency) = 'NGN'");
+            })
             ->whereBetween('date', [$periodStart->toDateString(), $periodEnd->toDateString()])
             ->selectRaw('employee_id, COALESCE(SUM(hours), 0) as hours_total, COALESCE(SUM(amount), 0) as amount_total')
             ->groupBy('employee_id')
@@ -1245,11 +1330,31 @@ class PayrollService
             }
 
             $rateBase = $rule->apply_to_gross ? $dailyBaseRate : $dailyBasicRate;
-            $amount = match ($rule->calculation_method) {
-                'fixed_per_incident' => round($incidents * (float) ($rule->amount_per_incident ?? 0), 2),
-                'percentage_of_daily_rate' => round($incidents * $rateBase * ((float) ($rule->percentage_of_daily_rate ?? 0) / 100), 2),
-                default => round($incidents * (float) ($rule->amount_per_incident ?? 0), 2),
-            };
+            $amount = 0.0;
+            if ($rule->calculation_method === 'fixed_per_incident') {
+                $amount = round($incidents * (float) ($rule->amount_per_incident ?? 0), 2);
+            } elseif ($rule->calculation_method === 'percentage_of_daily_rate') {
+                $amount = round($incidents * $rateBase * ((float) ($rule->percentage_of_daily_rate ?? 0) / 100), 2);
+            } elseif ($rule->calculation_method === 'tiered') {
+                $tiers = is_array($rule->tiered_rules) ? $rule->tiered_rules : [];
+                usort($tiers, fn ($a, $b) => ((int) ($b['threshold_minutes'] ?? 0)) <=> ((int) ($a['threshold_minutes'] ?? 0)));
+                $graceMinutes = (int) ($rule->grace_period_minutes ?? 0);
+                // Estimate per-incident tier when tiered_rules uses threshold_minutes; default to lowest configured tier above grace period
+                $matchedTier = null;
+                foreach ($tiers as $tier) {
+                    if ((int) ($tier['threshold_minutes'] ?? 0) <= max($graceMinutes, 1)) {
+                        $matchedTier = $tier;
+                        break;
+                    }
+                }
+                $matchedTier ??= end($tiers) ?: null;
+                $tierAmount = $matchedTier !== null
+                    ? (float) ($matchedTier['amount'] ?? 0)
+                    : (float) ($rule->amount_per_incident ?? 0);
+                $amount = round($incidents * $tierAmount, 2);
+            } else {
+                $amount = round($incidents * (float) ($rule->amount_per_incident ?? 0), 2);
+            }
 
             if ($amount <= 0) {
                 continue;
@@ -1278,6 +1383,20 @@ class PayrollService
                     'deduction_type' => 'unpaid_leave',
                     'amount' => $unpaidAmount,
                     'reason' => "Unpaid leave deduction ({$unpaidLeaveDays} working day(s))",
+                ]);
+            }
+        }
+
+        $halfDays = (int) ($periodStats['half_days'] ?? 0);
+        if ($halfDays > 0) {
+            $halfDayDeduction = round($halfDays * 0.5 * $dailyBaseRate, 2);
+            if ($halfDayDeduction > 0) {
+                $totalPenalty += $halfDayDeduction;
+                PayrollItemDeduction::query()->create([
+                    'payroll_item_id' => $item->id,
+                    'deduction_type' => 'other',
+                    'amount' => $halfDayDeduction,
+                    'reason' => "Half-day attendance deduction ({$halfDays} day(s))",
                 ]);
             }
         }
