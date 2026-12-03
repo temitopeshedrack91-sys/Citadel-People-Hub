@@ -278,10 +278,10 @@ class AuditGapsRemediationTest extends TestCase
         // Seed PF ledger transaction and check /payroll/provident-funds aggregation
         $pf = EmployeeProvidentFund::create([
             'employee_id' => $this->staffEmp->id,
-            'employee_contribution_rate' => 8,
-            'employer_contribution_rate' => 10,
-            'is_enrolled' => true,
-            'status' => 'active',
+            'employee_contribution_percent' => 8,
+            'employer_contribution_percent' => 10,
+            'opening_balance' => 0,
+            'effective_from' => '2026-10-01',
         ]);
         ProvidentFundTransaction::create([
             'employee_id' => $this->staffEmp->id,
@@ -323,7 +323,7 @@ class AuditGapsRemediationTest extends TestCase
         $this->assertEquals(10000.0, (float) $item->overtime_amount);
         $this->assertEquals(25000.0, (float) $item->bonus_total);
         // Tax (15,000) + PF (12,000) + Tiered late penalty (2,500) = 29,500
-        $this->assertEquals(29500.0, (float) $item->total_deductions);
+        $this->assertEquals(29500.0, (float) $item->total_deduction);
     }
 
     public function test_leave_is_paid_overtime_currency_and_holiday_projections(): void
@@ -476,14 +476,14 @@ class AuditGapsRemediationTest extends TestCase
         ]);
 
         $this->actingAs($this->facLeadUser)
-            ->patchJson("/api/v1/offboarding-requests/{$offboarding->id}/clearance", [
+            ->patchJson("/api/v1/offboarding/requests/{$offboarding->id}/clearance", [
                 'department' => 'it',
                 'cleared' => true,
             ])
             ->assertForbidden();
 
         $this->actingAs($this->ictLeadUser)
-            ->patchJson("/api/v1/offboarding-requests/{$offboarding->id}/clearance", [
+            ->patchJson("/api/v1/offboarding/requests/{$offboarding->id}/clearance", [
                 'department' => 'it',
                 'cleared' => true,
             ])

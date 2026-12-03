@@ -338,7 +338,7 @@ class OffboardingController extends Controller
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
             $actor = RoleAuthorization::resolveEmployee($user);
             $actorDeptName = strtolower(trim((string) ($actor?->department?->name ?? '')));
-            $isDeptLead = in_array(RoleAuthorization::canonical($user->role), ['DEPARTMENT_HEAD', 'BUSINESS_HEAD'], true);
+            $isDeptLead = in_array(strtoupper(trim((string) $user->role)), ['DEPARTMENT_HEAD', 'BUSINESS_HEAD'], true);
 
             if ($data['department'] === 'hr') {
                 abort(403, 'Only HR/Admin personnel can sign off HR clearance.');
