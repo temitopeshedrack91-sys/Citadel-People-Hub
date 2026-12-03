@@ -1500,28 +1500,23 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
               {!isDirectHrLeave ? (
                 <div>
                   <label className="block text-slate-800 font-semibold mb-1.5">
-                    Select Reviewing Manager (Stage 1 Approver)
+                    Assigned Reviewing Manager (Stage 1 Approver)
                   </label>
-                  <select
-                    value={selectedManagerId}
-                    onChange={(e) => setSelectedManagerId(e.target.value)}
-                    disabled={isLoadingOptions && availableManagers.length === 0}
-                    data-testid="leave-manager-select"
-                    className="w-full p-2.5 rounded-lg border border-slate-200 bg-white text-slate-900 font-medium focus:outline-none focus:border-[#174EA6] focus:ring-2 focus:ring-[#174EA6]/15 disabled:opacity-60"
+                  <div
+                    data-testid="leave-manager-display"
+                    className="w-full p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 font-medium flex items-center justify-between gap-2"
                   >
-                    <option value="">
-                      {isLoadingOptions && availableManagers.length === 0
-                        ? 'Loading managers...'
+                    <span>
+                      {isLoadingOptions && !directSupervisorName
+                        ? 'Resolving assigned line manager...'
                         : directSupervisorName
-                        ? `Default Line Manager (${directSupervisorName})`
-                        : 'Route directly to HR Final Review'}
-                    </option>
-                    {availableManagers.map((mgr) => (
-                      <option key={mgr.id} value={String(mgr.id)}>
-                        {mgr.fullName} — {mgr.jobTitle} ({mgr.departmentName})
-                      </option>
-                    ))}
-                  </select>
+                        ? `${directSupervisorName} (Assigned Line Manager)`
+                        : 'No line manager assigned — routes directly to HR Final Review'}
+                    </span>
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 shrink-0">
+                      Reporting Line
+                    </span>
+                  </div>
                   {directoryLoadError && (
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#111827] font-medium">
                       <span>{directoryLoadError}</span>

@@ -216,9 +216,16 @@ class RoleAuthorization
                 }
             }
 
+            $ancestorIds = $selfEmployee !== null ? self::ancestorEmployeeIds($selfEmployee) : [];
+
             $rawRole = strtoupper(trim($user->role ?? ''));
             if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-                $ids = Employee::query()->where('department_id', $user->department_id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+                $ids = Employee::query()
+                    ->where('department_id', $user->department_id)
+                    ->when($ancestorIds !== [], fn ($q) => $q->whereNotIn('id', $ancestorIds))
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
                 if ($selfEmployee !== null) {
                     $ids[] = (int) $selfEmployee->id;
                 }
@@ -229,7 +236,12 @@ class RoleAuthorization
                 $entityMatches = \App\Models\Entity::matchingEntityIds($user->entity_id);
                 $ids = $entityMatches === []
                     ? []
-                    : Employee::query()->whereIn('entity_id', $entityMatches)->pluck('id')->map(fn ($id) => (int) $id)->all();
+                    : Employee::query()
+                        ->whereIn('entity_id', $entityMatches)
+                        ->when($ancestorIds !== [], fn ($q) => $q->whereNotIn('id', $ancestorIds))
+                        ->pluck('id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all();
                 if ($selfEmployee !== null) {
                     $ids[] = (int) $selfEmployee->id;
                 }
@@ -243,10 +255,42 @@ class RoleAuthorization
         return $selfEmployee !== null ? [(int) $selfEmployee->id] : [];
     }
 
+    /**
+     * Collect upward reporting-chain ancestor IDs for an employee to prevent supervisory actions on superiors.
+     *
+     * @return array<int, int>
+     */
+    private static function ancestorEmployeeIds(Employee $employee): array
+    {
+        $ancestors = [];
+        $currentManagerId = $employee->manager_id;
+        $depth = 0;
+
+        while ($currentManagerId !== null && $currentManagerId !== '' && is_numeric($currentManagerId) && $depth < 20) {
+            $mgrId = (int) $currentManagerId;
+            if ($mgrId === (int) $employee->id || in_array($mgrId, $ancestors, true)) {
+                break;
+            }
+            $ancestors[] = $mgrId;
+            $parent = Employee::query()->select(['id', 'manager_id'])->find($mgrId);
+            $currentManagerId = $parent?->manager_id;
+            $depth++;
+        }
+
+        return $ancestors;
+    }
+
     public static function canManageEmployee(User $user, Employee $employee): bool
     {
         if (! self::canManageEmployeeRecords($user)) {
             return false;
+        }
+
+        if (! self::isGlobalHrOrAdmin($user)) {
+            $selfEmployee = self::resolveEmployee($user);
+            if ($selfEmployee !== null && in_array((int) $employee->id, self::ancestorEmployeeIds($selfEmployee), true)) {
+                return false;
+            }
         }
 
         return match (strtoupper(trim($user->role ?? ''))) {

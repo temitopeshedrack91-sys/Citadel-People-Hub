@@ -485,7 +485,7 @@ export class LaravelDocumentRepository implements IDocumentRepository {
     form.set('entityScope', document.entityScope || '');
     form.set('departmentScope', document.departmentScope || '');
     form.set('version', document.version);
-    form.set('isSensitive', String(document.isSensitive));
+    form.set('isSensitive', document.isSensitive ? '1' : '0');
     return requestLaravelData('/documents', { method: 'POST', body: form });
   }
 
@@ -588,18 +588,23 @@ export class LaravelTalentRepository implements ITalentRepository {
     });
   }
 
-  async sendTaskReminder(journeyId: string, taskId: string): Promise<boolean> {
-    await requestLaravelData(
+  async sendTaskReminder(journeyId: string, taskId: string): Promise<OnboardingJourney | boolean> {
+    const updated = await requestLaravelData<OnboardingJourney>(
       `/onboarding-journeys/${encodeURIComponent(journeyId)}/tasks/${encodeURIComponent(taskId)}/reminder`,
       { method: 'POST' }
     );
-    return true;
+    return updated ?? true;
   }
 
-  sendBulkTaskReminders(journeyId: string): Promise<{ remindedCount: number; journey: OnboardingJourney }> {
-    return requestLaravelData(`/onboarding-journeys/${encodeURIComponent(journeyId)}/reminders`, {
-      method: 'POST',
-    });
+  async sendBulkTaskReminders(journeyId: string): Promise<{ remindedCount: number; journey: OnboardingJourney }> {
+    const res = await requestLaravel<{ data: OnboardingJourney; remindedCount?: number }>(
+      `/onboarding-journeys/${encodeURIComponent(journeyId)}/reminders`,
+      { method: 'POST' }
+    );
+    return {
+      journey: res.data,
+      remindedCount: Number(res.remindedCount ?? 0),
+    };
   }
 
   completeOnboardingJourney(journeyId: string, version?: number): Promise<OnboardingJourney> {
@@ -651,6 +656,8 @@ export class LaravelTalentRepository implements ITalentRepository {
         employeeId: journey.employeeId,
         checklistId: journey.checklistId,
         startDate: journey.startDate,
+        mentorBuddyName: journey.mentorBuddyName || journey.teamRoster?.mentorBuddyName || undefined,
+        teamRoster: journey.teamRoster,
       }),
     });
   }
@@ -825,6 +832,33 @@ function mapEmployeeLoan(loan: any): EmployeeLoan {
   };
 }
 
+function mapProvidentFund(pf: any): EmployeeProvidentFund {
+  if (!pf) return pf;
+  const empName = pf.employee?.full_name || pf.employee?.name || `${pf.employee?.first_name || ''} ${pf.employee?.last_name || ''}`.trim();
+  const opening = Number(pf.opening_balance ?? 0);
+  const totalEmployee = Number(pf.total_employee_contribution ?? 0);
+  const totalEmployer = Number(pf.total_employer_contribution ?? 0);
+  const currentBalance = Number(pf.current_balance ?? (opening + totalEmployee + totalEmployer));
+  return {
+    ...pf,
+    id: String(pf.id),
+    employee_id: String(pf.employee_id),
+    employee_rate: Number(pf.employee_rate ?? pf.employee_contribution_percent ?? 0),
+    employer_rate: Number(pf.employer_rate ?? pf.employer_contribution_percent ?? 0),
+    total_employee_contribution: totalEmployee,
+    total_employer_contribution: totalEmployer,
+    current_balance: currentBalance,
+    status: pf.status || 'active',
+    employee: pf.employee ? {
+      ...pf.employee,
+      id: String(pf.employee.id),
+      name: empName,
+      full_name: empName,
+      staff_id: pf.employee.staff_id,
+    } : undefined,
+  };
+}
+
 export class LaravelPayrollRepository implements IPayrollRepository {
   async getSalaryTemplates(): Promise<SalaryTemplate[]> {
     const res = await requestLaravelData('/payroll/templates');
@@ -832,10 +866,53 @@ export class LaravelPayrollRepository implements IPayrollRepository {
   }
 
   async createSalaryTemplate(template: Omit<SalaryTemplate, 'id' | 'created_at' | 'updated_at'> & { code?: string; pay_frequency?: string }): Promise<SalaryTemplate> {
+    const basic = Number(template.basic_salary || 0);
+    let houseRent = Number((template as any).house_rent ?? 0);
+    let medicalAllowance = Number((template as any).medical_allowance ?? 0);
+    let conveyanceAllowance = Number((template as any).conveyance_allowance ?? 0);
+    let otherAllowance = Number((template as any).other_allowance ?? 0);
+
+    if (Array.isArray(template.allowances) && template.allowances.length > 0 && houseRent === 0 && medicalAllowance === 0 && conveyanceAllowance === 0 && otherAllowance === 0) {
+      for (const a of template.allowances) {
+        const label = (a.name || '').toLowerCase();
+        const raw = Number(a.amount || 0);
+        const val = a.is_percentage ? Math.round((basic * raw) / 100) : raw;
+        if (label.includes('hous') || label.includes('rent')) houseRent += val;
+        else if (label.includes('med') || label.includes('health') || label.includes('util')) medicalAllowance += val;
+        else if (label.includes('trans') || label.includes('convey')) conveyanceAllowance += val;
+        else otherAllowance += val;
+      }
+    }
+
+    let taxPercent = (template as any).tax_percent;
+    let providentFundPercent = (template as any).provident_fund_percent;
+    if (Array.isArray(template.deductions) && template.deductions.length > 0) {
+      const denom = Math.max(1, basic);
+      for (const d of template.deductions) {
+        const label = (d.name || '').toLowerCase();
+        const raw = Number(d.amount || 0);
+        const pct = d.is_percentage ? raw : Number(((raw / denom) * 100).toFixed(2));
+        const clamped = Math.min(100, Math.max(0, pct));
+        if ((label.includes('tax') || label.includes('paye')) && taxPercent === undefined) {
+          taxPercent = clamped;
+        } else if ((label.includes('pension') || label.includes('provident') || label.includes('pf')) && providentFundPercent === undefined) {
+          providentFundPercent = clamped;
+        }
+      }
+    }
+
     const payload = {
       code: template.code || 'TMPL-' + Math.random().toString(36).substring(2, 8).toUpperCase(),
       pay_frequency: template.pay_frequency || 'monthly',
-      ...template,
+      name: template.name,
+      basic_salary: basic,
+      house_rent: houseRent,
+      medical_allowance: medicalAllowance,
+      conveyance_allowance: conveyanceAllowance,
+      other_allowance: otherAllowance,
+      tax_percent: Number(taxPercent ?? 0),
+      provident_fund_percent: Number(providentFundPercent ?? 0),
+      notes: (template as any).notes || template.description || undefined,
     };
     const res = await requestLaravelData('/payroll/templates', {
       method: 'POST',
@@ -966,8 +1043,14 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     return mapEmployeeLoan(res);
   }
 
-  async approveLoan(id: string): Promise<EmployeeLoan> {
-    const res = await requestLaravelData(`/payroll/loans/${encodeURIComponent(id)}/approve`, { method: 'PATCH' });
+  async approveLoan(id: string, step: 'supervisor' | 'final' = 'final', remarks?: string): Promise<EmployeeLoan> {
+    const res = await requestLaravelData(`/payroll/loans/${encodeURIComponent(id)}/approve`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        step,
+        ...(remarks ? { remarks } : {}),
+      }),
+    });
     return mapEmployeeLoan(res);
   }
 
@@ -988,27 +1071,72 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     end_date?: string | null;
     is_recurring?: boolean;
   }): Promise<EmployeeDeduction> {
+    const payload = {
+      employee_id: /^\d+$/.test(String(deduction.employee_id)) ? Number(deduction.employee_id) : deduction.employee_id,
+      deduction_type: deduction.deduction_type || deduction.title,
+      calculation_type: deduction.is_percentage ? 'percent' : 'fixed',
+      amount: Number(deduction.amount),
+      effective_from: deduction.start_date,
+      effective_to: deduction.end_date || null,
+      frequency: deduction.is_recurring === false ? 'one_time' : 'monthly',
+      reason: deduction.title,
+    };
     return requestLaravelData('/payroll/deductions', {
       method: 'POST',
-      body: JSON.stringify(deduction),
+      body: JSON.stringify(payload),
     });
   }
 
   async getProvidentFunds(): Promise<EmployeeProvidentFund[]> {
     const res = await requestLaravelData('/payroll/provident-funds');
-    return extractArray<EmployeeProvidentFund>(res);
+    return extractArray<any>(res).map(mapProvidentFund);
   }
 
   async createProvidentFund(data: {
     employee_id: string;
     employee_rate?: number;
     employer_rate?: number;
+    opening_balance?: number;
     status?: 'active' | 'inactive';
   }): Promise<EmployeeProvidentFund> {
-    return requestLaravelData('/payroll/provident-funds', {
+    const payload = {
+      employee_id: /^\d+$/.test(String(data.employee_id)) ? Number(data.employee_id) : data.employee_id,
+      employee_contribution_percent: Number(data.employee_rate ?? 8),
+      employer_contribution_percent: Number(data.employer_rate ?? 10),
+      opening_balance: Number(data.opening_balance ?? 0),
+    };
+    const res = await requestLaravelData('/payroll/provident-funds', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     });
+    return mapProvidentFund(res);
+  }
+
+  async getBonuses(filter?: { employee_id?: string }): Promise<any[]> {
+    const params = new URLSearchParams();
+    if (filter?.employee_id) params.set('employee_id', filter.employee_id);
+    const res = await requestLaravelData(`/payroll/bonuses${params.size ? `?${params}` : ''}`);
+    return extractArray<any>(res);
+  }
+
+  async createBonus(data: {
+    employee_id: string;
+    bonus_name: string;
+    amount: number;
+    bonus_date: string;
+    remarks?: string;
+  }): Promise<any> {
+    return requestLaravelData('/payroll/bonuses', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...data,
+        employee_id: /^\d+$/.test(String(data.employee_id)) ? Number(data.employee_id) : data.employee_id,
+      }),
+    });
+  }
+
+  async deleteBonus(id: string): Promise<void> {
+    await requestLaravel(`/payroll/bonuses/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
   async getMonthlySummary(params?: {
@@ -1348,9 +1476,19 @@ export class LaravelRecruitmentPipelineRepository implements IRecruitmentPipelin
   }
 
   async createCandidate(data: Partial<Candidate>): Promise<Candidate> {
+    const payload = {
+      vacancyId: data.vacancyId !== undefined && data.vacancyId !== null ? Number(data.vacancyId) : undefined,
+      firstName: data.firstName,
+      lastName: data.lastName,
+      email: data.email,
+      phone: data.phone || undefined,
+      resumeUrl: data.resumeUrl || undefined,
+      notes: data.notes || undefined,
+      appliedDate: data.appliedDate || undefined,
+    };
     return requestLaravelData('/recruitment/candidates', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     });
   }
 
@@ -1362,17 +1500,42 @@ export class LaravelRecruitmentPipelineRepository implements IRecruitmentPipelin
   }
 
   async scheduleInterview(candidateId: number, data: Partial<CandidateInterview>): Promise<CandidateInterview> {
-    return requestLaravelData(`/recruitment/candidates/${candidateId}/interviews`, {
+    const payload: Record<string, unknown> = {
+      interviewTitle: data.interviewTitle || data.title,
+      scheduledDate: data.scheduledDate,
+      scheduledTime: data.scheduledTime || undefined,
+      notes: data.notes || undefined,
+    };
+    if (data.interviewerId !== undefined && data.interviewerId !== null) {
+      payload.interviewerId = Number(data.interviewerId);
+    }
+    const res = await requestLaravelData<any>(`/recruitment/candidates/${candidateId}/interviews`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(payload),
     });
+    return {
+      ...res,
+      title: res?.title ?? res?.interviewTitle ?? res?.interview_title ?? data.interviewTitle ?? data.title ?? '',
+      interviewTitle: res?.interviewTitle ?? res?.title ?? res?.interview_title,
+      scheduledDate: res?.scheduledDate ?? res?.scheduled_date ?? data.scheduledDate ?? '',
+      scheduledTime: res?.scheduledTime ?? res?.scheduled_time ?? data.scheduledTime ?? null,
+      interviewerId: res?.interviewerId ?? res?.interviewer_id ?? data.interviewerId ?? null,
+      interviewerName: res?.interviewerName ?? res?.interviewer?.full_name ?? data.interviewerName,
+    };
   }
 
   async updateInterviewResult(interviewId: number, result: 'Passed' | 'Failed', notes?: string): Promise<CandidateInterview> {
-    return requestLaravelData(`/recruitment/interviews/${interviewId}`, {
+    const res = await requestLaravelData<any>(`/recruitment/interviews/${interviewId}`, {
       method: 'PATCH',
       body: JSON.stringify({ result, notes }),
     });
+    return {
+      ...res,
+      title: res?.title ?? res?.interviewTitle ?? res?.interview_title ?? '',
+      scheduledDate: res?.scheduledDate ?? res?.scheduled_date ?? '',
+      scheduledTime: res?.scheduledTime ?? res?.scheduled_time ?? null,
+      interviewerName: res?.interviewerName ?? res?.interviewer?.full_name,
+    };
   }
 }
 

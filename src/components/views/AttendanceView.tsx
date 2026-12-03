@@ -49,7 +49,7 @@ import {
   downloadSampleBiometricCsv,
   parseBiometricExport,
 } from '../../features/attendance-import';
-import { evaluateAttendancePunch } from '../../domain/workbook';
+import { evaluateAttendancePunch, formatClockTimeLocal } from '../../domain/workbook';
 import { classifyDailySummaryStatus } from '../../utils/hrisHelpers';
 
 const MONTH_LABELS = [
@@ -100,8 +100,10 @@ function attendanceRecordToSummary(
       String(e.id) === String(log.employeeId) ||
       (e.staffId && log.employeeStaffId && e.staffId === log.employeeStaffId)
   );
-  const clockIn = log.clockInTime || '—';
-  const clockOut = log.clockOutTime || clockIn;
+  const rawClockIn = (log as AttendanceRecord & { clockInLocal?: string | null }).clockInLocal || log.clockInTime;
+  const rawClockOut = (log as AttendanceRecord & { clockOutLocal?: string | null }).clockOutLocal || log.clockOutTime;
+  const clockIn = rawClockIn ? formatClockTimeLocal(rawClockIn) : '—';
+  const clockOut = rawClockOut ? formatClockTimeLocal(rawClockOut) : '—';
   const punchNoteMatch = log.notes?.match(/(\d+)\s+punch/i);
   const parsedPunches = punchNoteMatch ? Number(punchNoteMatch[1]) : null;
   const punchCount =
@@ -123,8 +125,8 @@ function attendanceRecordToSummary(
     date: log.date,
     clockInTime: clockIn,
     clockOutTime: clockOut,
-    firstPunchAt: `${log.date}T${clockIn}`,
-    lastPunchAt: `${log.date}T${clockOut}`,
+    firstPunchAt: clockIn !== '—' ? `${log.date}T${clockIn}` : '',
+    lastPunchAt: clockOut !== '—' ? `${log.date}T${clockOut}` : '',
     punchCount,
     punchDirections: { in: log.clockInTime ? 1 : 0, out: log.clockOutTime ? 1 : 0, unknown: 0 },
     punches: [],
@@ -186,6 +188,8 @@ export const AttendanceView: React.FC = () => {
   const [evalEventEnd, setEvalEventEnd] = useState('18:00');
   const [isTimesheetModalOpen, setIsTimesheetModalOpen] = useState(false);
   const [tsSubmitting, setTsSubmitting] = useState(false);
+  const [clockBusy, setClockBusy] = useState(false);
+  const [activeSelfSessionId, setActiveSelfSessionId] = useState<string | null>(null);
   const isMountedRef = useRef(true);
   const scopedStaffRef = useRef<Employee[]>([]);
   const attEpochRef = useRef(0);
@@ -349,6 +353,18 @@ export const AttendanceView: React.FC = () => {
           const additions = combinedPage.filter((item) => !existingIds.has(String(item.id)));
           return [...prev, ...additions];
         });
+        if (!append) {
+          const todayStr = new Date().toISOString().split('T')[0];
+          const openSelf = combinedPage.find(
+            (row) =>
+              row.date === todayStr &&
+              (String(row.employeeId) === String(currentUser.employeeId || currentUser.id) ||
+                (currentUser.staffId && row.employeeStaffId === currentUser.staffId)) &&
+              row.clockInTime !== '—' &&
+              row.clockOutTime === '—'
+          );
+          setActiveSelfSessionId(openSelf ? openSelf.id : null);
+        }
         setAttHasMore(Boolean(page.hasMore));
         setAttNextCursor(page.nextCursor ?? null);
         if (page.availableDates) {
@@ -665,15 +681,80 @@ export const AttendanceView: React.FC = () => {
         </div>
       )}
 
-      <div>
-        <h1 className="text-lg sm:text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-          <Clock className="w-5 h-5 sm:w-6 sm:h-6 text-[#174EA6] shrink-0" />
-          <span>Attendance &amp; Biometric Imports</span>
-        </h1>
-        <p className="text-xs text-slate-500 font-medium mt-0.5">
-          Daily attendance summaries generated from biometric device exports, plus shift
-          schedules across all locations.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg sm:text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
+            <Clock className="w-5 h-5 sm:w-6 sm:h-6 text-[#174EA6] shrink-0" />
+            <span>Attendance &amp; Biometric Imports</span>
+          </h1>
+          <p className="text-xs text-slate-500 font-medium mt-0.5">
+            Daily attendance summaries generated from biometric device exports, web clock-in, and shift
+            schedules across all locations.
+          </p>
+        </div>
+
+        {normalizeRole(currentRole) !== 'VIEWER' && (
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {activeSelfSessionId ? (
+              <button
+                type="button"
+                data-testid="web-clock-out-btn"
+                disabled={clockBusy}
+                onClick={async () => {
+                  setClockBusy(true);
+                  try {
+                    await attendanceRepository.recordClockOut(activeSelfSessionId);
+                    setActiveSelfSessionId(null);
+                    await loadAttendancePage(null, false);
+                    showToast('Clocked out successfully.');
+                  } catch (err: any) {
+                    showToast(err?.message || 'Unable to clock out.');
+                  } finally {
+                    setClockBusy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs disabled:opacity-60 cursor-pointer"
+              >
+                {clockBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Clock className="w-3.5 h-3.5" />}
+                <span>Web Clock Out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="web-clock-in-btn"
+                disabled={clockBusy}
+                onClick={async () => {
+                  setClockBusy(true);
+                  try {
+                    const selfEmp = employees.find(
+                      (e) =>
+                        String(e.id) === String(currentUser.employeeId || currentUser.id) ||
+                        (currentUser.staffId && e.staffId === currentUser.staffId)
+                    );
+                    const created = await attendanceRepository.recordClockIn(
+                      String(selfEmp?.id || currentUser.employeeId || currentUser.id),
+                      selfEmp?.fullName || currentUser.name,
+                      selfEmp?.staffId || currentUser.staffId || String(currentUser.id),
+                      selfEmp?.entityName || currentUser.entityName || 'CGCC',
+                      selfEmp?.departmentName || currentUser.departmentName || 'General'
+                    );
+                    if (created?.id) setActiveSelfSessionId(String(created.id));
+                    await loadAttendancePage(null, false);
+                    showToast('Clocked in successfully.');
+                  } catch (err: any) {
+                    showToast(err?.message || 'Unable to clock in.');
+                  } finally {
+                    setClockBusy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs disabled:opacity-60 cursor-pointer"
+              >
+                {clockBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Clock className="w-3.5 h-3.5" />}
+                <span>Web Clock In</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* View Tabs */}

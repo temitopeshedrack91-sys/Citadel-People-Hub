@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Employee;
 use App\Models\Shift;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -44,8 +45,8 @@ class ShiftController extends Controller
                 'max:150',
                 Rule::unique('shifts', 'name')->where(fn ($q) => $q->where('is_active', true)),
             ],
-            'start_time' => ['required', 'string', 'max:20'],
-            'end_time' => ['required', 'string', 'max:20'],
+            'start_time' => ['required', 'string', 'max:20', 'regex:/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
+            'end_time' => ['required', 'string', 'max:20', 'regex:/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
             'grace_in' => ['sometimes', 'integer', 'min:0', 'max:240'],
             'grace_out' => ['sometimes', 'integer', 'min:0', 'max:240'],
             'total_hours' => ['sometimes', 'nullable', 'numeric', 'min:0.5', 'max:24'],
@@ -91,8 +92,8 @@ class ShiftController extends Controller
                 'max:150',
                 Rule::unique('shifts', 'name')->ignore($shift->id)->where(fn ($q) => $q->where('is_active', true)),
             ],
-            'start_time' => ['sometimes', 'string', 'max:20'],
-            'end_time' => ['sometimes', 'string', 'max:20'],
+            'start_time' => ['sometimes', 'string', 'max:20', 'regex:/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
+            'end_time' => ['sometimes', 'string', 'max:20', 'regex:/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
             'grace_in' => ['sometimes', 'integer', 'min:0', 'max:240'],
             'grace_out' => ['sometimes', 'integer', 'min:0', 'max:240'],
             'total_hours' => ['sometimes', 'nullable', 'numeric', 'min:0.5', 'max:24'],
@@ -133,6 +134,7 @@ class ShiftController extends Controller
         DB::transaction(function () use ($request, $shift): void {
             $locked = Shift::query()->lockForUpdate()->findOrFail($shift->id);
             $locked->update(['is_active' => false]);
+            Employee::query()->where('shift_id', $locked->id)->update(['shift_id' => null]);
 
             AuditLogger::record($request, 'Attendance & Shifts', 'Deactivated shift', $locked->id, $locked->name, 'active', 'inactive');
             RealtimeEventService::publish('shifts', 'DELETE', $locked->id, ['name' => $locked->name], (int) $request->user()->id);

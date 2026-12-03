@@ -222,7 +222,7 @@ export const BusinessHeadDashboard: React.FC<BusinessHeadDashboardProps> = ({
     setProcessingLeaveId(leave.id);
     try {
       const comment = `Reviewed by Business Head (${currentUser.name}) for ${currentUser.entityName}.`;
-      await leaveRepository.updateStatus(leave.id, 'Pending Review', currentUser.name, comment);
+      await leaveRepository.updateStatus(leave.id, 'Approved', currentUser.name, comment);
       await auditRepository.logAction({
         userId: currentUser.id,
         userName: currentUser.name,

@@ -188,13 +188,13 @@ describe('Sidebar RBAC & Visual Hierarchy (<Sidebar />)', () => {
       expect(screen.getByTestId('nav-item-team-notes')).toBeInTheDocument();
       expect(screen.getByTestId('nav-item-directory')).toBeInTheDocument();
       expect(screen.getByTestId('nav-item-documents')).toBeInTheDocument();
+      expect(screen.getByTestId('nav-item-performance')).toBeInTheDocument();
 
       // Strictly blocked management & system modules
       expect(screen.queryByTestId('nav-item-employees')).not.toBeInTheDocument();
       expect(screen.queryByTestId('nav-item-recruitment')).not.toBeInTheDocument();
       expect(screen.queryByTestId('nav-item-onboarding')).not.toBeInTheDocument();
       expect(screen.queryByTestId('nav-item-offboarding')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('nav-item-performance')).not.toBeInTheDocument();
       expect(screen.queryByTestId('nav-item-reports')).not.toBeInTheDocument();
       expect(screen.queryByTestId('nav-item-settings')).not.toBeInTheDocument();
       expect(screen.queryByTestId('nav-item-integrations')).not.toBeInTheDocument();

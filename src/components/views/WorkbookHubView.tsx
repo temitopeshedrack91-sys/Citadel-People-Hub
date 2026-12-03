@@ -340,10 +340,14 @@ export const WorkbookHubView: React.FC = () => {
     try {
       const changes: Record<string, string> = {};
       if (lifecycleType === 'PROMOTION' && lifecycleDetail.trim()) {
-        changes.jobTitle = lifecycleDetail.trim();
+        const promotedRole = lifecycleDetail.trim();
+        changes.newRole = promotedRole;
+        changes.jobTitle = promotedRole;
       } else if (lifecycleType === 'TRANSFER' && lifecycleDetail.includes('|')) {
         const [ent, dept] = lifecycleDetail.split('|').map((s) => s.trim());
+        changes.newEntity = ent;
         changes.entityName = ent;
+        changes.newDepartment = dept;
         changes.departmentName = dept;
       }
 
@@ -628,7 +632,9 @@ export const WorkbookHubView: React.FC = () => {
                         ))}
                         <p className="text-slate-500 mt-0.5">Reason: {req.reason}</p>
                       </div>
-                      {isHrAdmin && req.status === 'PENDING_HR_APPROVAL' && (
+                      {isHrAdmin &&
+                        req.status === 'PENDING_HR_APPROVAL' &&
+                        (!selfEmployee || String(req.employeeId) !== String(selfEmployee.id)) && (
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <input
                             type="text"

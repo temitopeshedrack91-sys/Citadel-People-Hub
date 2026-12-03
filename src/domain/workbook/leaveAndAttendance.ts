@@ -313,7 +313,25 @@ export const WORKBOOK_ATTENDANCE_SCHEDULES: WorkbookAttendanceSchedule[] = [
 
 export function parseTimeToMinutes(timeStr?: string | null): number | null {
   if (!timeStr) return null;
-  const trimmed = timeStr.trim().toUpperCase();
+  const raw = timeStr.trim();
+  if (!raw || raw === '—' || raw === '-') return null;
+
+  // Handle full ISO-8601 or datetime strings (e.g. "2026-10-21T08:55:00.000Z", "2026-10-21T09:05:00+01:00", "2026-10-21 08:55:00")
+  if (/^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(raw)) {
+    const parsed = new Date(raw.includes('T') ? raw : raw.replace(' ', 'T'));
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed.getHours() * 60 + parsed.getMinutes();
+    }
+    const timePartMatch = raw.match(/[T\s](\d{2}):(\d{2})/);
+    if (timePartMatch) {
+      const h = Number(timePartMatch[1]);
+      const m = Number(timePartMatch[2]);
+      if (h >= 0 && h <= 23 && m >= 0 && m <= 59) return h * 60 + m;
+    }
+    return null;
+  }
+
+  const trimmed = raw.toUpperCase();
   const match = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/);
   if (!match) return null;
 
@@ -331,6 +349,12 @@ export function parseTimeToMinutes(timeStr?: string | null): number | null {
 
   if (hours < 0 || hours > 23) return null;
   return hours * 60 + minutes;
+}
+
+export function formatClockTimeLocal(timeStr?: string | null): string {
+  const mins = parseTimeToMinutes(timeStr);
+  if (mins === null) return '—';
+  return formatMinutesToHHmm(mins);
 }
 
 export function formatMinutesToHHmm(totalMinutes: number): string {

@@ -189,20 +189,32 @@ export const CalendarView: React.FC = () => {
   };
 
   const liveHolidayEvents: CalendarEventItem[] = useMemo(() => {
-    return holidays.map((h) => ({
-      id: `holiday-${h.id}`,
-      holidayId: String(h.id),
-      isApproved: h.isApproved,
-      recurring: h.recurring,
-      date: formatDisplayDate(h.fromDate),
-      monthKey: (h.fromDate || '').slice(0, 7),
-      time: h.isApproved ? (h.recurring ? 'Annual Public Holiday' : 'Public Holiday') : 'Pending HR Approval',
-      title: h.title || h.note || 'Public Holiday',
-      category: 'Holiday',
-      entity: h.region || 'All Entities',
-      description: `${h.fromDate}${h.toDate && h.toDate !== h.fromDate ? ` to ${h.toDate}` : ''}${h.note ? ` · ${h.note}` : ''}`,
-    }));
-  }, [holidays]);
+    const viewYear = currentMonthDate.getFullYear();
+    return holidays.map((h) => {
+      const projectedFrom =
+        h.recurring && h.fromDate && h.fromDate.length >= 10
+          ? `${viewYear}${h.fromDate.slice(4)}`
+          : h.fromDate;
+      const projectedTo =
+        h.recurring && h.toDate && h.toDate.length >= 10
+          ? `${viewYear}${h.toDate.slice(4)}`
+          : h.toDate;
+
+      return {
+        id: `holiday-${h.id}`,
+        holidayId: String(h.id),
+        isApproved: h.isApproved,
+        recurring: h.recurring,
+        date: formatDisplayDate(projectedFrom),
+        monthKey: (projectedFrom || '').slice(0, 7),
+        time: h.isApproved ? (h.recurring ? 'Annual Public Holiday' : 'Public Holiday') : 'Pending HR Approval',
+        title: h.title || h.note || 'Public Holiday',
+        category: 'Holiday',
+        entity: h.region || 'All Entities',
+        description: `${projectedFrom}${projectedTo && projectedTo !== projectedFrom ? ` to ${projectedTo}` : ''}${h.note ? ` · ${h.note}` : ''}`,
+      };
+    });
+  }, [holidays, currentMonthDate]);
 
   const combinedEvents = useMemo(() => {
     const base = liveLeaveEvents.length > 0 ? allEvents.filter((e) => e.category !== 'Leave') : allEvents;

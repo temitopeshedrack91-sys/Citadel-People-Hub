@@ -31,7 +31,7 @@ import { isHrOrAdminUser } from '../../utils/rbac';
 export type { ExitRequest };
 
 export const OffboardingView: React.FC = () => {
-  const { currentUser } = useAuth();
+  const { currentUser, currentRole } = useAuth();
   const [exitRequests, setExitRequests] = useState<ExitRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -599,7 +599,12 @@ export const OffboardingView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
-                {exitRequests.map((r) => (
+                {exitRequests.map((r) => {
+                  const stageReady = Boolean(r.managerEndorsed && r.hrVerified && r.exitInterview && r.status !== 'OFFBOARDED');
+                  const isOwnExit = String(currentUser.id) === String(r.employeeId);
+                  const canSignItOrFac = stageReady && !isOwnExit && (isHrOrAdmin || currentRole === 'DEPARTMENT_HEAD' || currentRole === 'BUSINESS_HEAD' || currentRole === 'MANAGER');
+                  const canSignFinOrHr = stageReady && !isOwnExit && isHrOrAdmin;
+                  return (
                   <tr key={r.id} className="hover:bg-slate-50/70 transition">
                     <td className="p-3 font-bold text-slate-900">
                       {r.employeeName}
@@ -609,8 +614,13 @@ export const OffboardingView: React.FC = () => {
                     <td className="p-3 font-mono font-bold text-[#174EA6]">{r.proposedLastDay}</td>
                     <td className="p-3 text-center">
                       <button
+                        type="button"
+                        disabled={!canSignItOrFac}
+                        title={!stageReady ? 'Complete Stages 1–4 before clearance sign-off' : !canSignItOrFac ? 'Insufficient role for IT clearance' : 'Toggle IT clearance'}
                         onClick={() => handleToggleClearance(r.id, 'it')}
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer transition ${
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
+                          canSignItOrFac ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                        } ${
                           r.clearances.it
                             ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                             : 'bg-[#F5F7FA] text-[#111827] border-[#111827]/25'
@@ -621,8 +631,13 @@ export const OffboardingView: React.FC = () => {
                     </td>
                     <td className="p-3 text-center">
                       <button
+                        type="button"
+                        disabled={!canSignItOrFac}
+                        title={!stageReady ? 'Complete Stages 1–4 before clearance sign-off' : !canSignItOrFac ? 'Insufficient role for Facilities clearance' : 'Toggle Facilities clearance'}
                         onClick={() => handleToggleClearance(r.id, 'facilities')}
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer transition ${
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
+                          canSignItOrFac ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                        } ${
                           r.clearances.facilities
                             ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                             : 'bg-[#F5F7FA] text-[#111827] border-[#111827]/25'
@@ -633,8 +648,13 @@ export const OffboardingView: React.FC = () => {
                     </td>
                     <td className="p-3 text-center">
                       <button
+                        type="button"
+                        disabled={!canSignFinOrHr}
+                        title={!stageReady ? 'Complete Stages 1–4 before clearance sign-off' : !canSignFinOrHr ? 'Only HR/Admin or Finance leads can sign Finance clearance' : 'Toggle Finance clearance'}
                         onClick={() => handleToggleClearance(r.id, 'finance')}
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer transition ${
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
+                          canSignFinOrHr ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                        } ${
                           r.clearances.finance
                             ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                             : 'bg-[#F5F7FA] text-[#111827] border-[#111827]/25'
@@ -645,8 +665,13 @@ export const OffboardingView: React.FC = () => {
                     </td>
                     <td className="p-3 text-center">
                       <button
+                        type="button"
+                        disabled={!canSignFinOrHr}
+                        title={!stageReady ? 'Complete Stages 1–4 before clearance sign-off' : !canSignFinOrHr ? 'Only HR/Admin can sign HR clearance' : 'Toggle HR clearance'}
                         onClick={() => handleToggleClearance(r.id, 'hr')}
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer transition ${
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
+                          canSignFinOrHr ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                        } ${
                           r.clearances.hr
                             ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                             : 'bg-[#F5F7FA] text-[#111827] border-[#111827]/25'
@@ -661,7 +686,8 @@ export const OffboardingView: React.FC = () => {
                       </Badge>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1002,7 +1028,26 @@ export const OffboardingView: React.FC = () => {
             </div>
 
             <div className="p-6 space-y-4 text-xs">
+              {(() => {
+                const stageReady = Boolean(
+                  selectedExitForClearance.managerEndorsed &&
+                  selectedExitForClearance.hrVerified &&
+                  selectedExitForClearance.exitInterview &&
+                  selectedExitForClearance.status !== 'OFFBOARDED'
+                );
+                const isOwnExit = String(currentUser.id) === String(selectedExitForClearance.employeeId);
+                const canSignItOrFac = stageReady && !isOwnExit && (isHrOrAdmin || currentRole === 'DEPARTMENT_HEAD' || currentRole === 'BUSINESS_HEAD' || currentRole === 'MANAGER');
+                const canSignFinOrHr = stageReady && !isOwnExit && isHrOrAdmin;
+
+                return (
               <div className="space-y-3">
+                {!stageReady && (
+                  <div className="p-3 rounded-xl bg-[#FAF5EB] border border-[#E9D59A] text-[#B88A24] text-[11px] font-semibold">
+                    {selectedExitForClearance.status === 'OFFBOARDED'
+                      ? 'This offboarding record is finalized and read-only.'
+                      : 'Stages 1–4 (Resignation, Manager Endorsement, HR Notice Verification, Exit Interview) must complete before departmental clearances can be signed off.'}
+                  </div>
+                )}
                 {/* IT */}
                 <div className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -1013,8 +1058,12 @@ export const OffboardingView: React.FC = () => {
                     </div>
                   </div>
                   <button
+                    type="button"
+                    disabled={!canSignItOrFac}
                     onClick={() => handleToggleClearance(selectedExitForClearance.id, 'it')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                      canSignItOrFac ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                    } ${
                       selectedExitForClearance.clearances.it
                         ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                         : 'bg-slate-100 text-slate-700 border-slate-300'
@@ -1034,8 +1083,12 @@ export const OffboardingView: React.FC = () => {
                     </div>
                   </div>
                   <button
+                    type="button"
+                    disabled={!canSignItOrFac}
                     onClick={() => handleToggleClearance(selectedExitForClearance.id, 'facilities')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                      canSignItOrFac ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                    } ${
                       selectedExitForClearance.clearances.facilities
                         ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                         : 'bg-slate-100 text-slate-700 border-slate-300'
@@ -1055,8 +1108,12 @@ export const OffboardingView: React.FC = () => {
                     </div>
                   </div>
                   <button
+                    type="button"
+                    disabled={!canSignFinOrHr}
                     onClick={() => handleToggleClearance(selectedExitForClearance.id, 'finance')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                      canSignFinOrHr ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                    } ${
                       selectedExitForClearance.clearances.finance
                         ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                         : 'bg-slate-100 text-slate-700 border-slate-300'
@@ -1076,8 +1133,12 @@ export const OffboardingView: React.FC = () => {
                     </div>
                   </div>
                   <button
+                    type="button"
+                    disabled={!canSignFinOrHr}
                     onClick={() => handleToggleClearance(selectedExitForClearance.id, 'hr')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                      canSignFinOrHr ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                    } ${
                       selectedExitForClearance.clearances.hr
                         ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                         : 'bg-slate-100 text-slate-700 border-slate-300'
@@ -1087,6 +1148,8 @@ export const OffboardingView: React.FC = () => {
                   </button>
                 </div>
               </div>
+                );
+              })()}
 
               <div className="pt-3 flex items-center justify-end border-t border-slate-100">
                 <button

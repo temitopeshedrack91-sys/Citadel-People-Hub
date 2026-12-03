@@ -133,6 +133,16 @@ export interface PayrollItemDeduction {
 export interface PayrollItem {
   id: string;
   payroll_run_id: string;
+  payroll_run?: {
+    id?: string;
+    run_number?: string;
+    title?: string;
+    period_label?: string;
+    period_start?: string;
+    period_end?: string;
+    pay_date?: string;
+    status?: string;
+  } | null;
   employee_id: string;
   employee?: {
     id: string;

@@ -51,13 +51,18 @@ export const getLaravelApiBaseUrl = (): string =>
   normalizeLaravelApiBaseUrl(import.meta.env.VITE_API_BASE_URL || '');
 export const isLaravelApiConfigured = (): boolean => Boolean(getLaravelApiBaseUrl());
 
-function inferRealtimeTablesFromPath(path: string): string[] {
+export function inferRealtimeTablesFromPath(path: string): string[] {
   if (path.startsWith('/employees')) return ['employees'];
+  if (path.startsWith('/leave-categories')) return ['leave_categories', 'leave_balances'];
   if (path.startsWith('/leave')) return ['leave_requests', 'leave_balances'];
   if (path.startsWith('/entities')) return ['entities'];
   if (path.startsWith('/departments')) return ['departments'];
   if (path.startsWith('/notifications')) return ['notifications'];
   if (path.startsWith('/attendance')) return ['attendance_records'];
+  if (path.startsWith('/shifts')) return ['shifts', 'employees'];
+  if (path.startsWith('/overtimes')) return ['overtimes'];
+  if (path.startsWith('/holidays')) return ['holidays'];
+  if (path.startsWith('/hrm-settings')) return ['hrm_settings'];
   if (path.startsWith('/performance/kpis')) return ['kpis'];
   if (path.startsWith('/performance/reviews')) return ['performance_reviews'];
   if (path.startsWith('/onboarding-journeys')) {

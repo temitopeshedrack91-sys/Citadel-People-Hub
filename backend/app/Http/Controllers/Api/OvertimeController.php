@@ -77,7 +77,7 @@ class OvertimeController extends Controller
             'employeeId' => ['required', 'integer', 'exists:employees,id'],
             'date' => ['required', 'date_format:Y-m-d'],
             'hours' => ['required', 'numeric', 'min:0.25', 'max:24'],
-            'rate' => ['required', 'numeric', 'min:0', 'max:10000000'],
+            'rate' => ['required', 'numeric', 'min:0', 'max:250000'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'status' => ['sometimes', Rule::in(['pending', 'approved', 'rejected'])],
         ]);
@@ -140,7 +140,7 @@ class OvertimeController extends Controller
             'employeeId' => ['sometimes', 'integer', 'exists:employees,id'],
             'date' => ['sometimes', 'date_format:Y-m-d'],
             'hours' => ['sometimes', 'numeric', 'min:0.25', 'max:24'],
-            'rate' => ['sometimes', 'numeric', 'min:0', 'max:10000000'],
+            'rate' => ['sometimes', 'numeric', 'min:0', 'max:250000'],
             'notes' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'status' => ['sometimes', Rule::in(['pending', 'approved', 'rejected'])],
         ]);

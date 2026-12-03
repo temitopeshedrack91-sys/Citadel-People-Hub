@@ -91,12 +91,6 @@ class OffboardingController extends Controller
             'You are not authorized to initiate offboarding for this employee.'
         );
 
-        $hasActiveExit = OffboardingRequest::query()
-            ->where('employee_id', $targetEmployee->id)
-            ->where('status', '!=', 'OFFBOARDED')
-            ->exists();
-        abort_if($hasActiveExit, 422, "{$targetEmployee->full_name} already has an active offboarding request in progress.");
-
         $start = Carbon::parse($data['resignationDate']);
         $end = Carbon::parse($data['proposedLastDay']);
         $noticeDays = max(0, (int) $start->diffInDays($end));
@@ -122,6 +116,15 @@ class OffboardingController extends Controller
             ?? ($data['managerName'] ?? 'PCCM Manager');
 
         $record = DB::transaction(function () use ($request, $user, $targetEmployee, $managerId, $managerName, $data, $noticeDays, $noticeCompliant): OffboardingRequest {
+            // Lock target employee row inside transaction to prevent concurrent duplicate exit submissions
+            Employee::query()->lockForUpdate()->findOrFail($targetEmployee->id);
+            $hasActiveExit = OffboardingRequest::query()
+                ->where('employee_id', $targetEmployee->id)
+                ->where('status', '!=', 'OFFBOARDED')
+                ->lockForUpdate()
+                ->exists();
+            abort_if($hasActiveExit, 422, "{$targetEmployee->full_name} already has an active offboarding request in progress.");
+
             $exit = OffboardingRequest::create([
                 'employee_id' => $targetEmployee->id,
                 'manager_id' => $managerId,
@@ -331,23 +334,49 @@ class OffboardingController extends Controller
             'version' => ['sometimes', 'integer', 'min:1'],
         ]);
 
-        if (in_array($data['department'], ['hr', 'finance'], true) && ! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            abort(403, 'Only HR/Admin or Finance-authorized personnel can sign off Finance or HR clearance.');
-        }
-        if (in_array($data['department'], ['it', 'facilities'], true) && ! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+        $isFunctionalLead = false;
+        if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
             $actor = RoleAuthorization::resolveEmployee($user);
-            $target = Employee::query()->findOrFail($offboardingRequest->employee_id);
-            $isInHierarchy = $actor !== null && collect(
-                app(\App\Services\EmployeeHierarchyService::class)->getSupervisorChain($target)
-            )->contains(fn (Employee $supervisor) => (int) $supervisor->id === (int) $actor->id);
-            abort_unless(
-                $isInHierarchy && RoleAuthorization::isSupervisor($user),
-                403,
-                'Only a supervisor in the employee reporting hierarchy may sign off IT or Facilities clearance.'
-            );
+            $actorDeptName = strtolower(trim((string) ($actor?->department?->name ?? '')));
+            $isDeptLead = in_array(RoleAuthorization::canonical($user->role), ['DEPARTMENT_HEAD', 'BUSINESS_HEAD', 'MANAGER'], true);
+
+            if ($data['department'] === 'hr') {
+                abort(403, 'Only HR/Admin personnel can sign off HR clearance.');
+            }
+            if ($data['department'] === 'finance') {
+                $isFinanceLead = $isDeptLead && str_contains($actorDeptName, 'finance');
+                abort_unless($isFinanceLead, 403, 'Only HR/Admin or Finance-authorized leads can sign off Finance clearance.');
+                $isFunctionalLead = true;
+            }
+            if ($data['department'] === 'it') {
+                $isItLead = $isDeptLead && (str_contains($actorDeptName, 'ict') || str_contains($actorDeptName, 'it') || str_contains($actorDeptName, 'technology'));
+                $target = Employee::query()->findOrFail($offboardingRequest->employee_id);
+                $isInHierarchy = $actor !== null && collect(
+                    app(\App\Services\EmployeeHierarchyService::class)->getSupervisorChain($target)
+                )->contains(fn (Employee $supervisor) => (int) $supervisor->id === (int) $actor->id);
+                abort_unless(
+                    $isItLead || ($isInHierarchy && RoleAuthorization::isSupervisor($user)),
+                    403,
+                    'Only HR/Admin, an IT/ICT department lead, or a supervisor in the reporting hierarchy may sign off IT clearance.'
+                );
+                $isFunctionalLead = $isItLead;
+            }
+            if ($data['department'] === 'facilities') {
+                $isFacilitiesLead = $isDeptLead && (str_contains($actorDeptName, 'facilit') || str_contains($actorDeptName, 'admin') || str_contains($actorDeptName, 'operations') || str_contains($actorDeptName, 'security'));
+                $target = Employee::query()->findOrFail($offboardingRequest->employee_id);
+                $isInHierarchy = $actor !== null && collect(
+                    app(\App\Services\EmployeeHierarchyService::class)->getSupervisorChain($target)
+                )->contains(fn (Employee $supervisor) => (int) $supervisor->id === (int) $actor->id);
+                abort_unless(
+                    $isFacilitiesLead || ($isInHierarchy && RoleAuthorization::isSupervisor($user)),
+                    403,
+                    'Only HR/Admin, a Facilities/Operations department lead, or a supervisor in the reporting hierarchy may sign off Facilities clearance.'
+                );
+                $isFunctionalLead = $isFacilitiesLead;
+            }
         }
 
-        $updated = DB::transaction(function () use ($request, $user, $offboardingRequest, $data): OffboardingRequest {
+        $updated = DB::transaction(function () use ($request, $user, $offboardingRequest, $data, $isFunctionalLead): OffboardingRequest {
             $locked = OffboardingRequest::query()->with(['employee.entity', 'employee.department', 'employee.supervisor'])->lockForUpdate()->findOrFail($offboardingRequest->id);
 
             $selfEmployee = RoleAuthorization::resolveEmployee($user);
@@ -357,7 +386,7 @@ class OffboardingController extends Controller
                 'You cannot sign off your own offboarding clearance.'
             );
 
-            if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            if (! RoleAuthorization::isGlobalHrOrAdmin($user) && ! $isFunctionalLead) {
                 $targetEmployee = $locked->employee;
                 $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
                 $inScope = $targetEmployee !== null && (
@@ -478,6 +507,24 @@ class OffboardingController extends Controller
                 'status' => 'Resigned',
                 'contract_status' => 'Inactive',
             ]);
+
+            // Atomically deactivate the departing employee's user login account and revoke active API tokens
+            $linkedUsers = User::query()
+                ->where(function ($q) use ($locked) {
+                    if (! empty($locked->employee->staff_id)) {
+                        $q->where('staff_id', $locked->employee->staff_id);
+                    }
+                    if (! empty($locked->employee->email)) {
+                        $q->orWhereRaw('LOWER(email) = ?', [strtolower($locked->employee->email)]);
+                    }
+                })
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($linkedUsers as $linkedUser) {
+                $linkedUser->update(['is_active' => false]);
+                $linkedUser->tokens()->delete();
+            }
 
             AuditLogger::record($request, 'Offboarding', 'Finalized Offboarding & Settlement', $locked->id, $locked->employee->full_name, 'CLEARANCE_IN_PROGRESS', 'OFFBOARDED');
             RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, [

@@ -60,13 +60,17 @@ class DocumentController extends Controller
         abort_unless($this->canViewEmployeeDocuments($request, $employee), 403);
 
         $user = $request->user();
-        $canViewSensitive = RoleAuthorization::isGlobalHrOrAdmin($user);
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        $isSelf = $selfEmployee !== null && (int) $selfEmployee->id === (int) $employee->id;
+        $isGlobalHr = RoleAuthorization::isGlobalHrOrAdmin($user);
 
         $documents = HubDocument::query()
             ->where('employee_id', $employee->id)
-            ->when(! $canViewSensitive, function ($query) {
-                $query->where('is_sensitive', false)
-                    ->whereNotIn('access_level', ['Restricted_PCCM_Only', 'PCCM_Only']);
+            ->when(! $isGlobalHr, function ($query) use ($isSelf) {
+                $query->whereNotIn('access_level', ['Restricted_PCCM_Only', 'PCCM_Only']);
+                if (! $isSelf) {
+                    $query->where('is_sensitive', false);
+                }
             })
             ->when($request->filled('category'), fn ($query) => $query->where('category', $request->category))
             ->with(['uploadedBy:id,name'])
@@ -243,8 +247,7 @@ class DocumentController extends Controller
         }
 
         try {
-            $oldStoragePath = $document->storage_path;
-            $newDocument = DB::transaction(function () use ($data, $file, $path, $disk, $oldStoragePath, $request, $employee, $document) {
+            $newDocument = DB::transaction(function () use ($data, $file, $path, $request, $employee, $document) {
                 $newDocument = HubDocument::create([
                     'employee_id' => $employee->id,
                     'title' => $data['title'],
@@ -268,12 +271,7 @@ class DocumentController extends Controller
                 AuditLogger::record($request, 'Employee Documents', 'Replaced employee document', $newDocument->id, $newDocument->title, $document->file_name, $newDocument->category);
                 RealtimeEventService::publish('documents', 'UPDATE', $newDocument->id, ['employeeId' => $employee->id], (int) $request->user()->id);
 
-                if ($oldStoragePath !== '' && $oldStoragePath !== $path) {
-                    DB::afterCommit(function () use ($disk, $oldStoragePath): void {
-                        Storage::disk($disk)->delete($oldStoragePath);
-                    });
-                }
-
+                // Preserve prior version files on disk so previous_version_id audit history remains downloadable.
                 return $newDocument;
             });
         } catch (Throwable $exception) {
@@ -346,10 +344,11 @@ class DocumentController extends Controller
     {
         $user = $request->user();
         if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $isUnlinkedAdmin = $user->entity_id === null
+            $isUnlinkedSystemAdmin = RoleAuthorization::isSystemAdmin($user)
+                && $user->entity_id === null
                 && $user->department_id === null
                 && $user->staff_id === null;
-            if ($isUnlinkedAdmin && ($document->employee_id !== null || $document->entity_scope !== null || $document->department_scope !== null)) {
+            if ($isUnlinkedSystemAdmin && ($document->employee_id !== null || $document->entity_scope !== null || $document->department_scope !== null)) {
                 return false;
             }
             return true;
@@ -515,9 +514,19 @@ class DocumentController extends Controller
             return false;
         }
 
-        if ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
-            $user = $request->user();
-            return RoleAuthorization::isGlobalHrOrAdmin($user);
+        $user = $request->user();
+        if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            return true;
+        }
+
+        if (in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
+            return false;
+        }
+
+        if ($document->is_sensitive) {
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+
+            return $selfEmployee !== null && (int) $selfEmployee->id === (int) $employee->id;
         }
 
         return true;

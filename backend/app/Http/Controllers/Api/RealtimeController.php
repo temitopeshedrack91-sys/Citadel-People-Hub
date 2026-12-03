@@ -149,10 +149,10 @@ class RealtimeController extends Controller
                     ->get();
 
                 foreach ($events as $ev) {
+                    $cursor = (int) $ev->id;
                     if (! $this->canReceiveEvent($user, $ev, $scope)) {
                         continue;
                     }
-                    $cursor = (int) $ev->id;
                     $payload = json_encode($this->formatEventForUser($ev, $scope['isHr']));
                     echo "id: {$cursor}\nevent: change\ndata: {$payload}\n\n";
                 }
@@ -240,6 +240,7 @@ class RealtimeController extends Controller
             'employee_lifecycle_events',
             'attendance_records',
             'onboarding_journeys',
+            'overtimes',
         ];
 
         if ($scope['isViewer'] && in_array($table, [...$employeeScopedTables, 'documents'], true)) {
@@ -282,6 +283,10 @@ class RealtimeController extends Controller
             'kpis',
             'onboarding_checklist_templates',
             'team_notes',
+            'shifts',
+            'holidays',
+            'hrm_settings',
+            'leave_categories',
         ];
 
         return in_array($table, $sharedOrgTables, true);

@@ -25,6 +25,9 @@ class TrainingController extends Controller
 
     public function courses(Request $request): JsonResponse
     {
+        $role = RoleAuthorization::canonical($request->user()->role);
+        abort_if($role === null || $role === 'VIEWER', 403, 'Unauthorized access to training courses.');
+
         $query = TrainingCourse::query()->withCount('sessions')->orderBy('title');
         if ($request->boolean('activeOnly', true)) {
             $query->where('is_active', true);
@@ -102,10 +105,12 @@ class TrainingController extends Controller
     public function sessions(Request $request): JsonResponse
     {
         $user = $request->user();
+        $role = RoleAuthorization::canonical($user->role);
+        abort_if($role === null || $role === 'VIEWER', 403, 'Unauthorized access to training sessions.');
+
         $isHrOrAdmin = RoleAuthorization::isGlobalHrOrAdmin($user);
-        $selfEmployeeId = (! $isHrOrAdmin && $user->staff_id)
-            ? Employee::query()->where('staff_id', $user->staff_id)->value('id')
-            : null;
+        $selfEmployee = ! $isHrOrAdmin ? RoleAuthorization::resolveEmployee($user) : null;
+        $selfEmployeeId = $selfEmployee?->id;
 
         $query = TrainingSession::query()->with(['course', 'enrollments.employee:id,staff_id,full_name']);
         if ($request->filled('courseId')) {
@@ -183,6 +188,57 @@ class TrainingController extends Controller
         return response()->json(['data' => $session->load('course')], 201);
     }
 
+    public function updateSession(Request $request, TrainingSession $trainingSession): JsonResponse
+    {
+        $this->authorizeAdminOrHr($request);
+
+        $data = $request->validate([
+            'sessionName' => ['sometimes', 'string', 'max:180'],
+            'startDate' => ['sometimes', 'date_format:Y-m-d'],
+            'endDate' => ['sometimes', 'date_format:Y-m-d'],
+            'deliveryMethod' => ['sometimes', Rule::in(['In-Person', 'Online', 'Hybrid'])],
+            'locationOrUrl' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'maxCapacity' => ['sometimes', 'integer', 'min:1', 'max:500'],
+            'status' => ['sometimes', Rule::in(['Scheduled', 'In Progress', 'Completed', 'Cancelled'])],
+        ]);
+
+        $updated = DB::transaction(function () use ($request, $trainingSession, $data) {
+            $locked = TrainingSession::query()->lockForUpdate()->findOrFail($trainingSession->id);
+            $startDate = $data['startDate'] ?? $locked->start_date->format('Y-m-d');
+            $endDate = $data['endDate'] ?? $locked->end_date->format('Y-m-d');
+            abort_if($endDate < $startDate, 422, 'Session end date must be on or after start date.');
+
+            $locked->update([
+                'session_name' => $data['sessionName'] ?? $locked->session_name,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'delivery_method' => $data['deliveryMethod'] ?? $locked->delivery_method,
+                'location_or_url' => array_key_exists('locationOrUrl', $data) ? $data['locationOrUrl'] : $locked->location_or_url,
+                'max_capacity' => $data['maxCapacity'] ?? $locked->max_capacity,
+                'status' => $data['status'] ?? $locked->status,
+            ]);
+
+            AuditLogger::record($request, 'Training', 'Updated Session', (string) $locked->id, $locked->session_name, null, $locked->status);
+
+            return $locked;
+        });
+
+        return response()->json(['data' => $updated->load('course')]);
+    }
+
+    public function destroySession(Request $request, TrainingSession $trainingSession): JsonResponse
+    {
+        $this->authorizeAdminOrHr($request);
+
+        DB::transaction(function () use ($request, $trainingSession) {
+            $locked = TrainingSession::query()->lockForUpdate()->findOrFail($trainingSession->id);
+            $locked->update(['status' => 'Cancelled']);
+            AuditLogger::record($request, 'Training', 'Cancelled Session', (string) $locked->id, $locked->session_name, null, 'Cancelled');
+        });
+
+        return response()->json(['message' => 'Training session cancelled successfully.']);
+    }
+
     // ==========================================
     // Employee Enrollments
     // ==========================================
@@ -196,7 +252,25 @@ class TrainingController extends Controller
         ]);
 
         $enrollment = DB::transaction(function () use ($request, $trainingSession, $data) {
-            $lockedSession = TrainingSession::query()->lockForUpdate()->findOrFail($trainingSession->id);
+            $lockedSession = TrainingSession::query()->with('course')->lockForUpdate()->findOrFail($trainingSession->id);
+            abort_if(
+                in_array($lockedSession->status, ['Completed', 'Cancelled'], true),
+                422,
+                "Cannot enroll employees in a {$lockedSession->status} training session."
+            );
+            abort_if(
+                $lockedSession->course !== null && ! $lockedSession->course->is_active,
+                422,
+                'Cannot enroll employees in an inactive training course.'
+            );
+
+            $employee = Employee::query()->findOrFail($data['employeeId']);
+            abort_if(
+                in_array($employee->status, ['Inactive', 'Resigned', 'Terminated', 'Offboarded'], true),
+                422,
+                'Inactive or separated employees cannot be enrolled in training sessions.'
+            );
+
             if ($lockedSession->enrollments()->count() >= $lockedSession->max_capacity) {
                 abort(422, 'This training session has reached maximum attendee capacity.');
             }
@@ -216,8 +290,7 @@ class TrainingController extends Controller
                 'status' => 'Enrolled',
             ]);
 
-            $employee = Employee::query()->find($data['employeeId']);
-            AuditLogger::record($request, 'Training', 'Enrolled Employee', (string) $enrollment->id, "{$employee?->full_name} in {$lockedSession->session_name}", null, 'Enrolled');
+            AuditLogger::record($request, 'Training', 'Enrolled Employee', (string) $enrollment->id, "{$employee->full_name} in {$lockedSession->session_name}", null, 'Enrolled');
 
             return $enrollment;
         });
@@ -237,17 +310,25 @@ class TrainingController extends Controller
         ]);
 
         $updated = DB::transaction(function () use ($request, $employeeTraining, $data) {
-            $previousStatus = $employeeTraining->status;
-            $employeeTraining->update([
+            $locked = EmployeeTraining::query()->lockForUpdate()->findOrFail($employeeTraining->id);
+            $previousStatus = $locked->status;
+
+            $completionDate = array_key_exists('completionDate', $data) && $data['completionDate'] !== null
+                ? $data['completionDate']
+                : ($data['status'] === 'Completed'
+                    ? ($locked->completion_date?->format('Y-m-d') ?? now()->format('Y-m-d'))
+                    : null);
+
+            $locked->update([
                 'status' => $data['status'],
-                'completion_date' => $data['completionDate'] ?? ($data['status'] === 'Completed' ? now()->format('Y-m-d') : null),
-                'score' => $data['score'] ?? $employeeTraining->score,
-                'feedback' => $data['feedback'] ?? $employeeTraining->feedback,
+                'completion_date' => $completionDate,
+                'score' => array_key_exists('score', $data) ? $data['score'] : $locked->score,
+                'feedback' => array_key_exists('feedback', $data) ? $data['feedback'] : $locked->feedback,
             ]);
 
-            AuditLogger::record($request, 'Training', "Training {$data['status']}", (string) $employeeTraining->id, "Record #{$employeeTraining->id}", $previousStatus, $data['status']);
+            AuditLogger::record($request, 'Training', "Training {$data['status']}", (string) $locked->id, "Record #{$locked->id}", $previousStatus, $data['status']);
 
-            return $employeeTraining;
+            return $locked;
         });
 
         return response()->json(['data' => $updated->load(['session.course', 'employee'])]);

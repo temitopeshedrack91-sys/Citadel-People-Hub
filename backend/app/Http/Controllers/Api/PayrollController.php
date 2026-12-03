@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Bonus;
 use App\Models\Employee;
 use App\Models\EmployeeDeduction;
 use App\Models\EmployeeLoan;
@@ -106,6 +107,54 @@ class PayrollController extends Controller
         }
         if (empty($input['pay_frequency'])) {
             $input['pay_frequency'] = 'monthly';
+        }
+        if (!empty($input['description']) && empty($input['notes'])) {
+            $input['notes'] = $input['description'];
+        }
+        if (isset($input['allowances']) && is_array($input['allowances'])) {
+            $house = (float) ($input['house_rent'] ?? 0);
+            $medical = (float) ($input['medical_allowance'] ?? 0);
+            $conveyance = (float) ($input['conveyance_allowance'] ?? 0);
+            $other = (float) ($input['other_allowance'] ?? 0);
+            $basicRef = (float) ($input['basic_salary'] ?? 0);
+            foreach ($input['allowances'] as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+                $label = strtolower((string) ($entry['name'] ?? ''));
+                $rawAmt = (float) ($entry['amount'] ?? 0);
+                $amt = ! empty($entry['is_percentage']) ? round(($basicRef * $rawAmt) / 100, 2) : $rawAmt;
+                if (str_contains($label, 'hous') || str_contains($label, 'rent')) {
+                    $house += $amt;
+                } elseif (str_contains($label, 'med') || str_contains($label, 'health') || str_contains($label, 'util')) {
+                    $medical += $amt;
+                } elseif (str_contains($label, 'trans') || str_contains($label, 'convey')) {
+                    $conveyance += $amt;
+                } else {
+                    $other += $amt;
+                }
+            }
+            $input['house_rent'] ??= $house;
+            $input['medical_allowance'] ??= $medical;
+            $input['conveyance_allowance'] ??= $conveyance;
+            $input['other_allowance'] ??= $other;
+        }
+        if (isset($input['deductions']) && is_array($input['deductions'])) {
+            $basicRef = max(1.0, (float) ($input['basic_salary'] ?? 0));
+            foreach ($input['deductions'] as $entry) {
+                if (! is_array($entry)) {
+                    continue;
+                }
+                $label = strtolower((string) ($entry['name'] ?? ''));
+                $rawAmt = (float) ($entry['amount'] ?? 0);
+                $pct = ! empty($entry['is_percentage']) ? $rawAmt : round(($rawAmt / $basicRef) * 100, 2);
+                $pct = min(100, max(0, $pct));
+                if ((str_contains($label, 'tax') || str_contains($label, 'paye')) && ! isset($input['tax_percent'])) {
+                    $input['tax_percent'] = $pct;
+                } elseif ((str_contains($label, 'pension') || str_contains($label, 'provident') || str_contains($label, 'pf')) && ! isset($input['provident_fund_percent'])) {
+                    $input['provident_fund_percent'] = $pct;
+                }
+            }
         }
         $request->replace($input);
 
@@ -554,11 +603,12 @@ class PayrollController extends Controller
             'remarks' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $loan = $isHR
+        $isSelfLoan = $selfEmployee !== null && (int) $selfEmployee->id === (int) $validated['employee_id'];
+        $loan = ($isHR && ! $isSelfLoan)
             ? $this->payrollService->saveLoan($validated)
             : $this->payrollService->applyLoan($validated, (int) $user->id);
 
-        AuditLogger::record($request, 'Payroll', $isHR ? 'Created employee loan' : 'Submitted staff loan application', $loan->id, $loan->loan_reference, null, $loan->status);
+        AuditLogger::record($request, 'Payroll', ($isHR && ! $isSelfLoan) ? 'Created employee loan' : 'Submitted staff loan application', $loan->id, $loan->loan_reference, null, $loan->status);
         RealtimeEventService::publish('employee_loans', 'INSERT', $loan->id, [
             'status' => $loan->status,
             'employeeId' => $loan->employee_id,
@@ -688,6 +738,66 @@ class PayrollController extends Controller
         AuditLogger::record($request, 'Payroll', 'Configured employee provident fund', $fund->id, "Employee {$fund->employee_id}", null, 'Configured');
 
         return response()->json(['data' => $fund], 201);
+    }
+
+    /**
+     * List discretionary or performance bonuses.
+     *
+     * GET /api/v1/payroll/bonuses
+     */
+    public function bonuses(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $query = Bonus::query()->with('employee:id,staff_id,full_name')->latest('bonus_date');
+        if ($request->filled('employee_id')) {
+            $query->where('employee_id', (int) $request->input('employee_id'));
+        }
+
+        $bonuses = $request->boolean('paginate') ? $query->paginate(50) : $query->get();
+
+        return response()->json(['data' => $bonuses]);
+    }
+
+    /**
+     * Record a discretionary or performance bonus for an employee.
+     *
+     * POST /api/v1/payroll/bonuses
+     */
+    public function storeBonus(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $validated = $request->validate([
+            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'bonus_name' => ['required', 'string', 'max:150'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'bonus_date' => ['required', 'date_format:Y-m-d'],
+            'remarks' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $bonus = $this->payrollService->saveBonus($validated, (int) $request->user()->id);
+        AuditLogger::record($request, 'Payroll', 'Recorded employee bonus', $bonus->id, $bonus->bonus_name, null, (string) $bonus->amount);
+        RealtimeEventService::publish('bonuses', 'INSERT', $bonus->id, ['employeeId' => $bonus->employee_id], (int) $request->user()->id);
+
+        return response()->json(['data' => $bonus->load('employee:id,staff_id,full_name')], 201);
+    }
+
+    /**
+     * Delete a bonus record.
+     *
+     * DELETE /api/v1/payroll/bonuses/{bonus}
+     */
+    public function destroyBonus(Request $request, Bonus $bonus): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $bonusId = $bonus->id;
+        $bonusName = $bonus->bonus_name;
+        $bonus->delete();
+        AuditLogger::record($request, 'Payroll', 'Deleted employee bonus', $bonusId, $bonusName, 'Active', 'Deleted');
+
+        return response()->json([], 204);
     }
 
     public function excelTemplates(Request $request): JsonResponse
@@ -1090,8 +1200,9 @@ class PayrollController extends Controller
                 $basic = (float) ($mapped['basic_salary'] ?? 0);
                 $allowances = array_sum(array_map(
                     fn (string $field): float => (float) ($mapped[$field] ?? 0),
-                    ['house_rent', 'medical_allowance', 'conveyance_allowance', 'other_allowance', 'leave_allowance', 'overtime']
+                    ['house_rent', 'medical_allowance', 'conveyance_allowance', 'other_allowance', 'leave_allowance']
                 ));
+                $overtimeAmount = (float) ($mapped['overtime'] ?? 0);
                 $bonus = (float) ($mapped['bonus'] ?? 0);
                 $loan = (float) ($mapped['loan_deduction'] ?? 0);
                 $tax = (float) ($mapped['tax_deduction'] ?? 0);
@@ -1105,22 +1216,18 @@ class PayrollController extends Controller
                     'basic_salary' => $basic,
                     'allowance_total' => $allowances,
                     'bonus_total' => $bonus,
+                    'overtime_amount' => $overtimeAmount,
                     'loan_deduction' => $loan,
                     'other_deduction' => $other,
                     'provident_fund_deduction' => $pf,
                     'tax_deduction' => $tax,
                     'total_deduction' => $totalDeduction,
-                    'net_payable' => max(0, $basic + $allowances + $bonus - $totalDeduction),
+                    'net_payable' => max(0, $basic + $allowances + $bonus + $overtimeAmount - $totalDeduction),
                     'payment_status' => 'pending',
                 ]);
             }
 
-            $items = PayrollItem::query()->where('payroll_run_id', $run->id);
-            $run->update([
-                'gross_total' => (clone $items)->selectRaw('COALESCE(SUM(basic_salary + allowance_total + bonus_total), 0) as total')->value('total'),
-                'deduction_total' => (clone $items)->sum('total_deduction'),
-                'net_total' => (clone $items)->sum('net_payable'),
-            ]);
+            $this->payrollService->refreshRunTotals($run);
             $lockedBatch->update([
                 'status' => 'completed',
                 'payroll_run_id' => $run->id,
@@ -1166,6 +1273,7 @@ class PayrollController extends Controller
             'basic_salary' => 'earning',
             'allowance_total' => 'earning',
             'bonus_total' => 'earning',
+            'overtime_amount' => 'earning',
             'loan_deduction' => 'deduction',
             'other_deduction' => 'deduction',
             'provident_fund_deduction' => 'deduction',
@@ -1186,7 +1294,7 @@ class PayrollController extends Controller
             $original = (float) $item->{$field};
             $updatedValue = (float) $data['adjusted_value'];
             $item->update([$field => $updatedValue]);
-            $gross = (float) $item->basic_salary + (float) $item->allowance_total + (float) $item->bonus_total;
+            $gross = (float) $item->basic_salary + (float) $item->allowance_total + (float) $item->bonus_total + (float) $item->overtime_amount;
             $deduction = (float) $item->loan_deduction + (float) $item->other_deduction + (float) $item->provident_fund_deduction + (float) $item->tax_deduction;
             $item->update(['total_deduction' => $deduction, 'net_payable' => max(0, $gross - $deduction)]);
             $record = PayrollAdjustment::query()->create([
@@ -1203,11 +1311,7 @@ class PayrollController extends Controller
                 'adjusted_at' => now(),
                 'is_system_generated' => false,
             ]);
-            $run->update([
-                'gross_total' => $run->items()->sum(DB::raw('basic_salary + allowance_total + bonus_total')),
-                'deduction_total' => $run->items()->sum('total_deduction'),
-                'net_total' => $run->items()->sum('net_payable'),
-            ]);
+            $this->payrollService->refreshRunTotals($run);
 
             return $record->load(['employee:id,staff_id,full_name', 'adjuster:id,name,email']);
         });

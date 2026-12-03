@@ -126,14 +126,18 @@ class PerformanceController extends Controller
         $this->authorizeAdminOrHr($request);
 
         DB::transaction(function () use ($request, $kpi) {
-            $id = $kpi->id;
-            $indicator = $kpi->indicator;
-            $kpi->delete();
-            AuditLogger::record($request, 'Performance', 'Deleted KPI', (string) $id, $indicator, 'Active', 'Deleted');
+            $locked = Kpi::query()->lockForUpdate()->findOrFail($kpi->id);
+            $id = $locked->id;
+            $indicator = $locked->indicator;
+            $locked->update([
+                'is_active' => false,
+                'version' => ((int) ($locked->version ?? 1)) + 1,
+            ]);
+            AuditLogger::record($request, 'Performance', 'Deactivated KPI', (string) $id, $indicator, 'Active', 'Inactive');
             RealtimeEventService::publish('kpis', 'DELETE', $id, ['indicator' => $indicator], (int) $request->user()->id);
         });
 
-        return response()->json(['message' => 'KPI deleted successfully.']);
+        return response()->json(['message' => 'KPI deactivated successfully.']);
     }
 
     public function reviews(Request $request): JsonResponse
@@ -382,15 +386,28 @@ class PerformanceController extends Controller
                 }
                 $submittedKeys[$dedupeKey] = true;
 
-                $weight = isset($item['weight'])
-                    ? (float) $item['weight']
-                    : ($assignedRow ? (float) $assignedRow->weight : ($kpi ? (float) $kpi->weight : 100.0));
+                // Lock pre-assigned KPI weights to prevent evaluator weight tampering
+                $weight = $assignedRow !== null
+                    ? (float) $assignedRow->weight
+                    : (isset($item['weight'])
+                        ? (float) $item['weight']
+                        : ($kpi ? (float) $kpi->weight : 100.0));
 
                 $ratingVal = (float) $item['rating'];
                 $minRating = $kpi ? (float) $kpi->min_rating : 1.0;
                 $maxRating = $kpi ? (float) $kpi->max_rating : 5.0;
                 if ($ratingVal < $minRating || $ratingVal > $maxRating) {
                     abort(422, "Rating for '{$title}' must be between {$minRating} and {$maxRating}.");
+                }
+
+                // Normalize heterogeneous KPI rating scales onto canonical 0..5 scale (preserves 1..5 scores identically)
+                $span = $maxRating - $minRating;
+                if ($span > 0) {
+                    $normalizedScore = $minRating <= 0.0
+                        ? ($ratingVal / $maxRating) * 5.0
+                        : 1.0 + (($ratingVal - $minRating) / $span) * 4.0;
+                } else {
+                    $normalizedScore = $ratingVal;
                 }
 
                 $rowsToInsert[] = [
@@ -402,7 +419,7 @@ class PerformanceController extends Controller
                     'comment' => $item['comments'] ?? $item['comment'] ?? null,
                 ];
 
-                $totalWeightedScore += ($ratingVal * $weight);
+                $totalWeightedScore += ($normalizedScore * $weight);
                 $totalWeight += $weight;
             }
 
@@ -456,6 +473,13 @@ class PerformanceController extends Controller
 
     public function approveReview(Request $request, PerformanceReview $performanceReview): JsonResponse
     {
+        $selfEmployee = RoleAuthorization::resolveEmployee($request->user());
+        abort_if(
+            $selfEmployee !== null && (int) $selfEmployee->id === (int) $performanceReview->employee_id,
+            403,
+            'An employee cannot approve their own performance review.'
+        );
+
         $this->authorizeAdminOrHr($request);
 
         $data = $request->validate([
@@ -463,7 +487,7 @@ class PerformanceController extends Controller
         ]);
 
         $updated = DB::transaction(function () use ($request, $performanceReview, $data) {
-            $locked = PerformanceReview::query()->with('ratings')->lockForUpdate()->findOrFail($performanceReview->id);
+            $locked = PerformanceReview::query()->with('ratings.kpi')->lockForUpdate()->findOrFail($performanceReview->id);
 
             abort_unless(in_array($locked->status, ['EVALUATED', 'SUBMITTED'], true), 409, 'Only evaluated reviews can be formally approved.');
 
@@ -471,7 +495,11 @@ class PerformanceController extends Controller
                 abort(409, 'This appraisal was updated by another user. Refresh before approving.');
             }
 
-            if ($locked->ratings->isEmpty() || $locked->ratings->contains(fn (ReviewRating $r) => (float) $r->rating <= 0)) {
+            if (
+                $locked->ratings->isEmpty()
+                || $locked->final_rating === null
+                || $locked->ratings->contains(fn (ReviewRating $r) => (float) $r->rating < (float) ($r->kpi?->min_rating ?? 1.0))
+            ) {
                 abort(422, 'Cannot approve an appraisal with missing or unscored KPI ratings.');
             }
 
@@ -523,16 +551,17 @@ class PerformanceController extends Controller
     private function ensureCanEvaluateReview(Request $request, PerformanceReview $review): void
     {
         $user = $request->user();
-        if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            return;
-        }
-
         $employee = RoleAuthorization::resolveEmployee($user);
         abort_if(
             $employee !== null && (int) $employee->id === (int) $review->employee_id,
             403,
             'An employee cannot evaluate their own performance review.'
         );
+
+        if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            return;
+        }
+
         if ($employee && $employee->id === $review->reviewer_id) {
             return;
         }

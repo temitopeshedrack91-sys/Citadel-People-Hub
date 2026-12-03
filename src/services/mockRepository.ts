@@ -1740,11 +1740,13 @@ export class MockPayrollRepository implements IPayrollRepository {
     return newLoan;
   }
 
-  async approveLoan(id: string): Promise<EmployeeLoan> {
+  async approveLoan(id: string, step: 'supervisor' | 'final' = 'final'): Promise<EmployeeLoan> {
     await sleep();
     const loan = employeeLoans.find((l) => l.id === id);
     if (loan) {
-      loan.status = 'active';
+      loan.status = step === 'supervisor' && (loan.status === 'pending' || (loan.status as string) === 'pending_supervisor')
+        ? ('pending_final' as any)
+        : 'active';
       saveStorage('employee_loans', employeeLoans);
       return loan;
     }
@@ -2433,6 +2435,21 @@ export class MockRecruitmentPipelineRepository implements IRecruitmentPipelineRe
     await sleep();
     const cand = this.candidates.find((c) => c.id === id);
     if (!cand) throw new Error('Candidate not found');
+    const allowedTransitions: Record<string, string[]> = {
+      'Application Initiated': ['Shortlisted', 'Rejected'],
+      Shortlisted: ['Interview Scheduled', 'Rejected'],
+      'Interview Scheduled': ['Interview Passed', 'Interview Failed', 'Rejected'],
+      'Interview Passed': ['Job Offered', 'Interview Scheduled', 'Rejected'],
+      'Interview Failed': ['Rejected', 'Interview Scheduled'],
+      'Job Offered': ['Offer Accepted', 'Offer Declined', 'Rejected'],
+      'Offer Accepted': ['Hired', 'Rejected'],
+      'Offer Declined': ['Rejected'],
+      Rejected: ['Application Initiated', 'Shortlisted'],
+      Hired: [],
+    };
+    if (!allowedTransitions[cand.status]?.includes(status)) {
+      throw new Error(`Cannot transition candidate from '${cand.status}' to '${status}'.`);
+    }
     cand.status = status as any;
     if (notes) {
       cand.notes = cand.notes ? `${cand.notes}\n[${status}]: ${notes}` : `[${status}]: ${notes}`;
@@ -2445,10 +2462,17 @@ export class MockRecruitmentPipelineRepository implements IRecruitmentPipelineRe
     await sleep();
     const cand = this.candidates.find((c) => c.id === candidateId);
     if (!cand) throw new Error('Candidate not found');
+    if (['Job Offered', 'Offer Accepted', 'Offer Declined', 'Hired', 'Rejected'].includes(cand.status)) {
+      throw new Error(`Candidates in '${cand.status}' status cannot be scheduled for another interview.`);
+    }
 
+    const title = data.interviewTitle || data.title || 'Stage 1: Physical Technical Interview';
     const newInterview: CandidateInterview = {
       id: Date.now(),
-      title: data.title || 'Stage 1: Physical Technical Interview',
+      candidateId,
+      title,
+      interviewTitle: title,
+      interviewerId: data.interviewerId ?? null,
       interviewerName: data.interviewerName || 'Hiring Manager',
       scheduledDate: data.scheduledDate || new Date().toISOString().split('T')[0],
       scheduledTime: data.scheduledTime || '10:00 AM',

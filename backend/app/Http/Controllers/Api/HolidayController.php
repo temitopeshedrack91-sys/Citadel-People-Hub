@@ -50,6 +50,18 @@ class HolidayController extends Controller
             });
         }
 
+        if (! empty($filters['month'])) {
+            $month = (int) $filters['month'];
+            $query->where(function ($sub) use ($month) {
+                $sub->whereMonth('from_date', $month)
+                    ->orWhereMonth('to_date', $month)
+                    ->orWhere(function ($span) use ($month) {
+                        $span->whereMonth('from_date', '<', $month)
+                            ->whereMonth('to_date', '>', $month);
+                    });
+            });
+        }
+
         $holidays = $query->orderBy('from_date')->orderBy('id')->limit(300)->get();
 
         return response()->json([

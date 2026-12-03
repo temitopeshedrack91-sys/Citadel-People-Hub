@@ -26,9 +26,12 @@ class LeaveRepository
             ->exists();
     }
 
-    public function findCategoryByName(string $name): ?LeaveCategory
+    public function findCategoryByName(string $name, bool $onlyActive = false): ?LeaveCategory
     {
-        return LeaveCategory::query()->where('name', $name)->first();
+        return LeaveCategory::query()
+            ->where('name', $name)
+            ->when($onlyActive, fn ($q) => $q->where('is_active', true))
+            ->first();
     }
 
     public function findLockedBalance(int $employeeId, int $leaveCategoryId, int $year): ?EmployeeLeaveBalance

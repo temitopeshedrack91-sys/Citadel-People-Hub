@@ -1,0 +1,348 @@
+Ran find workspace docs, specs, and spreadsheets
+Analyzed README.md:L1-120
+Ran list domain specs, scripts, and backend files
+Used tool: invoke_subagent
+Used tool: invoke_subagent
+Used tool: invoke_subagent
+Analyzed index.ts:L1-5
+Analyzed types.ts:L1-180
+
+Auditing all six HR modules (RecruitmeenrollEmployee, Payroll, Leave, Performance, and Employee Records) end-to-end across workbook specifications, frontend UI/adapters, backend controllers/services, and database schemas via three parallel deep-inspection tracks; waiting for their findings to complete.
+
+Recruitment and Onboarding audit findings received; waiting on the Payroll/Performance and Leave/Employee Records audit tracks to finish.
+
+Leave, Attendance, Overtime, Holidays, Employee Records, Governance, Documents, and Realtime findings received; waiting on the Payroll and Performance audit track to complete.
+
+Analyzed RecruitmentPipelineController.php:L170-260
+Analyzed laravelAdapter.ts:L585-620
+Analyzed PayrollController.php:L1150-1215
+Analyzed LeaveWorkflowService.php:L75-130
+Analyzed PerformanceController.php:L515-550
+Analyzed RealtimeController.php:L135-168
+Analyzed DocumentController.php:L180-280
+Analyzed DocumentController.php:L505-540
+Analyzed OffboardingController.php:L318-375
+Analyzed OffboardingController.php:L460-495
+Analyzed GovernanceController.php:L288-340
+Analyzed PayrollService.php:L1030-1103
+Created repro_audit.php
+Ran execute in-memory QA defect reproduction script · Exited with code 255
+Edited repro_audit.php
+Ran run QA defect reproduction script
+Edited repro_audit.php
+Ran run updated QA defect reproduction script
+Edited repro_audit.php
+Ran re-run QA defect reproduction script
+Edited repro_audit.php
+Ran execute isolated QA reproduction script
+Edited repro_audit.php
+Ran run full QA reproduction script
+Edited repro_audit.php
+Ran complete QA reproduction run
+Edited repro_audit.php
+Ran run complete QA reproduction script
+Edited repro_audit.php
+Ran execute complete QA reproduction script
+Edited repro_audit.php
+Ran run final QA defect reproduction check
+Edited repro_audit.php
+Ran run full QA reproduction suite
+Ran check performance route URIs
+Edited repro_audit.php
+Ran run final QA reproduction check
+Edited repro_audit.php
+Ran execute final QA reproduction verification
+Analyzed RecruitmentView.tsx:L160-220
+Analyzed RecruitmentView.tsx:L815-838
+Analyzed OnboardingView.tsx:L300-325
+
+## Audit Scope, Evidence & System Baseline
+
+No bug reports, support tickets, or customer complaint logs were attached to this request or present in the workspace (`README.md`, `backend/public/robots.txt`, and `src/domain/workbook/*` were the only non-code specs found). Ticket-frequency weighting is therefore unavailable and listed as untested; issue priority below reflects observed functional breakage and user impact across roles (`HR`, `Manager`, `Employee`, `Viewer`, `Department/Business Head`).
+
+Intended behavior was mapped from three sources in the codebase:
+1. The in-repo Requirements Workbook specifications (`Sheets 1–24` in [src/domain/workbook/types.ts](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/domain/workbook/types.ts) and [src/domain/workbook/index.ts](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/domain/workbook/index.ts)).
+2. Backend workflow documentation in [README.md](file:///Applications/MAMP/htdocs/Citadel-People-Hub/README.md).
+3. Frontend screen labels, API adapters ([laravelAdapter.ts](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/services/laravelAdapter.ts)), backend routes ([api.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/routes/api.php)), and `salepro` HR ports.
+
+**Key Assumptions Made Where Specs Are Silent or Conflict:**
+- The Requirements Workbook expects `'EMPLOYEE'` self-service onboarding tasks (`EmployeeDashboard.tsx`) and HR-only employee record writes, while backend code blocks `EMPLOYEE` from onboarding and lets Department/Business Heads mutate employee records. The audit assumes workbook governance rules represent the intended policy.
+- `'Casual Leave'` is accepted by backend leave submission validation despite not appearing in the 6 seeded workbook leave categories (`Annual`, `Sick`, `Maternity`, `Paternity`, `Exam`, `Compassionate`). The audit assumes any selectable leave type is meant to track and enforce a balance unless explicitly marked unlimited.
+- Payroll run approvals, loans, and pay grade salary bands are assumed to follow least-privilege access (`HR/Admin` and authorized line managers only, never `VIEWER` or self-approval).
+
+**Definitions of Unavoidable Terms Used Below:**
+- **RBAC (Role-Based Access Control):** Rules deciding which user roles (`Employee`, `Manager`, `Department Head`, `Business Head`, `HR Staff`, `Admin`, `Viewer`) can view or change a record.
+- **Validation Error (`HTTP 422`):** The server rejects a form submission because fields are missing or fail business rules.
+- **Permission Denied (`HTTP 403`):** The server blocks an authenticated user from an action their role should not perform.
+- **Row Locking (`lockForUpdate`):** A database lock that prevents two concurrent requests from modifying the same record simultaneously.
+- **Optimistic Locking (`version`):** A counter sent by the frontend and checked by the backend so two users do not overwrite each other's edits (`HTTP 409 Conflict` if stale).
+- **SSE (Server-Sent Events):** A live HTTP stream (`/api/v1/realtime/stream`) pushing database changes to open browser tabs.
+
+---
+
+## System Map: Intended Module Architecture
+
+```text
+Recruitment ──(Offer Accepted -> Hired)──► Employee Master Record ──► Onboarding Journey
+                                                  │
+        ┌─────────────────────────────────────────┼─────────────────────────────────────────┐
+        ▼                                         ▼                                         ▼
+Leave & Attendance                        Performance Reviews                         Governance & Docs
+(Leave, Shifts, Overtime, Holidays)       (KPIs, Appraisals, Training)               (Profile Edits, Transfers)
+        │                                                                                   │
+        └───────────────────────────────► Payroll Engine ◄──────────────────────────────────┘
+                                          (Templates, Loans, Deductions, PF, Payslips, Adjustments)
+```
+
+- **Recruitment:** Requisition approval -> job vacancy posting -> candidate intake -> multi-step interviews -> offer -> hire.
+- **Onboarding & Offboarding:** Checklist templates -> new-hire journey (tasks, documents, orientation) -> exit request -> manager endorsement -> HR notice verification -> exit interview -> IT/Facilities/Finance/HR clearances -> settlement and account deactivation.
+- **Payroll:** Salary templates & staff assignments -> monthly accrual preview (attendance, approved overtime, approved leave, bonuses, active loans, deductions, pension/PF) -> draft pay run -> manual adjustments or Excel import -> finalization -> individual payment sign-off.
+- **Leave & Time:** Leave categories/policies + employee year balances -> submission -> Stage 1 direct manager -> Stage 2 HR -> approved dates reflected in calendar, attendance, and payroll; shifts, clock-in/out & biometric punches, overtime, and holidays feed attendance/payroll.
+- **Performance:** HR KPI library -> appraisal cycles -> reviewer scoring -> HR approval -> employee feedback visibility; corporate training catalog and capped session enrollments.
+- **Employee Records & Governance:** Entity/department tree + manager hierarchy -> employee dossier + uploaded compliance documents -> employee-initiated profile change requests & manager-initiated promotions/confirmations/transfers -> HR approval updates master employee record.
+
+---
+
+## Findings by Module
+
+### 1. Recruitment
+
+#### 1.1 Adding candidates and scheduling interviews from the Recruitment screen always fails (`HTTP 422`) — **Confirmed (Reproduced live & Code inspection)**
+- **Plain-language summary:** HR users cannot add new applicants or book interviews from the Recruitment screen because the web form and the backend server expect different field names and IDs.
+- **Where & Expected vs. Actual:** [RecruitmentView.tsx](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/components/views/RecruitmentView.tsx#L162-L220) -> `storeCandidate` / `scheduleInterview` in [RecruitmentPipelineController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/RecruitmentPipelineController.php#L171-L212). Adding a candidate or scheduling an interview should save the record and show the scheduled date. Actual: `RecruitmentView` sends `vacancyTitle` instead of a numeric `vacancyId`, and `title`/`interviewerName` instead of `interviewTitle`/`interviewerId`. Even when scheduling succeeds via API, the backend returns raw database snake-case columns (`scheduled_date`), leaving the UI toast printing `"on undefined"`.
+- **Root cause & Evidence:** API contract mismatch (Logic / Integration). Live call with the UI payload to `POST /api/v1/recruitment/candidates` returned `HTTP 422 -> "The vacancy id field is required."` Also `RecruitmentView.tsx` has no vacancy creation UI linking requisitions to `job_vacancies`.
+- **Severity & Impact:** **Critical.** Completely blocks candidate intake and interview scheduling through the browser UI for all HR staff.
+- **Recommended fix:** **Quick correction** for payloads and response presenter: populate a `job_vacancies` dropdown sending `vacancyId` in [RecruitmentView.tsx](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/components/views/RecruitmentView.tsx#L162-L180), align interview keys (`interviewTitle`, optional `interviewerId`), and wrap `scheduleInterview` / `updateInterviewResult` responses in a camelCase presenter matching `presentCandidate`.
+
+#### 1.2 "Mark Hired" button fails (`HTTP 422`), and hiring a candidate does not create an employee or onboarding journey — **Confirmed (Reproduced live & Code inspection)**
+- **Plain-language summary:** Clicking "Mark Hired (Pre-Onboard)" on a candidate who has a job offer always fails with an error, and even when forced through the API, the hire never creates an employee profile or onboarding checklist.
+- **Where & Expected vs. Actual:** [RecruitmentView.tsx](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/components/views/RecruitmentView.tsx#L822-L829) -> `updateCandidateStatus` in [RecruitmentPipelineController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/RecruitmentPipelineController.php#L215-L260). Expected: HR should be able to record offer acceptance, mark a candidate `Hired`, and transition them into Employees/Onboarding. Actual: the UI skips `'Offer Accepted'` and posts `'Hired'` directly from `'Job Offered'`. Additionally, `updateCandidateStatus` only saves `candidate.status = 'Hired'` and history notes—no `Employee` or `OnboardingJourney` is ever created.
+- **Root cause & Evidence:** State machine mismatch and missing cross-module handoff (Logic / Integration). Live request transitioning `'Job Offered'` -> `'Hired'` returned `HTTP 422 -> "Cannot transition candidate from 'Job Offered' to 'Hired'."`.
+- **Severity & Impact:** **Critical.** Breaks final hiring in the UI and forces HR to re-type all new hire details manually across three modules.
+- **Recommended fix:** **Quick correction** to add `'Offer Accepted'` / `'Offer Declined'` buttons in [RecruitmentView.tsx](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/components/views/RecruitmentView.tsx#L822-L830); **Structural change** to add a `"Convert Hire to Employee & Onboarding"` workflow upon `Hired`.
+
+#### 1.3 Seeded vacancies and candidates use uppercase status codes ignored by the Recruitment API — **Confirmed (Reproduced live)**
+- **Plain-language summary:** Out-of-the-box sample job openings and applicants are invisible in active job lists and cannot be moved through hiring stages because the database seeder uses ALL-CAPS statuses while the API demands Title Case.
+- **Where & Expected vs. Actual:** `DatabaseSeeder.php:984-1006` vs. [RecruitmentPipelineController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/RecruitmentPipelineController.php#L23-L46). Live call `GET /api/v1/recruitment/vacancies?activeOnly=true` on a freshly seeded database returned `count=0` because seeded rows use `status = 'ACTIVE'`, `'INTERVIEW_SCHEDULED'`, `'SHORTLISTED'`, `'APPLICATION_INITIATED'` rather than `'Active'` and Title Case states.
+- **Root cause & Evidence:** Configuration/seed data drift (Data).
+- **Severity & Impact:** **High.** Breaks default environments and demos immediately after seeding.
+- **Recommended fix:** **Quick correction** — update `DatabaseSeeder` statuses to match controller constants (`'Active'`, `'Interview Scheduled'`, etc.) or normalize status casing in a migration + presenter.
+
+#### 1.4 Two-stage interviews from Workbook SOP are unwired, and offer-stage candidates can be overwritten back to interview statuses — **Confirmed (Code inspection)**
+- **Plain-language summary:** The backend immediately marks an applicant `Interview Passed` after a single interview instead of Citadel's two-stage interview rule, and allows re-opening interviews or duplicating `Hired` history entries on candidates already offered or hired.
+- **Where & Expected vs. Actual:** [RecruitmentPipelineController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/RecruitmentPipelineController.php#L241) vs. `src/domain/workbook/talentAndOperations.ts`. Only `'Hired'` and `'Rejected'` are blocked from new interview scheduling/scoring (`279`, `321`), so an `'Offer Accepted'` or `'Job Offered'` candidate can be regressed to `'Interview Scheduled'` / `'Interview Failed'`. `updateCandidateStatus` (`241`) also allows re-submitting identical statuses (`$newStatus === $currentStatus`), appending duplicate `'HIRED'` audit records.
+- **Root cause & Evidence:** Incomplete transition guards and unwired workbook domain helpers (`WorkbookHubView.tsx:940-1142` runs only in local state).
+- **Severity & Impact:** **Medium.** Risk of corrupting candidate stage audit trails.
+- **Recommended fix:** **Quick correction** to block interview edits past `'Interview Passed'`/`'Offer*'` and disallow no-op transitions on terminal `'Hired'`; **Structural change** if two-stage interview gating is required server-side.
+
+---
+
+### 2. Onboarding (and Offboarding Handoffs)
+
+#### 2.1 Sending bulk onboarding reminders crashes the Onboarding journey view — **Confirmed (Code inspection)**
+- **Plain-language summary:** When HR clicks "Send Bulk Reminders" for a new hire's checklist, the app replaces that employee's onboarding record with `undefined` and prints `"Sent undefined stakeholder reminders"`.
+- **Where & Expected vs. Actual:** [OnboardingView.tsx](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/components/views/OnboardingView.tsx#L302-L319) -> `sendBulkTaskReminders` in [laravelAdapter.ts](file:///Applications/MAMP/htdocs/Citadel-People-Hub/src/services/laravelAdapter.ts#L599-L603) -> `TalentController::remindBulkTasks`. Expected: returns `{ remindedCount, journey }` so the UI updates the journey list and shows the sent count. Actual: `laravelAdapter.ts` calls `requestLaravelData()`, which strips the outer JSON envelope down to `response.data` (just the `OnboardingJourney` object), so `res.journey` and `res.remindedCount` are both `undefined`. Separately, single task reminders (`laravelAdapter.ts:591-597`) discard the returned updated `version`, causing the next task update to fail with `HTTP 409 Conflict`.
+- **Root cause & Evidence:** Response envelope unwrapping bug in the frontend adapter (Integration).
+- **Severity & Impact:** **High.** Triggers UI state corruption (`undefined` entry in `journeys` array) and `409` save failures for any HR user using reminders.
+- **Recommended fix:** **Quick correction** — use `requestLaravel` (without unwrapping `data`) or return `{ journey: raw.data, remindedCount: raw.remindedCount }` from `sendBulkTaskReminders`, and return the updated `OnboardingJourney` from `sendTaskReminder`.
+
+#### 2.2 Regular employees and managers are locked out of Onboarding (`HTTP 403`), while Department/Business Heads can alter shared org-wide templates — **Confirmed (Reproduced live & Code inspection)**
+- **Plain-language summary:** New hires and their direct managers cannot see or check off their assigned onboarding tasks in the live app, while any department or business head can edit company-wide onboarding checklist templates.
+- **Where & Expected vs. Actual:** `EmployeeDashboard.tsx:135` ("My Onboarding Tasks") -> `TalentController::journeys` / `authorizeTalentManagement` -> [RoleAuthorization.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Support/RoleAuthorization.php). Live call `GET /api/v1/onboarding-journeys` as `EMPLOYEE` (`bayu@citadel.ng`) returned **`HTTP 403`**. `EmployeeDashboard.tsx` catches and ignores the error so the widget silently renders empty. Conversely, `checklistTemplates` endpoints allow `DEPARTMENT_HEAD` and `BUSINESS_HEAD` to create/update shared org-wide templates (`createChecklistTemplate` / `updateChecklistTemplate`), and there is no template delete endpoint (`routes/api.php:201-203`).
+- **Root cause & Evidence:** Over-broad reuse of `canManageEmployeeRecords()` for both journey self-service and global template writes (Permissions).
+- **Severity & Impact:** **High.** Renders self-service onboarding unusable for all employees/managers while exposing shared checklist templates to non-HR edits.
+- **Recommended fix:** **Structural change** — allow employees (`self`) and managers (`subtree`) to read their journeys and update their assigned tasks; restrict checklist template writes (`POST`/`PATCH`/`DELETE`) strictly to `HR`/`Admin`.
+
+#### 2.3 Onboarding wizard drops stakeholder roster inputs, traps custom tasks on `'PCCM'`, rejects `'Operations'`, and breaks on null employee links — **Confirmed (Code inspection)**
+- **Plain-language summary:** Choosing an IT lead, Finance lead, or Mentor buddy during onboarding setup is silently discarded; custom tasks created in the modal always save as `'PCCM'` regardless of department; selecting `'Operations'` throws a validation error; and unchecking a required document leaves an already-completed journey stuck as `'Completed'`.
+- **Where & Expected vs. Actual:**
+  - `LaravelTalentRepository::createOnboardingJourney` (`laravelAdapter.ts:647-656`) strips `tasks` and `teamRoster` from the request, leaving `itLeadName`, `financeLeadName`, and `mentorBuddyName` empty in the DB with no update endpoint.
+  - `OnboardingView.tsx:144,360` hardcodes `newTaskRole = 'PCCM'` with no selector in the Create Task modal, overriding backend department role defaults (`TalentController.php:533`).
+  - `src/types/talent.ts` offers department `'Operations'`, rejected (`422`) by backend `CANONICAL_DEPARTMENTS` (`['Manager', 'PCCM', 'IT', 'Finance', 'Mentor']`).
+  - `recalculateJourneyMetrics` only reverts `'Completed'` journeys when task completion `< 100%`, ignoring unchecked documents or orientation items.
+  - `onboarding_journeys` has two nullable employee FKs (`employee_id` left `NULL`, `employee_record_id` populated), so unlinked rows vanish (`404`) for Dept/Business Heads, fail SSE authorization, and misroute reminders to `HR_STAFF`.
+- **Root cause & Evidence:** Frontend/backend payload divergence and denormalized JSON snapshots (Logic / Data).
+- **Severity & Impact:** **Medium.** Causes broken assignments, `422` errors, and stale journey progress.
+- **Recommended fix:** **Quick correction** for `'Operations'` enum, task role defaulting, and `Completed` reversion check; **Structural change** to persist roster/mentor updates and unify `employee_record_id`.
+
+#### 2.4 Offboarding settlement does not deactivate the departing user's login account (`User.is_active`), and clearances misroute IT/Facilities sign-offs — **Confirmed (Code inspection)**
+- **Plain-language summary:** When an offboarding request is finalized, the employee record becomes `'Resigned'`, but their login account stays active and tokens are never revoked. Additionally, dedicated IT or Facilities leads outside an employee's direct reporting chain are blocked from signing off IT/Facilities clearances.
+- **Where & Expected vs. Actual:**
+  - `finalize()` in [OffboardingController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/OffboardingController.php#L477-L488) sets `Employee.status = 'Resigned'`, but never sets `User.is_active = false` or deletes Sanctum tokens (unlike `EmployeeController::destroy`). *(Note: an attempted live script call to `finalize` returned `422` due to incomplete loan/clearance test fixture setup, so this finding rests on verified source reading.)*
+  - `updateClearance()` in [OffboardingController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/OffboardingController.php#L337-L348) restricts `it`/`facilities` clearance to HR/Admin or supervisors in the departing employee's upward chain, blocking dedicated IT/Facilities managers in other branches while letting the employee's non-IT line manager clear IT equipment. `OffboardingView.tsx` also shows all 4 clearance buttons regardless of role/stage (triggering `403`/`409`).
+  - Duplicate-exit prevention (`$hasActiveExit` check in `store()`) runs outside the transaction without `lockForUpdate()`, leaving a duplicate submission race window.
+- **Root cause & Evidence:** Missing account-deactivation hook in `finalize()`, hierarchy-only instead of department-functional clearance check (Permissions / Logic).
+- **Severity & Impact:** **Critical.** Security risk: departed staff retain system access until manually deactivated in Employee Management.
+- **Recommended fix:** **Quick correction** — inside `finalize()`, lock and deactivate linked `User` (`is_active = false`, revoke tokens) and move `$hasActiveExit` inside the `DB::transaction` with `lockForUpdate()`. **Structural change** to allow authorized IT/Facilities department heads to sign their respective clearances.
+
+---
+
+### 3. Payroll
+
+#### 3.1 Manual adjustments or Excel batch imports silently drop approved Overtime pay out of gross and net salary — **Confirmed (Reproduced live & Code inspection)**
+- **Plain-language summary:** If HR makes a bonus or tax adjustment on a draft pay run that already includes approved overtime pay, the server recalculates the employee's pay using only basic pay + allowances + bonus — silently erasing their overtime pay from the final net payout while still showing overtime hours/amount on the breakdown.
+- **Where & Expected vs. Actual:** `storeAdjustment` and `processImportBatch` in [PayrollController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/PayrollController.php#L1189-L1210) vs. [PayrollService.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Services/PayrollService.php#L1092-L1101). Expected: `$gross = basic_salary + allowance_total + bonus_total + overtime_amount`. Actual: `storeAdjustment` and `processImportBatch` omit `+ overtime_amount` in both `$gross` and `PayrollRun::gross_total`.
+- **Root cause & Evidence:** Incomplete formula update after adding `overtime_amount` (Logic). Live test in `repro_audit.php`: on an item with `basic=320,000`, `allowance=190,000`, `ot=20,000`, adding `+1,000` bonus produced `net_payable = 451,400.00` instead of `471,400.00` (silently shortchanging the employee by `₦20,000`!).
+- **Severity & Impact:** **Critical.** Directly causes underpayment whenever adjustments or Excel imports touch payroll items containing overtime.
+- **Recommended fix:** **Quick correction** — delegate `storeAdjustment` and `processImportBatch` gross/run-total recalculation to `PayrollService::refreshRunTotals()` and include `(float) $item->overtime_amount` in `$gross`.
+
+#### 3.2 Unpaid leave does not reduce pay, attendance late penalties and proration are completely disconnected, and Bonus endpoints do not exist — **Confirmed (Code inspection)**
+- **Plain-language summary:** Unpaid leave days, late-arrival penalty rules, and mid-month joiner/leaver proration records are never applied when payroll calculates salaries, and there is no API endpoint or UI to enter staff bonuses.
+- **Where & Expected vs. Actual:**
+  - `PayrollService::computeAttendanceAndLeaveStats()` ([PayrollService.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Services/PayrollService.php#L1053-L1089)) never joins `leave_categories` to check `is_paid`, and `createPayrollItem` only records `leave_days` as display metadata.
+  - `AttendancePenaltyRule` has CRUD endpoints in `PayrollController`, and `EmployeeProrationRecord` has a read endpoint, but neither is queried anywhere in `PayrollService.php`. `computeAttendanceAndLeaveStats` does not even select `AttendanceRecord.status` (`Late`/`Half-Day`/`Absent`).
+  - `PayrollService` reads `Bonus` rows during payroll runs (`generatePayrollRun:468`, `createPayrollItem:638`), yet zero routes/controllers exist to create `Bonus` entries.
+  - Only `status = 'Active'` employees are included in `generatePayrollRun` (`:421`) and `getMonthlySummary` (`:941`) — silently excluding `'Confirmed'` or `'Probation'` employees!
+- **Root cause & Evidence:** Unwired payroll sub-modules and overly narrow status filter (Integration / Logic).
+- **Severity & Impact:** **Critical.** Confirmed/probationary staff can be skipped from payroll entirely, unpaid leaves get paid, and configured penalties/prorations have zero financial effect.
+- **Recommended fix:** **Structural change** — include all active payable statuses (`Active`, `Confirmed`, `Probation`, `On Leave`) in payroll eligibility; apply `AttendancePenaltyRule`, `EmployeeProrationRecord`, and unpaid (`!is_paid`) leave deductions inside `PayrollService::createPayrollItem`; add `/payroll/bonuses` CRUD.
+
+#### 3.3 Severe UI-to-Backend Payroll Contract Mismatches (Salary Templates, Deductions, Provident Fund, Loan Approvals, CGCC Worksheet, Formulas) — **Confirmed (Code inspection)**
+- **Plain-language summary:** Multiple forms on the Payroll page send fields, array formats, or status names that the backend either rejects (`422`) or ignores, and the frontend calculates PAYE tax and pension differently from the backend.
+- **Where & Expected vs. Actual:**
+  - **Formula Drift (3 ways):** Backend `PayrollService` calculates PAYE & PF as `% of basic_salary`; `DatabaseSeeder` seeded historical items using `% of gross`; frontend CGCC worksheet (`PayrollView.tsx`) uses `9.5% of gross` PAYE and `8% of (basic + housing + transport)` PF; `hrisHelpers.ts` rounds per item and reads `allowances[]` arrays.
+  - **Broken Write Payloads:**
+    - `createSalaryTemplate` sends `allowances[]`/`deductions[]` arrays ignored by `PayrollController::storeTemplate` (expects flat `house_rent`, `tax_percent`, `provident_fund_percent`).
+    - `createDeduction` (`laravelAdapter.ts:981-995`) sends `title`, `is_percentage`, `start_date`, while backend `storeDeduction` requires `calculation_type`, `effective_from`, `frequency` -> `422`.
+    - `createProvidentFund` (`laravelAdapter.ts:1002-1012`) sends `employee_rate`/`employer_rate`, while backend requires `employee_contribution_percent`/`employer_contribution_percent` -> `422`, and `PayrollView` reads nonexistent fields (`current_balance`, `total_employee_contribution`).
+    - `approveLoan` (`laravelAdapter.ts:969`) sends no body, while backend requires `step: 'supervisor'|'final'` -> `422`, and `PayrollView` checks `status === 'pending'` instead of `'pending_supervisor'`/`'pending_final'`.
+    - `handleCommitWorksheet` discards uploaded CSV calculations and generates a generic pay run instead.
+    - `markItemPaid` (`PayrollService.php:568-581`) lacks transaction/`lockForUpdate()`/idempotency and never marks the parent `PayrollRun` `'paid'`. `PayrollView` checks `run.status === 'paid' | 'approved'` while backend finalization sets `'processed'`.
+    - `PayrollView` omitted the `'payslips'` tab (and `hrisAuditHelpers.ts` still marks `'payslips'` as allowed/default), leaving employees with no payslip viewer tab, while `PayGradeController::show` (`GET /pay-grades/{id}`) lacks the HR/Admin check enforced on `index()` — verified live returning **`HTTP 200` to a `VIEWER` (`[REPRO-5a]`)**.
+    - HR creating a loan for themselves via `storeLoan` (`:557-559`) immediately sets `status = 'active'`, bypassing the self-approval guard in `approveLoan`.
+- **Root cause & Evidence:** Unsynchronized refactorings between frontend Payroll UI/adapters and backend Laravel models (Integration / Permissions).
+- **Severity & Impact:** **Critical.** Core payroll configuration forms (Deductions, PF, Loan Approvals, Custom Structures) fail against the live API, and `PayGrade` bands leak to `VIEWER`.
+- **Recommended fix:** **Quick correction** to gate `PayGradeController::show` to HR/Admin, block HR self-activated loans, wrap `markItemPaid` in `DB::transaction`/`lockForUpdate`, and fix adapter payloads; **Structural change** to unify tax/pension formulas, expose self-service payslip downloads safely, and commit imported CSV rows.
+
+---
+
+### 4. Leave Management & Attendance/Shift/Overtime/Holiday Integration
+
+#### 4.1 Leave requests for unseeded/unconfigured types (e.g. `'Casual Leave'`) bypass all balance limits (`HTTP 201`) — **Confirmed (Reproduced live & Code inspection)**
+- **Plain-language summary:** An employee can request 30+ days of `'Casual Leave'` (or any leave type missing an active leave policy) and the system approves submission with zero leave balance check or deduction.
+- **Where & Expected vs. Actual:** [LeaveController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/LeaveController.php#L139) + `findOrProvisionBalance` (`LeaveRepository.php:44-60`) + `submit()` in [LeaveWorkflowService.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Services/LeaveWorkflowService.php#L95-L110). Because `'Casual Leave'` is not seeded in `leave_categories` (`DatabaseSeeder.php:122-128`), `findCategoryByName` returns `null`, and `submit()` (`if ($category !== null)` -> `if ($balance !== null)`) silently skips all balance verification. Live test: submitting a **30-day `'Casual Leave'` request** for `bayu@citadel.ng` succeeded with **`HTTP 201` (`[REPRO-2]`)**. Also, updating a category's `annualQuota` (`LeaveController::updateCategory`) fails to update already-provisioned employee balances for the year, and `presentCategory()` uses truthy `?:` instead of `??` (overwriting `0` limits with old policy values).
+- **Root cause & Evidence:** Fail-open balance check when category or active policy is missing (Logic / Configuration).
+- **Severity & Impact:** **High.** Allows unlimited unrecorded leave usage on `'Casual Leave'` or newly created categories lacking policies.
+- **Recommended fix:** **Quick correction** — seed `'Casual Leave'` (or remove from allowed list if unapproved), fail closed (`422`) when a leave type has no active category/policy (unless marked explicitly unlimited), sync existing balances on `updateCategory`, and replace `?:` with `??`.
+
+#### 4.2 Critical Timezone/Timestamp mismatch marks valid Attendance logs as `'Absent'` in the UI — **Confirmed (Code inspection)**
+- **Plain-language summary:** Because the backend compares server UTC clock times against Lagos local shift hours (`09:00 WAT`) and formats timestamps with a trailing `Z`, the Attendance UI fails to parse them and displays employees who clocked in and out as `'Absent'`.
+- **Where & Expected vs. Actual:** `backend/config/app.php:68` (`timezone => 'UTC'`, vs `APP_TIMEZONE=Africa/Lagos` in `backend/.env`), `AttendanceController::present()` (`toISOString()` -> `"2026-10-05T08:45:00.000000Z"`), and `AttendanceView.tsx:103-104,126-127` + `parseTimeToMinutes()` (`src/domain/workbook/leaveAndAttendance.ts:314-318`), whose regex only accepts `HH:mm` / `hh:mm AM/PM` and returns `null` on ISO strings — classifying multi-punch records as `Absent` while showing raw ISO timestamps in the table.
+- **Root cause & Evidence:** Server/client timestamp format & timezone mismatch (Configuration / Integration).
+- **Severity & Impact:** **Critical.** Corrupts daily attendance reporting and dashboard attendance metrics on live Laravel deployments.
+- **Recommended fix:** **Quick correction** — extract `HH:mm:ss` in `AttendanceView.toDailySummary()` / handle ISO strings in `parseTimeToMinutes()`, format times in `app.timezone`, and decouple `clockOut` default from `clockIn` so open sessions show `'Missing Punch'`.
+
+#### 4.3 `AttendanceController::index` leaks department colleagues' attendance logs to regular `EMPLOYEE` users — **Confirmed (Reproduced live & Code inspection)**
+- **Plain-language summary:** Any regular employee viewing the Attendance log endpoint receives clock-in/clock-out times and notes for every colleague in their department rather than only their own records.
+- **Where & Expected vs. Actual:** `AttendanceController::applyScope` (`556-564`) filters `EMPLOYEE` by `department_id` while `todaySummary()` (`441`) uses `visibleEmployees()` (self-only). Live test as `bayu@citadel.ng` (`EMPLOYEE`): `GET /api/v1/attendance` returned records for **`employeeIds = 7, 6, 5, 4`** (self is `6`, **`[REPRO-7]`**).
+- **Root cause & Evidence:** Incorrect RBAC scoping branch in `applyScope()` (Permissions).
+- **Severity & Impact:** **High.** Exposes coworkers' attendance/tardiness history across entire departments.
+- **Recommended fix:** **Quick correction** — restrict `EMPLOYEE` in `AttendanceController::applyScope` strictly to `selfEmployee->id`.
+
+#### 4.4 Leave, Attendance, Shifts, Overtime & Holidays cross-module and workflow gaps — **Confirmed (Reproduced live / Code inspection)**
+- **Plain-language summary:** Approved leave does not mark Attendance or block clock-ins; cross-year leave deducts all days from the start year; `'Requires Correction'` leaves requests stranded forever; and multiple ported screens have dead/ignored controls.
+- **Where & Expected vs. Actual:**
+  - **Leave UI vs. API mismatch:** `LeaveManagementView.tsx:1500-1538` renders a "Select Reviewing Manager" picker, but `LeaveWorkflowService.php:115-117` ignores `managerId` and uses `employees.manager_id`. `BusinessHeadDashboard.tsx:225` sends `'Pending Review'` to `PATCH /status`, failing `422` (`Approved` expected). `Requires Correction` strands requests because `transition()` blocks acting on `'Requires Correction'` (`:193-197`) and no edit/resubmit endpoint exists.
+  - **Cross-year & working-days mismatch:** `LeaveWorkflowService.php:77,97` charges the entire multi-year request to the start year and counts calendar days (`diffInDays + 1`) including weekends/holidays while UI displays `"Working Days"`. Workbook eligibility checks (probation, tenure, gender, attachment) are absent server-side.
+  - **Leave <-> Attendance / Holidays disconnect:** Approved leaves never create `'On Leave'` attendance records or block `clockIn()` / biometric imports; `todaySummary` counts approved on-leave and `Inactive` staff in `'absent'`.
+  - **Shift / AttendanceView disconnects:** `ShiftController::store()` crashes **`HTTP 500`** on invalid `startTime` strings (**reproduced live `[REPRO-8]`**: `'not-a-time'` -> `500` because validation allows arbitrary string before `Carbon::parse`); `ShiftController::destroy()` soft-deletes (`is_active = false`), leaving employees pointing to hidden inactive `shiftId`s; `HrmSetting` (`09:00` seeded) shadows `07:00` Facilities fallback for unshifted staff; `AttendanceView.tsx:1376` still renders static schedules alongside live Shift controls and has no `Web Clock-In` button despite `AttendanceController::clockIn` existing; `OvertimeController` accepts arbitrary client-supplied `rate` up to `10,000,000` with no currency/grade validation; `HolidayController::index` validates `?month=` and ignores it in SQL, while `CalendarView` hides prior-year `recurring` holidays when month filter is on.
+- **Root cause & Evidence:** Partial backend/frontend integration across modules (Logic / Validation / Integration).
+- **Severity & Impact:** **High.**
+- **Recommended fix:** **Quick correction** for `Shift` time format validation (`date_format:H:i` / `H:i:s`), `Holiday` month filter + recurring calendar logic, `Requires Correction` resubmit support, and removing the dead manager dropdown; **Structural change** for cross-year balance splitting, working-day calculation, server-side eligibility checks, and attendance/leave synchronization.
+
+---
+
+### 5. Performance & Corporate Training
+
+#### 5.1 HR/Admin can score and approve their own performance appraisals — **Confirmed (Reproduced live & Code inspection)**
+- **Plain-language summary:** An HR staff member or Admin can open a performance review written for themselves, score themselves 5/5, and approve their own review.
+- **Where & Expected vs. Actual:** `ensureCanEvaluateReview` in [PerformanceController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/PerformanceController.php#L523-L548) and `approveReview` (`457-460`). Because `if (RoleAuthorization::isGlobalHrOrAdmin($user)) { return; }` runs **before** the self-evaluation check (`531-535`), HR/Admin skips self-blocking. Live reproduction `[REPRO-5b]`: `dr.adeleke@citadel.ng` evaluated her own review with `POST /api/v1/performance/reviews/{id}/evaluate` -> **`HTTP 200`, `final_rating = 5`**.
+- **Root cause & Evidence:** Check ordering flaw in `ensureCanEvaluateReview` and missing self-approval guard in `approveReview` (Permissions).
+- **Severity & Impact:** **High.** Direct segregation-of-duties control failure for HR/Admin appraisals.
+- **Recommended fix:** **Quick correction** — enforce `$employee->id !== $review->employee_id` **before** checking `isGlobalHrOrAdmin($user)` in both `ensureCanEvaluateReview` and `approveReview`.
+
+#### 5.2 Employees are hidden from Performance in the sidebar, 180/360 self-reviews are unsupported, and KPI scales/deletes distort scores — **Confirmed (Code inspection)**
+- **Plain-language summary:** Regular employees cannot open the Performance module at all; `Delete KPI` actually wipes historical KPI links instead of deactivating; and mixing KPIs with different rating scales (e.g. `1–5` and `0–10`) distorts final scores.
+- **Where & Expected vs. Actual:**
+  - `src/utils/rbac.ts:161-175` omits `'performance'` for `'EMPLOYEE'` (even though backend `PerformanceController` allows employees to view their own reviews).
+  - No self-review/`DRAFT`/`SUBMITTED` workflow or multi-rater 360° schema exists; `storeReview` creates `'IN_PROGRESS'` and blocks employee self-evaluation (`531-535`).
+  - `destroyKpi` (`124-137`) hard-deletes `$kpi->delete()` (`nullOnDelete` wipes `review_ratings.kpi_id`), even though UI prompts `"Deactivate KPI"`.
+  - `evaluateReview` computes raw weighted averages without normalizing heterogeneous `minRating..maxRating` scales (`0..100` allowed in `storeKpi`), accepts modified `weight` values from evaluators, and `approveReview` rejects `rating <= 0` even for `minRating: 0` KPIs. `PerformanceView.tsx` hardcodes `/ 5.0` displays, shows Score buttons for out-of-scope managers (causing `403`), and renders static data on the Strategic OKRs tab.
+- **Root cause & Evidence:** Unaligned UI/backend RBAC, unnormalized rating math, hard delete vs soft deactivation (Permissions / Logic).
+- **Severity & Impact:** **Medium.** Distorts appraisal math, loses KPI audit references, and blocks employee access to own reviews.
+- **Recommended fix:** **Quick correction** to enable `'performance'` read-only self-view for `EMPLOYEE`, scope Score buttons, and switch `destroyKpi` to `is_active = false`; **Structural change** to normalize mixed-scale ratings and support employee self-assessment drafts if required.
+
+#### 5.3 Corporate Training has backend APIs but zero UI screens, lacks session update/cancel routes, and enrolls inactive staff into completed sessions — **Confirmed (Code inspection)**
+- **Plain-language summary:** Staff and HR have no page in the app to view courses, sessions, or enrollments, and API calls allow enrolling terminated staff into already-completed sessions.
+- **Where & Expected vs. Actual:** `trainingRepository` exists in `src/services/dataService.ts:147` with zero callers across `src/`. `TrainingController::enrollEmployee` checks `max_capacity` and duplicates via `lockForUpdate()`, but ignores `TrainingSession.status` (`Completed`/`Cancelled`), `TrainingCourse.is_active`, and `Employee.status`. `routes/api.php:253-259` has no `PATCH`/`DELETE` for sessions, `updateEmployeeTraining` lacks `lockForUpdate()` and clears `completion_date`, and `courses()`/`sessions()` do not block `VIEWER`.
+- **Root cause & Evidence:** Unfinished UI wiring and missing pre-enrollment status checks (Integration / Logic / Permissions).
+- **Severity & Impact:** **Medium.** Backend-only feature unreachable by users.
+- **Recommended fix:** **Quick correction** to add `Completed`/`Inactive` checks in `enrollEmployee`, `lockForUpdate` in `updateEmployeeTraining`, and `VIEWER` blocks; **Structural change** to build the Training UI view or integrate it into Performance/Onboarding.
+
+---
+
+### 6. Employee Records, Documents, Governance & Real-Time Sync
+
+#### 6.1 Employees cannot view or download documents they themselves upload (`HTTP 201` followed by empty list) — **Confirmed (Reproduced live & Code inspection)**
+- **Plain-language summary:** Every uploaded employee document (such as an ID card or degree certificate) is saved as `is_sensitive = true`, which immediately hides and locks it from everyone except global HR/Admin — including the employee who uploaded it. Meanwhile general document uploads send `"true"`/`"false"` strings rejected by Laravel (`422`).
+- **Where & Expected vs. Actual:** `storeEmployeeDocument` (`line 193`), `replaceEmployeeDocument` (`266`), and `canAccessEmployeeDocument` (`lines 518-521`) in [DocumentController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/DocumentController.php#L180-L275). Live test `[REPRO-3b]`: `bayu@citadel.ng` uploaded `National ID` (`POST /employees/6/documents`) -> **`HTTP 201`**, then `GET /employees/6/documents` -> **`count=0`**. Replacing a document also keeps the old DB version row (`previous_version_id`) while deleting its physical file from disk, creating broken 404 version history links, and `laravelAdapter.ts:488` converts `isSensitive` boolean to `"true"`/`"false"` failing Laravel `boolean` validation on `POST /documents`. An unlinked HR/Admin user (`entity_id`, `department_id`, `staff_id` all null) also fails `canAccess()` on scoped org documents.
+- **Root cause & Evidence:** Over-strict `is_sensitive` gate in `canAccessEmployeeDocument`, FormData string serialization bug, and eager old-file deletion (Permissions / Integration / Data).
+- **Severity & Impact:** **Critical.** Completely breaks employee self-service document compliance and document versioning.
+- **Recommended fix:** **Quick correction** — grant document owner (`$isSelf`) access to their own `is_sensitive` employee documents in `forEmployee()` / `canAccessEmployeeDocument()`, serialize `isSensitive` as `'1'`/`'0'` in `laravelAdapter.ts`, keep previous version files intact until archived, and allow `isGlobalHrOrAdmin` early return in `canAccess()`.
+
+#### 6.2 Promotion and transfer events submitted from Governance Hub silently drop job titles, transfer to wrong departments, or fail validation; Head role loopholes allow peer/superior actions — **Confirmed (Code inspection)**
+- **Plain-language summary:** Promoting or transferring someone from the Governance Hub screen sends field names (`jobTitle`, `entityName`, `SUSPENSION`) that the backend either ignores (`job_title` stays unchanged!) or rejects (`422`), and Department/Business Heads with no direct reports inherit scope over every colleague in their department/entity.
+- **Where & Expected vs. Actual:**
+  - `WorkbookHubView.tsx:341-348,708` sends `details.jobTitle` for `PROMOTION`, `entityName` + `departmentName` for `TRANSFER`, and `'SUSPENSION'`; `approveLifecycleEvent` in [GovernanceController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/GovernanceController.php#L288-L325) reads `details.newRole` (`newTitle`/`jobTitle` ignored!) and `Department::where('name', newDepartment)->first()` without entity filtering.
+  - `ProfileChangeRequest` (`GovernanceController::indexProfileChanges`) leaks colleagues' sensitive proposed changes (`bankName`, `accountNumber`, `rsaPin`, `nextOfKin`) to `MANAGER`/`DEPARTMENT_HEAD`/`BUSINESS_HEAD`, parses pipe-delimited `emergencyContact`/`nextOfKin` strings (`"Name | Rel | Phone"`) into the `name` field only, blocks/ignores `dateOfBirth` and `gender` edits exposed in `ProfileEditModal.tsx`, and rejects base64 photo uploads > 1,000 chars.
+  - `RoleAuthorization::visibleLeaveEmployeeIds` (`:209-239`) falls back to the entire department/entity when a `DEPARTMENT_HEAD` or `BUSINESS_HEAD` has 0 direct reports, permitting them to submit promotions/transfers for peers or superiors; `canManageEmployeeRecords` (`:128-132`) gives Heads direct `Employee` create/edit/delete API access contradicting `src/utils/rbac.ts`; `visibleEmployees()` shrinks `VIEWER` to self-only despite `rbac.ts` granting full view; and HR can self-approve their own `ProfileChangeRequest` or `EmployeeLifecycleEvent`.
+- **Root cause & Evidence:** Inconsistent RBAC scoping helpers and frontend/backend Governance payload drift (Permissions / Integration).
+- **Severity & Impact:** **High.** Promotions fail to update titles, transfers risk wrong entity assignment, and sensitive bank/NOK change requests leak to managers.
+- **Recommended fix:** **Quick correction** to align `WorkbookHubView` payload keys (`newRole`, `newDepartment`), block self-approval in `GovernanceController`, scope `indexProfileChanges` to HR + owner, and parse `emergencyContact`/`nextOfKin` objects cleanly; **Structural change** to reconcile `RoleAuthorization.php` vs `rbac.ts` definitions across `VIEWER` and Heads.
+
+#### 6.3 Real-time SSE stream can freeze permanently after 50 unauthorized events, and misses new HR modules — **Confirmed (Code inspection)**
+- **Plain-language summary:** If 50 events occur in the database that a logged-in employee isn't permitted to see (such as HR payroll or recruitment events), the live-sync stream's bookmark never advances and stops delivering any future updates to that user. Newly ported modules (`shifts`, `overtimes`, `holidays`, `hrm_settings`) also lack live sync broadcasting.
+- **Where & Expected vs. Actual:** `stream()` in [RealtimeController.php](file:///Applications/MAMP/htdocs/Citadel-People-Hub/backend/app/Http/Controllers/Api/RealtimeController.php#L145-L158) skips `$cursor = (int) $ev->id;` whenever `continue;` executes for `! $this->canReceiveEvent(...)`. Additionally `canReceiveEvent` omits `holidays`, `shifts`, `overtimes`, `hrm_settings`, `inferRealtimeTablesFromPath` (`laravelClient.ts:54-75`) omits them, `routes/api.php:38` docblock mentions `?token=` though `stream()` ignores it, `AuthController::userData`/`updateProfile` lack email fallback for `resolveEmployee`, and `realtimeSync.ts:230-248` allows duplicate concurrent `/realtime/ticket` connections.
+- **Root cause & Evidence:** Cursor update placed after conditional `continue;` and incomplete table whitelists (Logic / Integration).
+- **Severity & Impact:** **High.** Silent real-time UI staleness across all non-HR users in production deployments.
+- **Recommended fix:** **Quick correction** — advance `$cursor = (int) $ev->id;` **before** the `canReceiveEvent` `continue;`, whitelist `shifts`/`overtimes`/`holidays`/`hrm_settings` in `canReceiveEvent` & `inferRealtimeTablesFromPath`, and guard `connect()` concurrency in `realtimeSync.ts`.
+
+---
+
+## Suspected & Untested Areas
+
+### Suspected Issues (Plausible From Code Patterns, Not Reproduced End-to-End)
+1. **Browser-runtime React regressions in updated/ported screens (`PayrollView`, `AttendanceView`, `CalendarView`, `LeaveManagementView`):** Automated unit tests (`232/232` Vitest tests, `135/135` PHPUnit tests) and `repro_audit.php` pass/reproduced backend paths, but interactive Chrome UI state transitions (such as `PayrollView` Pay Run breakdown modal on real API shapes, or `EmployeeDashboard` hiding tasks silently on `403`) were not executed in an interactive browser.
+2. **Concurrent submission races under load:** `PayrollService::generatePayrollRun` queries `PayrollRun` without `lockForUpdate()` before deleting/re-inserting draft items (`:385-405`), `PayrollController::processImportBatch` creates new runs without a DB unique period constraint (`:1056-1073`), `OffboardingController::store` runs its active-exit duplicate check outside the transaction (`:94-98`), and `PayrollService::generatePayrollRun` (`:405`) cascade-deletes existing `PayrollAdjustment` rows on draft regeneration. Plausible data loss or duplicates under simultaneous HR requests, unverified via concurrent load testing.
+3. **Production MySQL collation & JSON constraint differences:** Testing used SQLite `:memory:` (`sqlite`), where case-sensitivity (`whereIn` in `mapPayrollImportRows`), MySQL strict datetime formats (`toISOString()` strings vs `DATETIME` columns), or InnoDB locking differ from production MySQL 8/9 (`odauaxxl_Citadel`).
+
+### Untested Scope (Missing Access, Evidence, or Documentation)
+- **Bug reports, support tickets, and complaint prioritization:** Not provided in the request or repository.
+- **Interactive Chrome DevTools verification:** Could not attach because Chrome remote debugging (`DevToolsActivePort`) was unavailable during startup.
+- **Production/Staging External Integrations:** Live cPanel MySQL (`odauaxxl_Citadel`), PostgreSQL (`pdo_pgsql`), SMTP mail delivery, Microsoft 365 Entra ID OAuth, and physical ZKTeco biometric devices were unreachable/not tested.
+- **Static Workbook UI Modules (`WorkbookHubView` Tabs):** Only inspected at high level; Tab 3 (`recruitment` workbook tracker) was confirmed local-state-only, while full interactive walkthroughs across all 24 workbook sheets in `WorkbookHubView.tsx` were not run.
+
+---
+
+## Prioritized Summary
+
+### Top Critical Fixes (Fix First)
+1. **Payroll Overtime Wipe on Adjustment/Import & Active Status Filter (`PayrollController::storeAdjustment`, `processImportBatch`, `PayrollService`):** Include `+ overtime_amount` in `$gross` / `gross_total`, include `'Confirmed'`/`'Probation'`/`'On Leave'` staff in payroll eligibility, add `DB::transaction`/`lockForUpdate` to `markItemPaid`, and block `VIEWER` from `PayGradeController::show`.
+2. **Offboarding Account Deactivation (`OffboardingController::finalize`):** Revoke Sanctum tokens and set `User.is_active = false` atomically on offboarding completion.
+3. **Employee Self-Service Document Lockout & Version Integrity (`DocumentController` + `laravelAdapter.ts`):** Grant employee owners access to their own `is_sensitive` documents, fix `'1'`/`'0'` boolean FormData encoding, and stop deleting replaced version files while keeping version rows.
+4. **Recruitment Candidate Add & Offer-to-Hire Flow (`RecruitmentView.tsx` + `RecruitmentPipelineController`):** Wire `vacancyId` / `interviewTitle` / `'Offer Accepted'` in UI, wrap interview responses in camelCase presenters, align seeder statuses with Title Case, and automate `Hired` -> `Employee` / `OnboardingJourney` provisioning.
+5. **Attendance Timezone/ISO Parsing & Employee Scope Leak (`AttendanceView.tsx` + `AttendanceController`):** Fix UTC vs `Africa/Lagos` / ISO `'Z'` parsing so clocked-in staff aren't shown as `'Absent'`, and restrict `EMPLOYEE` `GET /attendance` to self-only.
+6. **Onboarding Bulk Reminder Crash & Employee Self-Service Lockout (`laravelAdapter.ts` + `TalentController`):** Fix `requestLaravelData` envelope unwrap on `sendBulkTaskReminders` and open `onboarding-journeys` self/manager task execution.
+7. **High-Priority Integrity & RBAC Fixes Next:** Fix SSE cursor starvation (`RealtimeController:152-155`), close `'Casual Leave'` unprovisioned balance bypass (`LeaveWorkflowService`), fix HR/Admin self-evaluation (`PerformanceController:526-528`), align `WorkbookHubView` promotion/transfer payload keys (`GovernanceController`), and replace `ShiftController` unvalidated time strings (`422` instead of `500`).
+
+### Systemic Patterns Driving Multiple Failures
+1. **Frontend-Backend Contract Drift:** Over a dozen endpoints fail or silently drop data because the React layer sends/expects different keys, wrappers, or enums than Laravel (`vacancyTitle` vs `vacancyId`, `Job Offered -> Hired`, `allowances[]` vs flat columns, `newRole` vs `jobTitle`, ISO `'Z'` vs `HH:mm`, `ACTIVE` vs `Active`, `sendBulkTaskReminders` envelope unwrap). Adding shared API contract tests per endpoint would eliminate an entire class of production tickets.
+2. **Fail-Open Fallbacks Instead of Fail-Closed Enforcement:** Missing leave categories/policies grant unlimited leave (`Casual Leave`), missing `selfEmployee` defaults frontend eligibility to Confirmed with 2 years service, invalid Shift time strings crash `500`, and HR/Admin checks execute *before* self-approval/self-evaluation guards.
+3. **Split RBAC Sources of Truth:** `src/utils/rbac.ts` and `backend/app/Support/RoleAuthorization.php` disagree on `VIEWER`, `DEPARTMENT_HEAD`, `BUSINESS_HEAD`, `PERFORMANCE`, and `ONBOARDING` capabilities, causing buttons to fail `403`, legitimate users to get locked out, or heads without direct reports to gain department-wide write/promotion privileges.
+4. **Unwired Sub-Modules Left Partially Built:** Payroll proration, attendance penalty rules, bonuses, 10-stage recruitment / 2-stage interviews, web clock-in UI, and corporate training all have schemas or API routes that are never connected to the UI or calculation engine.
+
+### What Is Working Well (Preserve These During Fixes)
+- **Two-Stage Leave Routing & Concurrency (`LeaveWorkflowService`, `EmployeeHierarchyService`):** Live `employees.manager_id` cycle detection (blocking self/multi-hop cycles), atomic balance locking (`lockForUpdate`), strict Stage 1 direct-supervisor / Stage 2 HR gating, automatic re-routing on manager reassignment, `stopped_at_stage` audit tracking, and clean `Direct-to-HR` routing when `manager_id` is null or leave is Exam/Compassionate.
+- **Offboarding Sequential Prerequisites & Loan Blocking (`OffboardingController`):** Optimistic `version` conflict checks (`409`), `lockForUpdate` across all transitions, strict sequential stage checks, self-clearance/self-endorsement blocking, and batch loan checks preventing finalization while loans remain unpaid.
+- **Core Payroll Engine Accruals & Finalization Locks (`PayrollService`):** Finalization runs atomically (`lockForUpdate`), blocks double-finalization, settles period-matched `LoanInstallment` rows cleanly, updates Provident Fund ledgers idempotently (`reference_no`), and accurately accrues approved `Overtime` and distinct `Attendance`/`Leave` metrics into `PayrollItem` and `monthly-summary`.
+- **Base Employee Dossier Masking & Concurrency Controls:** `EmployeeController::present` masks bank/NOK/medical/DOB fields from non-HR peers; `PerformanceController` enforces `100%` KPI weight sums and `version` locking; `TrainingController::enrollEmployee` prevents capacity overbooking via `lockForUpdate`; and SSE uses hashed single-use tickets rather than long-lived URL tokens.

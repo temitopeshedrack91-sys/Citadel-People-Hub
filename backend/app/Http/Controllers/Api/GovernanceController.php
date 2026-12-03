@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\EmployeeLifecycleEvent;
+use App\Models\Entity;
 use App\Models\ProfileChangeRequest;
+use App\Services\EmployeeHierarchyService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -27,6 +29,8 @@ class GovernanceController extends Controller
         'phone',
         'email',
         'address',
+        'dateOfBirth',
+        'gender',
         'maritalStatus',
         'nextOfKin',
         'nextOfKinName',
@@ -61,8 +65,8 @@ class GovernanceController extends Controller
         $query = ProfileChangeRequest::query()->latest('created_at');
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $visibleIds = $this->scopedGovernanceEmployeeIds($user);
-            $query->whereIn('employee_id', $visibleIds === [] ? [-1] : $visibleIds);
+            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            $query->where('employee_id', $selfEmployee !== null ? (int) $selfEmployee->id : -1);
         }
 
         return response()->json([
@@ -80,8 +84,8 @@ class GovernanceController extends Controller
             'changes' => ['required', 'array', 'min:1'],
             'changes.*.fieldKey' => ['required', 'string', 'max:60'],
             'changes.*.fieldLabel' => ['sometimes', 'string', 'max:120'],
-            'changes.*.oldValue' => ['nullable', 'string', 'max:1000'],
-            'changes.*.newValue' => ['required', 'string', 'max:1000'],
+            'changes.*.oldValue' => ['nullable', 'string', 'max:250000'],
+            'changes.*.newValue' => ['required', 'string', 'max:250000'],
             'reason' => ['required', 'string', 'min:3', 'max:2000'],
         ]);
 
@@ -98,6 +102,10 @@ class GovernanceController extends Controller
         foreach ($data['changes'] as $change) {
             if (! $isHr && ! in_array($change['fieldKey'], self::EMPLOYEE_EDITABLE_FIELDS, true)) {
                 abort(403, "Field '{$change['fieldKey']}' is HR-only and cannot be modified by employees (Sheet 5).");
+            }
+            $isPhotoField = in_array($change['fieldKey'], ['profilePhoto', 'profilePhotoUrl'], true);
+            if (! $isPhotoField && mb_strlen((string) ($change['newValue'] ?? '')) > 1000) {
+                abort(422, "Field '{$change['fieldKey']}' exceeds the maximum allowed length of 1000 characters.");
             }
         }
 
@@ -147,10 +155,18 @@ class GovernanceController extends Controller
      */
     public function reviewProfileChange(Request $request, ProfileChangeRequest $profileChangeRequest): JsonResponse
     {
+        $user = $request->user();
         abort_unless(
-            RoleAuthorization::isGlobalHrOrAdmin($request->user()),
+            RoleAuthorization::isGlobalHrOrAdmin($user),
             403,
             'Only HR / Super Admin may approve or reject employee profile change requests (Sheet 5).'
+        );
+
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        abort_if(
+            $selfEmployee !== null && (int) $selfEmployee->id === (int) $profileChangeRequest->employee_id,
+            403,
+            'You cannot approve or reject your own profile change request.'
         );
 
         $data = $request->validate([
@@ -233,7 +249,7 @@ class GovernanceController extends Controller
 
         $data = $request->validate([
             'employeeId' => ['required', 'exists:employees,id'],
-            'eventType' => ['required', Rule::in(['CONFIRMATION', 'PROMOTION', 'TRANSFER'])],
+            'eventType' => ['required', Rule::in(['CONFIRMATION', 'PROMOTION', 'TRANSFER', 'SUSPENSION'])],
             'triggerReason' => ['required', 'string', 'min:3', 'max:255'],
             'details' => ['nullable', 'array'],
         ]);
@@ -246,8 +262,10 @@ class GovernanceController extends Controller
                 403,
                 'Supervisors cannot initiate lifecycle events for themselves.'
             );
-            $subordinateIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
-            abort_unless(in_array((int) $employee->id, $subordinateIds, true), 403, 'Employee is outside your supervisory scope.');
+            $subordinateIds = $selfEmployee !== null
+                ? app(EmployeeHierarchyService::class)->getSubtreeEmployeeIds((int) $selfEmployee->id)
+                : [];
+            abort_unless(in_array((int) $employee->id, $subordinateIds, true), 403, 'Employee is outside your supervisory reporting line.');
         }
 
         $record = DB::transaction(function () use ($request, $user, $employee, $data): EmployeeLifecycleEvent {
@@ -287,10 +305,18 @@ class GovernanceController extends Controller
      */
     public function approveLifecycleEvent(Request $request, EmployeeLifecycleEvent $employeeLifecycleEvent): JsonResponse
     {
+        $user = $request->user();
         abort_unless(
-            RoleAuthorization::isGlobalHrOrAdmin($request->user()),
+            RoleAuthorization::isGlobalHrOrAdmin($user),
             403,
             'Only HR / Super Admin may approve employee lifecycle transitions (Sheet 14).'
+        );
+
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        abort_if(
+            $selfEmployee !== null && (int) $selfEmployee->id === (int) $employeeLifecycleEvent->employee_id,
+            403,
+            'You cannot approve a lifecycle transition for your own employee record.'
         );
 
         $updated = DB::transaction(function () use ($request, $employeeLifecycleEvent): EmployeeLifecycleEvent {
@@ -307,20 +333,37 @@ class GovernanceController extends Controller
                     ? trim($details['confirmationDate'])
                     : now()->toDateString();
             } elseif ($event->event_type === 'PROMOTION') {
-                if (! empty($details['newRole']) && is_string($details['newRole'])) {
-                    $employee->job_title = trim($details['newRole']);
+                $promotedRole = $details['newRole'] ?? $details['jobTitle'] ?? $details['newTitle'] ?? null;
+                if (is_string($promotedRole) && trim($promotedRole) !== '') {
+                    $employee->job_title = trim($promotedRole);
                 }
                 if (! empty($details['newGrade']) && is_string($details['newGrade'])) {
                     $employee->grade_level = trim($details['newGrade']);
                 }
             } elseif ($event->event_type === 'TRANSFER') {
-                if (! empty($details['newDepartment']) && is_string($details['newDepartment'])) {
-                    $dept = Department::query()->where('name', trim($details['newDepartment']))->first();
+                $targetDepartmentName = $details['newDepartment'] ?? $details['departmentName'] ?? null;
+                $targetEntityInput = $details['entityId'] ?? $details['newEntity'] ?? $details['entityName'] ?? null;
+                if (is_string($targetDepartmentName) && trim($targetDepartmentName) !== '') {
+                    $deptQuery = Department::query()->where('name', trim($targetDepartmentName));
+                    if (is_string($targetEntityInput) && trim($targetEntityInput) !== '') {
+                        $entityMatches = Entity::matchingEntityIds(trim($targetEntityInput));
+                        if ($entityMatches !== []) {
+                            $deptQuery->whereIn('entity_id', $entityMatches);
+                        } else {
+                            $needle = strtolower(trim($targetEntityInput));
+                            $deptQuery->whereHas('entity', function ($q) use ($needle) {
+                                $q->whereRaw('LOWER(name) = ? OR LOWER(short_code) = ?', [$needle, $needle]);
+                            });
+                        }
+                    }
+                    $dept = $deptQuery->first();
                     if ($dept) {
                         $employee->department_id = $dept->id;
                         $employee->entity_id = $dept->entity_id;
                     }
                 }
+            } elseif ($event->event_type === 'SUSPENSION') {
+                $employee->status = 'Suspended';
             }
             $employee->save();
 
@@ -394,11 +437,37 @@ class GovernanceController extends Controller
                 case 'address':
                     $updates['address'] = $val;
                     break;
+                case 'dateOfBirth':
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $val) === 1) {
+                        $updates['date_of_birth'] = $val;
+                    }
+                    break;
+                case 'gender':
+                    if (in_array($val, ['Male', 'Female'], true)) {
+                        $updates['gender'] = $val;
+                    }
+                    break;
                 case 'profilePhoto':
                 case 'profilePhotoUrl':
                     $updates['profile_photo'] = $val;
                     break;
                 case 'emergencyContact':
+                    if (str_contains($val, '|')) {
+                        $parts = array_map('trim', explode('|', $val));
+                        if (($parts[0] ?? '') !== '') {
+                            $emergencyContact['name'] = $parts[0];
+                        }
+                        if (($parts[1] ?? '') !== '') {
+                            $emergencyContact['relationship'] = $parts[1];
+                        }
+                        if (($parts[2] ?? '') !== '') {
+                            $emergencyContact['phone'] = $parts[2];
+                        }
+                    } else {
+                        $emergencyContact['name'] = $val;
+                    }
+                    $dirtyEmergency = true;
+                    break;
                 case 'emergencyContactName':
                     $emergencyContact['name'] = $val;
                     $dirtyEmergency = true;
@@ -412,6 +481,25 @@ class GovernanceController extends Controller
                     $dirtyEmergency = true;
                     break;
                 case 'nextOfKin':
+                    if (str_contains($val, '|')) {
+                        $parts = array_map('trim', explode('|', $val));
+                        if (($parts[0] ?? '') !== '') {
+                            $nextOfKin['name'] = $parts[0];
+                        }
+                        if (($parts[1] ?? '') !== '') {
+                            $nextOfKin['relationship'] = $parts[1];
+                        }
+                        if (($parts[2] ?? '') !== '') {
+                            $nextOfKin['phone'] = $parts[2];
+                        }
+                        if (($parts[3] ?? '') !== '') {
+                            $nextOfKin['address'] = $parts[3];
+                        }
+                    } else {
+                        $nextOfKin['name'] = $val;
+                    }
+                    $dirtyNok = true;
+                    break;
                 case 'nextOfKinName':
                     $nextOfKin['name'] = $val;
                     $dirtyNok = true;

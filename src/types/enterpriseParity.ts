@@ -131,7 +131,10 @@ export interface JobVacancy {
 
 export interface CandidateInterview {
   id: number;
+  candidateId?: number;
   title: string;
+  interviewTitle?: string;
+  interviewerId?: number | null;
   interviewerName?: string;
   scheduledDate: string;
   scheduledTime?: string | null;
@@ -173,6 +176,8 @@ export interface Candidate {
   appliedDate: string;
   interviews?: CandidateInterview[];
   histories?: CandidateHistory[];
+  provisionedEmployeeId?: number | null;
+  provisionedJourneyId?: string | null;
 }
 
 export interface TrainingCourse {

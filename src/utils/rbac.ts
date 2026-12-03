@@ -165,6 +165,7 @@ export const ROLE_MODULE_PERMISSIONS: Record<CanonicalRole, NavModule[]> = {
     'projects',
     'payroll',
     'claims',
+    'performance',
     'calendar',
     'team-notes',
     'directory',

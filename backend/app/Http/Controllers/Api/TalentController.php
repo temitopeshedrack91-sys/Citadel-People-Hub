@@ -29,7 +29,7 @@ use Illuminate\Validation\Rule;
  */
 class TalentController extends Controller
 {
-    private const CANONICAL_DEPARTMENTS = ['Manager', 'PCCM', 'IT', 'Finance', 'Mentor'];
+    private const CANONICAL_DEPARTMENTS = ['Manager', 'PCCM', 'IT', 'Finance', 'Mentor', 'Operations'];
 
     private const CANONICAL_TIMELINES = [
         'Before Resumption',
@@ -60,6 +60,13 @@ class TalentController extends Controller
             'employeeId' => ['required', 'integer', 'exists:employees,id'],
             'checklistId' => ['required', 'uuid', 'exists:onboarding_checklist_templates,id'],
             'startDate' => ['required', 'date_format:Y-m-d'],
+            'mentorBuddyName' => ['nullable', 'string', 'max:180'],
+            'teamRoster' => ['sometimes', 'array'],
+            'teamRoster.managerName' => ['nullable', 'string', 'max:180'],
+            'teamRoster.pccmOfficerName' => ['nullable', 'string', 'max:180'],
+            'teamRoster.itLeadName' => ['nullable', 'string', 'max:180'],
+            'teamRoster.financeLeadName' => ['nullable', 'string', 'max:180'],
+            'teamRoster.mentorBuddyName' => ['nullable', 'string', 'max:180'],
         ]);
         $employee = Employee::query()->with(['entity', 'department', 'supervisor'])->findOrFail($data['employeeId']);
         abort_unless(RoleAuthorization::canManageEmployee($request->user(), $employee), 403, 'You are not authorized to onboard this employee.');
@@ -106,6 +113,8 @@ class TalentController extends Controller
             })->all();
 
             $managerName = $lockedEmployee->supervisor?->full_name ?? $lockedEmployee->manager_name ?? '';
+            $rosterInput = is_array($data['teamRoster'] ?? null) ? $data['teamRoster'] : [];
+            $buddyName = trim((string) ($rosterInput['mentorBuddyName'] ?? $data['mentorBuddyName'] ?? ''));
             $journeyData = [
                 'employeeId' => (string) $lockedEmployee->id,
                 'employeeName' => $lockedEmployee->full_name,
@@ -117,19 +126,19 @@ class TalentController extends Controller
                 'checklistId' => $template->id,
                 'checklistTitle' => $template->title,
                 'avatarUrl' => $lockedEmployee->profile_photo,
-                'mentorName' => $managerName,
-                'mentorBuddyName' => '',
+                'mentorName' => trim((string) ($rosterInput['managerName'] ?? $managerName)),
+                'mentorBuddyName' => $buddyName,
                 'overallProgressPercent' => 0,
                 'status' => 'In Progress',
                 'tasks' => $tasks,
                 'requiredDocuments' => $this->defaultRequiredDocuments(),
                 'orientationItems' => $this->defaultOrientationItems(),
                 'teamRoster' => [
-                    'managerName' => $managerName,
-                    'pccmOfficerName' => $request->user()->name,
-                    'itLeadName' => '',
-                    'financeLeadName' => '',
-                    'mentorBuddyName' => '',
+                    'managerName' => trim((string) ($rosterInput['managerName'] ?? $managerName)),
+                    'pccmOfficerName' => trim((string) ($rosterInput['pccmOfficerName'] ?? $request->user()->name)),
+                    'itLeadName' => trim((string) ($rosterInput['itLeadName'] ?? '')),
+                    'financeLeadName' => trim((string) ($rosterInput['financeLeadName'] ?? '')),
+                    'mentorBuddyName' => $buddyName,
                 ],
             ];
             $journey = OnboardingJourney::create([
@@ -151,7 +160,7 @@ class TalentController extends Controller
 
     public function checklistTemplates(Request $request): JsonResponse
     {
-        $this->authorizeTalentManagement($request);
+        abort_unless(RoleAuthorization::canonical($request->user()->role) !== 'VIEWER', 403, 'Unauthorized.');
 
         return response()->json([
             'data' => OnboardingChecklistTemplate::query()->latest()->limit(200)->get()->map(
@@ -162,7 +171,7 @@ class TalentController extends Controller
 
     public function createChecklistTemplate(Request $request): JsonResponse
     {
-        $this->authorizeTalentManagement($request);
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR/Admin can create organization-wide onboarding templates.');
         $data = $this->validateTemplatePayload($request);
         $tasks = $this->normalizeAndValidateTemplateTasks($data['tasks']);
 
@@ -185,7 +194,7 @@ class TalentController extends Controller
 
     public function updateChecklistTemplate(Request $request, OnboardingChecklistTemplate $template): JsonResponse
     {
-        $this->authorizeTalentManagement($request);
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR/Admin can update organization-wide onboarding templates.');
         $data = $this->validateTemplatePayload($request, true);
         $expectedVersion = $request->input('version');
 
@@ -219,6 +228,19 @@ class TalentController extends Controller
         return response()->json(['data' => $this->presentChecklistTemplate($updated)]);
     }
 
+    public function deleteChecklistTemplate(Request $request, OnboardingChecklistTemplate $template): JsonResponse
+    {
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR/Admin can delete organization-wide onboarding templates.');
+        $title = $template->title;
+        $id = $template->id;
+        $template->delete();
+
+        AuditLogger::record($request, 'Talent & Onboarding', 'Deleted onboarding checklist template', $id, $title, 'Active', 'Deleted');
+        RealtimeEventService::publish('onboarding_checklist_templates', 'DELETE', $id, ['title' => $title], (int) $request->user()->id);
+
+        return response()->json(['status' => 'deleted', 'id' => $id]);
+    }
+
     public function updateTask(Request $request, OnboardingJourney $journey, string $taskId): JsonResponse
     {
         $journey = $this->scopedJourneys($request)->whereKey($journey->getKey())->firstOrFail();
@@ -249,6 +271,15 @@ class TalentController extends Controller
             abort_unless($targetIndex !== null, 404, 'Onboarding task not found.');
 
             $targetTask = $tasks[$targetIndex];
+            $actorRole = RoleAuthorization::canonical($request->user()->role);
+            if ($actorRole === 'EMPLOYEE') {
+                $assignedRole = strtolower((string) ($targetTask['assignedRole'] ?? ''));
+                abort_unless(
+                    $assignedRole === 'employee',
+                    403,
+                    'Employees can only update onboarding tasks assigned to themselves.'
+                );
+            }
 
             if ($data['isCompleted']) {
                 // Enforce prerequisite tasks
@@ -295,6 +326,7 @@ class TalentController extends Controller
 
     public function reorderTasks(Request $request, OnboardingJourney $journey): JsonResponse
     {
+        $this->authorizeTalentManagement($request);
         $journey = $this->scopedJourneys($request)->whereKey($journey->getKey())->firstOrFail();
         $data = $request->validate([
             'taskIds' => ['required', 'array', 'min:1'],
@@ -359,6 +391,7 @@ class TalentController extends Controller
 
     public function remindTask(Request $request, OnboardingJourney $journey, string $taskId): JsonResponse
     {
+        $this->authorizeTalentManagement($request);
         $journey = $this->scopedJourneys($request)->whereKey($journey->getKey())->firstOrFail();
 
         $updated = DB::transaction(function () use ($request, $journey, $taskId): OnboardingJourney {
@@ -400,6 +433,7 @@ class TalentController extends Controller
 
     public function remindBulkTasks(Request $request, OnboardingJourney $journey): JsonResponse
     {
+        $this->authorizeTalentManagement($request);
         $journey = $this->scopedJourneys($request)->whereKey($journey->getKey())->firstOrFail();
 
         $result = DB::transaction(function () use ($request, $journey): array {
@@ -455,6 +489,7 @@ class TalentController extends Controller
 
     public function completeJourney(Request $request, OnboardingJourney $journey): JsonResponse
     {
+        $this->authorizeTalentManagement($request);
         $journey = $this->scopedJourneys($request)->whereKey($journey->getKey())->firstOrFail();
         $data = $request->validate([
             'version' => ['sometimes', 'integer', 'min:1'],
@@ -520,6 +555,7 @@ class TalentController extends Controller
 
     public function createOnboardingTask(Request $request, OnboardingJourney $journey): JsonResponse
     {
+        $this->authorizeTalentManagement($request);
         $journey = $this->scopedJourneys($request)->whereKey($journey->getKey())->firstOrFail();
 
         $rawDept = (string) $request->input('department', 'PCCM');
@@ -780,6 +816,7 @@ class TalentController extends Controller
             'it', 'ict', 'information technology' => 'IT',
             'finance', 'finance & account', 'accounts' => 'Finance',
             'mentor', 'buddy', 'onboarding buddy' => 'Mentor',
+            'operations', 'facilities', 'operations & facilities' => 'Operations',
             default => $department,
         };
     }
@@ -801,6 +838,7 @@ class TalentController extends Controller
             'IT' => 'ICT',
             'Finance' => 'Finance',
             'Mentor' => 'Mentor',
+            'Operations' => 'Department Head',
             default => 'PCCM',
         };
     }
@@ -819,7 +857,7 @@ class TalentController extends Controller
 
         if ($pct === 100 && $docsComplete && $oriComplete) {
             $journeyData['status'] = 'Completed';
-        } elseif (($journeyData['status'] ?? '') === 'Completed' && $pct < 100) {
+        } elseif (($journeyData['status'] ?? '') === 'Completed') {
             $journeyData['status'] = 'In Progress';
         }
 
@@ -997,13 +1035,39 @@ class TalentController extends Controller
 
     private function scopedJourneys(Request $request)
     {
-        $this->authorizeTalentManagement($request);
+        $user = $request->user();
+        $role = RoleAuthorization::canonical($user->role);
+        abort_unless($role !== 'VIEWER', 403, 'View-only users cannot access onboarding journeys.');
+
         $query = OnboardingJourney::query();
-        $role = strtoupper(trim($request->user()->role));
+
+        if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            return $query;
+        }
+
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+
+        if ($role === 'EMPLOYEE') {
+            if ($selfEmployee === null) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            return $query->where('employee_record_id', $selfEmployee->id);
+        }
+
+        if ($role === 'MANAGER') {
+            if ($selfEmployee === null) {
+                return $query->whereRaw('1 = 0');
+            }
+            $subtreeIds = app(\App\Services\EmployeeHierarchyService::class)->getSubtreeEmployeeIds((int) $selfEmployee->id);
+            $allowedIds = array_values(array_unique(array_merge([(int) $selfEmployee->id], $subtreeIds)));
+
+            return $query->whereIn('employee_record_id', $allowedIds);
+        }
 
         if ($role === 'BUSINESS_HEAD') {
-            $entityMatches = $request->user()->entity_id !== null
-                ? Entity::matchingEntityIds($request->user()->entity_id)
+            $entityMatches = $user->entity_id !== null
+                ? Entity::matchingEntityIds($user->entity_id)
                 : [];
             return $entityMatches === []
                 ? $query->whereRaw('1 = 0')
@@ -1011,12 +1075,12 @@ class TalentController extends Controller
         }
 
         if ($role === 'DEPARTMENT_HEAD') {
-            return $request->user()->department_id === null
+            return $user->department_id === null
                 ? $query->whereRaw('1 = 0')
-                : $query->whereHas('employeeRecord', fn ($employees) => $employees->where('department_id', $request->user()->department_id));
+                : $query->whereHas('employeeRecord', fn ($employees) => $employees->where('department_id', $user->department_id));
         }
 
-        return $query;
+        return $query->whereRaw('1 = 0');
     }
 
     private function scopedRequisitions(Request $request)

@@ -109,9 +109,10 @@ class AuthController extends Controller
         abort_if($data === [], 422, 'Provide a phone number or location to update.');
 
         $user = $request->user();
-        abort_unless($user->staff_id, 404, 'No employee record is linked to this account.');
-        $employee = DB::transaction(function () use ($request, $user, $data): Employee {
-            $employee = Employee::query()->where('staff_id', $user->staff_id)->lockForUpdate()->firstOrFail();
+        $resolvedEmployee = RoleAuthorization::resolveEmployee($user);
+        abort_unless($resolvedEmployee !== null, 404, 'No employee record is linked to this account.');
+        $employee = DB::transaction(function () use ($request, $resolvedEmployee, $data): Employee {
+            $employee = Employee::query()->whereKey($resolvedEmployee->id)->lockForUpdate()->firstOrFail();
             $updates = [];
             if (array_key_exists('phone', $data)) {
                 $updates['phone'] = $data['phone'];
@@ -149,8 +150,9 @@ class AuthController extends Controller
     private function userData($user): array
     {
         $user->loadMissing(['entity', 'department']);
-        $employee = $user->staff_id
-            ? Employee::query()->with(['entity', 'department', 'supervisor'])->withCount('directReports')->where('staff_id', $user->staff_id)->first()
+        $resolvedEmployee = RoleAuthorization::resolveEmployee($user);
+        $employee = $resolvedEmployee !== null
+            ? Employee::query()->with(['entity', 'department', 'supervisor'])->withCount('directReports')->find($resolvedEmployee->id)
             : null;
 
         $identityLink = IdentityLink::query()

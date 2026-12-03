@@ -197,13 +197,13 @@ describe('RBAC Centralized Module (src/utils/rbac.ts)', () => {
       expect(canAccessModule(employeeTech, 'team-notes')).toBe(true);
       expect(canAccessModule(employeeTech, 'directory')).toBe(true);
       expect(canAccessModule(employeeTech, 'documents')).toBe(true);
+      expect(canAccessModule(employeeTech, 'performance')).toBe(true);
 
       // Blocked management modules
       expect(canAccessModule(employeeTech, 'employees')).toBe(false);
       expect(canAccessModule(employeeTech, 'recruitment')).toBe(false);
       expect(canAccessModule(employeeTech, 'onboarding')).toBe(false);
       expect(canAccessModule(employeeTech, 'offboarding')).toBe(false);
-      expect(canAccessModule(employeeTech, 'performance')).toBe(false);
       expect(canAccessModule(employeeTech, 'reports')).toBe(false);
       expect(canAccessModule(employeeTech, 'settings')).toBe(false);
       expect(canAccessModule(employeeTech, 'audit-logs')).toBe(false);

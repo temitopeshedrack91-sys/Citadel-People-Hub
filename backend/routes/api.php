@@ -35,7 +35,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     Route::get('/health', fn () => response()->json(['status' => 'ok', 'service' => config('app.name')]));
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login');
-    // Stream endpoint supports either Bearer header or ?token= for browser EventSource compatibility.
+    // Stream endpoint authenticates via Bearer header or single-use X-Realtime-Ticket header.
     Route::get('/realtime/stream', [RealtimeController::class, 'stream'])->middleware('throttle:realtime');
 
     Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
@@ -60,6 +60,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/leave-requests', [LeaveController::class, 'index']);
         Route::get('/employees/{employeeId}/leave-requests', [LeaveController::class, 'forEmployee']);
         Route::post('/leave-requests', [LeaveController::class, 'store'])->middleware('throttle:mutations');
+        Route::patch('/leave-requests/{leaveRequest}', [LeaveController::class, 'resubmit'])->middleware('throttle:mutations');
         Route::patch('/leave-requests/{leaveRequest}/status', [LeaveController::class, 'updateStatus'])->middleware('throttle:mutations');
         Route::get('/leave/team-calendar', [LeaveController::class, 'teamCalendar']);
         Route::get('/leave/categories', [LeaveController::class, 'categories']);
@@ -102,6 +103,10 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/provident-funds', [PayrollController::class, 'providentFunds']);
             Route::post('/provident-funds', [PayrollController::class, 'storeProvidentFund'])->middleware('throttle:mutations');
+
+            Route::get('/bonuses', [PayrollController::class, 'bonuses']);
+            Route::post('/bonuses', [PayrollController::class, 'storeBonus'])->middleware('throttle:mutations');
+            Route::delete('/bonuses/{bonus}', [PayrollController::class, 'destroyBonus'])->middleware('throttle:mutations');
 
             Route::get('/excel-templates', [PayrollController::class, 'excelTemplates']);
             Route::post('/excel-templates', [PayrollController::class, 'storeExcelTemplate'])->middleware('throttle:mutations');
@@ -201,6 +206,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/checklist-templates', [TalentController::class, 'checklistTemplates']);
         Route::post('/checklist-templates', [TalentController::class, 'createChecklistTemplate'])->middleware('throttle:mutations');
         Route::patch('/checklist-templates/{template}', [TalentController::class, 'updateChecklistTemplate'])->middleware('throttle:mutations');
+        Route::delete('/checklist-templates/{template}', [TalentController::class, 'deleteChecklistTemplate'])->middleware('throttle:mutations');
 
         // 5-Stage Offboarding & Clearance Workflow
         Route::get('/offboarding/requests', [OffboardingController::class, 'index']);
@@ -255,6 +261,8 @@ Route::prefix('v1')->group(function () {
         Route::patch('/training/courses/{trainingCourse}', [TrainingController::class, 'updateCourse'])->middleware('throttle:mutations');
         Route::get('/training/sessions', [TrainingController::class, 'sessions']);
         Route::post('/training/sessions', [TrainingController::class, 'storeSession'])->middleware('throttle:mutations');
+        Route::patch('/training/sessions/{trainingSession}', [TrainingController::class, 'updateSession'])->middleware('throttle:mutations');
+        Route::delete('/training/sessions/{trainingSession}', [TrainingController::class, 'destroySession'])->middleware('throttle:mutations');
         Route::post('/training/sessions/{trainingSession}/enroll', [TrainingController::class, 'enrollEmployee'])->middleware('throttle:mutations');
         Route::patch('/training/enrollments/{employeeTraining}', [TrainingController::class, 'updateEmployeeTraining'])->middleware('throttle:mutations');
 

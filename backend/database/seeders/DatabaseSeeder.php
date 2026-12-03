@@ -125,6 +125,7 @@ class DatabaseSeeder extends Seeder
             ['name' => 'Paternity Leave', 'code' => 'PL', 'days' => 14, 'is_paid' => true],
             ['name' => 'Exam Leave', 'code' => 'EL', 'days' => 21, 'is_paid' => true],
             ['name' => 'Compassionate Leave', 'code' => 'CMPL', 'days' => 5, 'is_paid' => true],
+            ['name' => 'Casual Leave', 'code' => 'CL', 'days' => 7, 'is_paid' => true],
         ];
         $categories = [];
         foreach ($leaveSpecs as $spec) {
@@ -988,7 +989,7 @@ class DatabaseSeeder extends Seeder
                 'hiring_manager_id' => $femi?->id,
                 'positions_count' => 1,
                 'description' => 'Manage campus network infrastructure, audio-visual broadcast links, and biometric devices.',
-                'status' => 'ACTIVE',
+                'status' => 'Active',
             ]);
 
             $vac2 = JobVacancy::create([
@@ -997,12 +998,12 @@ class DatabaseSeeder extends Seeder
                 'hiring_manager_id' => $bukola?->id,
                 'positions_count' => 1,
                 'description' => 'Support onboarding journeys, employee records, and payroll administration.',
-                'status' => 'ACTIVE',
+                'status' => 'Active',
             ]);
 
-            Candidate::create(['vacancy_id' => $vac1->id, 'first_name' => 'Chinedu', 'last_name' => 'Okonkwo', 'email' => 'chinedu.okonkwo@example.com', 'phone' => '+234 803 555 0142', 'status' => 'INTERVIEW_SCHEDULED', 'notes' => 'Strong Cisco & Mikrotik experience.', 'applied_date' => now()->subDays(5)->toDateString()]);
-            Candidate::create(['vacancy_id' => $vac1->id, 'first_name' => 'Amina', 'last_name' => 'Bello', 'email' => 'amina.bello@example.com', 'phone' => '+234 805 555 0198', 'status' => 'SHORTLISTED', 'notes' => '5 years enterprise sysadmin.', 'applied_date' => now()->subDays(3)->toDateString()]);
-            Candidate::create(['vacancy_id' => $vac2->id, 'first_name' => 'Toluwalope', 'last_name' => 'Adeyemi', 'email' => 'tolu.adeyemi@example.com', 'phone' => '+234 809 555 0114', 'status' => 'APPLICATION_INITIATED', 'notes' => 'CIPM certified HR generalist.', 'applied_date' => now()->subDays(2)->toDateString()]);
+            Candidate::create(['vacancy_id' => $vac1->id, 'first_name' => 'Chinedu', 'last_name' => 'Okonkwo', 'email' => 'chinedu.okonkwo@example.com', 'phone' => '+234 803 555 0142', 'status' => 'Interview Scheduled', 'notes' => 'Strong Cisco & Mikrotik experience.', 'applied_date' => now()->subDays(5)->toDateString()]);
+            Candidate::create(['vacancy_id' => $vac1->id, 'first_name' => 'Amina', 'last_name' => 'Bello', 'email' => 'amina.bello@example.com', 'phone' => '+234 805 555 0198', 'status' => 'Shortlisted', 'notes' => '5 years enterprise sysadmin.', 'applied_date' => now()->subDays(3)->toDateString()]);
+            Candidate::create(['vacancy_id' => $vac2->id, 'first_name' => 'Toluwalope', 'last_name' => 'Adeyemi', 'email' => 'tolu.adeyemi@example.com', 'phone' => '+234 809 555 0114', 'status' => 'Application Initiated', 'notes' => 'CIPM certified HR generalist.', 'applied_date' => now()->subDays(2)->toDateString()]);
         }
 
         // 7. Shifts, Default HRM Settings & Holidays (Ported SalePro HR baseline)

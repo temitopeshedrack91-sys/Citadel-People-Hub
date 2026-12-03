@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\AttendanceRecord;
 use App\Models\Employee;
+use App\Models\LeaveCategory;
 use App\Models\LeaveRequest;
 use App\Models\SystemNotification;
 use App\Models\User;
@@ -92,18 +94,34 @@ class LeaveWorkflowService
                 ]);
             }
 
-            $category = $this->leaves->findCategoryByName($data['leaveType']);
-            if ($category !== null) {
-                $year = (int) date('Y', strtotime($data['startDate']));
-                $balance = $this->leaves->findOrProvisionBalance((int) $employee->id, (int) $category->id, $year);
-
-                if ($balance !== null) {
-                    if ((float) $balance->remaining_days < (float) $requestedDays) {
+            $category = $this->leaves->findCategoryByName($data['leaveType'], true);
+            if ($category === null) {
+                if (LeaveCategory::query()->exists()) {
+                    throw ValidationException::withMessages([
+                        'leaveType' => ["Leave category '{$data['leaveType']}' is not configured or is currently inactive."],
+                    ]);
+                }
+            } else {
+                $yearBuckets = $this->computeYearDayBuckets($data['startDate'], $data['endDate'], $requestedDays);
+                $lockedBalances = [];
+                foreach ($yearBuckets as $bucketYear => $bucketDays) {
+                    $balance = $this->leaves->findOrProvisionBalance((int) $employee->id, (int) $category->id, (int) $bucketYear);
+                    if ($balance === null) {
                         throw ValidationException::withMessages([
-                            'totalDays' => ["Insufficient leave balance for {$data['leaveType']}. Remaining: {$balance->remaining_days} day(s), requested: {$requestedDays} day(s)."],
+                            'leaveType' => ["No active leave policy or balance is configured for {$data['leaveType']} in {$bucketYear}."],
                         ]);
                     }
-                    $balance->pending_days = (float) $balance->pending_days + (float) $requestedDays;
+                    if ((float) $balance->remaining_days < (float) $bucketDays) {
+                        throw ValidationException::withMessages([
+                            'totalDays' => ["Insufficient leave balance for {$data['leaveType']} in {$bucketYear}. Remaining: {$balance->remaining_days} day(s), requested: {$bucketDays} day(s)."],
+                        ]);
+                    }
+                    $lockedBalances[$bucketYear] = ['balance' => $balance, 'days' => $bucketDays];
+                }
+
+                foreach ($lockedBalances as $entry) {
+                    $balance = $entry['balance'];
+                    $balance->pending_days = (float) $balance->pending_days + (float) $entry['days'];
                     $balance->remaining_days = max(0, (float) $balance->total_days - (float) $balance->used_days - (float) $balance->pending_days);
                     $balance->save();
                 }
@@ -291,6 +309,9 @@ class LeaveWorkflowService
 
             $record->update($updates);
             $this->reconcileLeaveBalance($record, $previousStatus, $newStatus, $nextStage);
+            if ($newStatus === 'Approved' && $nextStage === 'COMPLETE') {
+                $this->syncApprovedLeaveAttendance($record, $employee);
+            }
 
             AuditLogger::record(
                 $request,
@@ -339,6 +360,9 @@ class LeaveWorkflowService
         ]);
 
         $this->reconcileLeaveBalance($record, $previousStatus, 'Cancelled', $record->approval_stage);
+        if ($previousStatus === 'Approved') {
+            $this->clearLeaveAttendance($record);
+        }
         AuditLogger::record($request, 'Leave Management', 'Leave request Cancelled', $record->id, "{$record->leave_type} for {$record->employee_name}", $previousStatus, 'Cancelled');
         RealtimeEventService::publish('leave_requests', 'UPDATE', $record->id, [
             'employeeId' => $record->employee_id,
@@ -349,6 +373,134 @@ class LeaveWorkflowService
         return $record->fresh(['employee.supervisor']);
     }
 
+    /**
+     * Allow requester or HR to amend and resubmit a 'Requires Correction' leave request.
+     *
+     * @throws ValidationException
+     */
+    public function resubmit(Request $request, LeaveRequest $leaveRequest, array $data): LeaveRequest
+    {
+        $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'View-only accounts cannot resubmit leave requests.');
+
+        return DB::transaction(function () use ($request, $user, $leaveRequest, $data) {
+            $record = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
+            $employee = Employee::query()->with(['entity', 'department', 'supervisor'])->lockForUpdate()->findOrFail($record->employee_id);
+
+            abort_unless(
+                $record->status === 'Requires Correction',
+                409,
+                'Only leave requests marked as Requires Correction can be amended and resubmitted.'
+            );
+
+            $actorEmployee = RoleAuthorization::resolveEmployee($user);
+            $isRequester = $actorEmployee !== null && (int) $actorEmployee->id === (int) $employee->id;
+            abort_unless(
+                $isRequester || RoleAuthorization::isGlobalHrOrAdmin($user),
+                403,
+                'Only the requester or an HR administrator can resubmit this leave request.'
+            );
+
+            $leaveType = $data['leaveType'] ?? $record->leave_type;
+            $startDate = $data['startDate'] ?? $record->start_date->format('Y-m-d');
+            $endDate = $data['endDate'] ?? $record->end_date->format('Y-m-d');
+            $start = Carbon::createFromFormat('Y-m-d', $startDate)->startOfDay();
+            $end = Carbon::createFromFormat('Y-m-d', $endDate)->startOfDay();
+            if ($end->lt($start)) {
+                throw ValidationException::withMessages(['endDate' => ['End date must be on or after the start date.']]);
+            }
+
+            $inclusiveDays = (int) $start->diffInDays($end) + 1;
+            $requestedDays = isset($data['totalDays']) ? (int) $data['totalDays'] : $inclusiveDays;
+            if ($requestedDays < 1 || $requestedDays > $inclusiveDays) {
+                throw ValidationException::withMessages([
+                    'totalDays' => ["Total leave days ({$requestedDays}) must be between 1 and {$inclusiveDays} for the selected date range."],
+                ]);
+            }
+
+            if ($this->leaves->hasOverlappingActiveLeave((int) $employee->id, $startDate, $endDate, (int) $record->id)) {
+                throw ValidationException::withMessages([
+                    'startDate' => ['The updated leave period overlaps with an existing leave request.'],
+                ]);
+            }
+
+            $category = $this->leaves->findCategoryByName($leaveType, true);
+            if ($category === null) {
+                if (LeaveCategory::query()->exists()) {
+                    throw ValidationException::withMessages([
+                        'leaveType' => ["Leave category '{$leaveType}' is not configured or is currently inactive."],
+                    ]);
+                }
+            } else {
+                $yearBuckets = $this->computeYearDayBuckets($startDate, $endDate, $requestedDays);
+                $lockedBalances = [];
+                foreach ($yearBuckets as $bucketYear => $bucketDays) {
+                    $balance = $this->leaves->findOrProvisionBalance((int) $employee->id, (int) $category->id, (int) $bucketYear);
+                    if ($balance === null) {
+                        throw ValidationException::withMessages([
+                            'leaveType' => ["No active leave policy or balance is configured for {$leaveType} in {$bucketYear}."],
+                        ]);
+                    }
+                    if ((float) $balance->remaining_days < (float) $bucketDays) {
+                        throw ValidationException::withMessages([
+                            'totalDays' => ["Insufficient leave balance for {$leaveType} in {$bucketYear}. Remaining: {$balance->remaining_days} day(s), requested: {$bucketDays} day(s)."],
+                        ]);
+                    }
+                    $lockedBalances[$bucketYear] = ['balance' => $balance, 'days' => $bucketDays];
+                }
+                foreach ($lockedBalances as $entry) {
+                    $balance = $entry['balance'];
+                    $balance->pending_days = (float) $balance->pending_days + (float) $entry['days'];
+                    $balance->remaining_days = max(0, (float) $balance->total_days - (float) $balance->used_days - (float) $balance->pending_days);
+                    $balance->save();
+                }
+            }
+
+            $directHrLeaveTypes = ['Exam Leave', 'Compassionate Leave'];
+            $requiresDirectHrApproval = in_array($leaveType, $directHrLeaveTypes, true);
+            $supervisor = $employee->manager_id !== null && is_numeric($employee->manager_id)
+                ? $this->employees->findById((int) $employee->manager_id)
+                : null;
+            $routeToManagerFirst = ! $requiresDirectHrApproval && $supervisor !== null;
+            $nextStage = $routeToManagerFirst ? 'MANAGER' : 'HR';
+            $nextStatus = $routeToManagerFirst ? 'Submitted' : 'Pending Review';
+
+            $history = $record->approval_history ?? [];
+            $history[] = [
+                'actor' => $user->name,
+                'actorId' => $user->id,
+                'role' => $user->role,
+                'stage' => 'RESUBMITTED',
+                'decision' => 'Resubmitted',
+                'status' => $nextStatus,
+                'comments' => 'Amended and resubmitted after correction request.',
+                'timestamp' => now()->toISOString(),
+            ];
+
+            $record->update([
+                'leave_type' => $leaveType,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'total_days' => $requestedDays,
+                'reason' => $data['reason'] ?? $record->reason,
+                'relieving_staff_id' => array_key_exists('relievingStaffId', $data) ? $data['relievingStaffId'] : $record->relieving_staff_id,
+                'relieving_staff_name' => array_key_exists('relievingStaffName', $data) ? $data['relievingStaffName'] : $record->relieving_staff_name,
+                'handover_colleague' => array_key_exists('handoverColleague', $data) ? $data['handoverColleague'] : $record->handover_colleague,
+                'status' => $nextStatus,
+                'approval_stage' => $nextStage,
+                'stopped_at_stage' => null,
+                'approval_history' => $history,
+            ]);
+
+            AuditLogger::record($request, 'Leave Management', 'Resubmitted leave request', $record->id, "{$record->leave_type} for {$record->employee_name}", 'Requires Correction', $nextStatus);
+            $this->notifySubmission($record, $routeToManagerFirst ? $supervisor : null);
+            RealtimeEventService::publish('leave_requests', 'UPDATE', $record->id, ['employeeId' => $record->employee_id, 'status' => $nextStatus], (int) $user->id);
+            RealtimeEventService::publish('leave_balances', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $user->id);
+
+            return $record->fresh(['employee.supervisor']);
+        });
+    }
+
     private function reconcileLeaveBalance(LeaveRequest $record, string $previousStatus, string $newStatus, string $nextStage): void
     {
         $category = $this->leaves->findCategoryByName($record->leave_type);
@@ -356,26 +508,119 @@ class LeaveWorkflowService
             return;
         }
 
-        $year = (int) $record->start_date->format('Y');
-        $balance = $this->leaves->findLockedBalance((int) $record->employee_id, (int) $category->id, $year);
-        if ($balance === null) {
-            return;
+        $yearBuckets = $this->computeYearDayBuckets(
+            $record->start_date->format('Y-m-d'),
+            $record->end_date->format('Y-m-d'),
+            (int) $record->total_days
+        );
+
+        foreach ($yearBuckets as $bucketYear => $bucketDays) {
+            $balance = $this->leaves->findLockedBalance((int) $record->employee_id, (int) $category->id, (int) $bucketYear);
+            if ($balance === null) {
+                continue;
+            }
+
+            if ($newStatus === 'Approved' && $nextStage === 'COMPLETE') {
+                $balance->pending_days = max(0, (float) $balance->pending_days - (float) $bucketDays);
+                $balance->used_days = (float) $balance->used_days + (float) $bucketDays;
+                $balance->remaining_days = max(0, (float) $balance->total_days - (float) $balance->used_days - (float) $balance->pending_days);
+                $balance->save();
+            } elseif (in_array($newStatus, ['Rejected', 'Cancelled', 'Requires Correction'], true)) {
+                if ($previousStatus === 'Approved') {
+                    $balance->used_days = max(0, (float) $balance->used_days - (float) $bucketDays);
+                } else {
+                    $balance->pending_days = max(0, (float) $balance->pending_days - (float) $bucketDays);
+                }
+                $balance->remaining_days = max(0, (float) $balance->total_days - (float) $balance->used_days - (float) $balance->pending_days);
+                $balance->save();
+            }
+        }
+    }
+
+    /**
+     * Split requested leave days across calendar years for year-boundary spans (e.g., Dec 28 - Jan 3).
+     *
+     * @return array<int, int> map of calendar year => days allocated to that year
+     */
+    private function computeYearDayBuckets(string $startDate, string $endDate, int $requestedDays): array
+    {
+        $start = Carbon::createFromFormat('Y-m-d', $startDate)->startOfDay();
+        $end = Carbon::createFromFormat('Y-m-d', $endDate)->startOfDay();
+
+        if ($start->year === $end->year) {
+            return [$start->year => $requestedDays];
         }
 
-        if ($newStatus === 'Approved' && $nextStage === 'COMPLETE') {
-            $balance->pending_days = max(0, (float) $balance->pending_days - (float) $record->total_days);
-            $balance->used_days = (float) $balance->used_days + (float) $record->total_days;
-            $balance->remaining_days = max(0, (float) $balance->total_days - (float) $balance->used_days - (float) $balance->pending_days);
-            $balance->save();
-        } elseif (in_array($newStatus, ['Rejected', 'Cancelled', 'Requires Correction'], true)) {
-            if ($previousStatus === 'Approved') {
-                $balance->used_days = max(0, (float) $balance->used_days - (float) $record->total_days);
-            } else {
-                $balance->pending_days = max(0, (float) $balance->pending_days - (float) $record->total_days);
-            }
-            $balance->remaining_days = max(0, (float) $balance->total_days - (float) $balance->used_days - (float) $balance->pending_days);
-            $balance->save();
+        $rawCounts = [];
+        $cursor = $start->copy();
+        while ($cursor->lte($end)) {
+            $y = (int) $cursor->year;
+            $rawCounts[$y] = ($rawCounts[$y] ?? 0) + 1;
+            $cursor->addDay();
         }
+
+        $totalInclusive = array_sum($rawCounts);
+        if ($totalInclusive <= 0 || $requestedDays === $totalInclusive) {
+            return $rawCounts;
+        }
+
+        $allocated = [];
+        $remaining = $requestedDays;
+        $years = array_keys($rawCounts);
+        $lastIdx = count($years) - 1;
+        foreach ($years as $idx => $y) {
+            if ($idx === $lastIdx) {
+                $allocated[$y] = max(0, $remaining);
+            } else {
+                $share = min($remaining, (int) round(($rawCounts[$y] / $totalInclusive) * $requestedDays));
+                $allocated[$y] = $share;
+                $remaining -= $share;
+            }
+        }
+
+        return array_filter($allocated, fn (int $d) => $d > 0);
+    }
+
+    private function syncApprovedLeaveAttendance(LeaveRequest $record, Employee $employee): void
+    {
+        $cursor = $record->start_date->copy()->startOfDay();
+        $end = $record->end_date->copy()->startOfDay();
+        $entityName = $record->entity_name ?: ($employee->entity()->value('name') ?? '');
+        $deptName = $record->department_name ?: ($employee->department()->value('name') ?? '');
+
+        while ($cursor->lte($end)) {
+            if (! $cursor->isWeekend()) {
+                $dateStr = $cursor->format('Y-m-d');
+                $existing = AttendanceRecord::query()
+                    ->where('employee_id', $employee->id)
+                    ->whereDate('date', $dateStr)
+                    ->first();
+
+                if ($existing === null) {
+                    AttendanceRecord::create([
+                        'employee_id' => $employee->id,
+                        'employee_staff_id' => $employee->staff_id,
+                        'employee_name' => $employee->full_name,
+                        'entity_name' => $entityName,
+                        'department_name' => $deptName,
+                        'date' => $dateStr,
+                        'status' => 'On Leave',
+                        'verification_source' => 'Leave_Approval',
+                        'notes' => "Approved {$record->leave_type} (Leave #{$record->id})",
+                    ]);
+                }
+            }
+            $cursor->addDay();
+        }
+    }
+
+    private function clearLeaveAttendance(LeaveRequest $record): void
+    {
+        AttendanceRecord::query()
+            ->where('employee_id', $record->employee_id)
+            ->where('verification_source', 'Leave_Approval')
+            ->whereBetween('date', [$record->start_date->format('Y-m-d'), $record->end_date->format('Y-m-d')])
+            ->delete();
     }
 
     private function notifySubmission(LeaveRequest $record, ?Employee $supervisor): void

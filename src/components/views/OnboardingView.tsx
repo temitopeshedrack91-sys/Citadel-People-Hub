@@ -287,12 +287,18 @@ export const OnboardingView: React.FC = () => {
       if (!talentRepository.sendTaskReminder) throw new Error('Reminder delivery is not configured. No reminder was sent.');
       const sent = await talentRepository.sendTaskReminder(currentJourney.id, task.id);
       if (!sent) throw new Error('The reminder service did not confirm delivery.');
-      const updatedTasks = currentJourney.tasks.map((item) =>
-        item.id === task.id ? { ...item, reminderSentAt: new Date().toISOString() } : item
-      );
-      setJourneys((previous) =>
-        previous.map((journey) => (journey.id === currentJourney.id ? { ...journey, tasks: updatedTasks } : journey))
-      );
+      if (typeof sent === 'object' && sent !== null && 'id' in sent) {
+        setJourneys((previous) =>
+          previous.map((journey) => (journey.id === currentJourney.id ? sent : journey))
+        );
+      } else {
+        const updatedTasks = currentJourney.tasks.map((item) =>
+          item.id === task.id ? { ...item, reminderSentAt: new Date().toISOString() } : item
+        );
+        setJourneys((previous) =>
+          previous.map((journey) => (journey.id === currentJourney.id ? { ...journey, tasks: updatedTasks } : journey))
+        );
+      }
       showToast(`Reminder sent to ${task.assignedToName || task.assignedRole} for "${task.title}".`);
     } catch (error) {
       showToast(`Reminder failed: ${errorMessage(error)}`, true);
@@ -3235,12 +3241,24 @@ export const OnboardingView: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-black text-black mb-1">Responsible Team *</label>
                   <select
                     value={newTaskDept}
-                    onChange={(e) => setNewTaskDept(e.target.value as any)}
+                    onChange={(e) => {
+                      const dept = e.target.value as OnboardingDepartment;
+                      setNewTaskDept(dept);
+                      const roleMap: Record<string, 'PCCM' | 'Department Head' | 'Employee' | 'ICT' | 'Finance' | 'Mentor'> = {
+                        Manager: 'Department Head',
+                        PCCM: 'PCCM',
+                        IT: 'ICT',
+                        Finance: 'Finance',
+                        Mentor: 'Mentor',
+                        Operations: 'Department Head',
+                      };
+                      if (roleMap[dept]) setNewTaskRole(roleMap[dept]);
+                    }}
                     className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
                   >
                     <option value="Manager">Unit Manager</option>
@@ -3248,6 +3266,23 @@ export const OnboardingView: React.FC = () => {
                     <option value="IT">IT &amp; Systems</option>
                     <option value="Finance">Finance &amp; Account</option>
                     <option value="Mentor">Mentor / Buddy</option>
+                    <option value="Operations">Operations &amp; Facilities</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-black text-black mb-1">Assigned Role *</label>
+                  <select
+                    value={newTaskRole}
+                    onChange={(e) => setNewTaskRole(e.target.value as any)}
+                    className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                  >
+                    <option value="PCCM">PCCM</option>
+                    <option value="Department Head">Department Head</option>
+                    <option value="Employee">Employee (New Hire)</option>
+                    <option value="ICT">ICT</option>
+                    <option value="Finance">Finance</option>
+                    <option value="Mentor">Mentor</option>
                   </select>
                 </div>
 

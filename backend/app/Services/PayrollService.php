@@ -2,13 +2,16 @@
 
 namespace App\Services;
 
+use App\Models\AttendancePenaltyRule;
 use App\Models\AttendanceRecord;
 use App\Models\Bonus;
 use App\Models\Employee;
 use App\Models\EmployeeDeduction;
 use App\Models\EmployeeLoan;
+use App\Models\EmployeeProrationRecord;
 use App\Models\EmployeeProvidentFund;
 use App\Models\EmployeeSalaryTemplate;
+use App\Models\LeaveCategory;
 use App\Models\LeaveRequest;
 use App\Models\LoanInstallment;
 use App\Models\Overtime;
@@ -386,6 +389,7 @@ class PayrollService
                 ->where('pay_frequency', $payFrequency)
                 ->where('period_start', $periodStart->toDateString())
                 ->where('period_end', $periodEnd->toDateString())
+                ->lockForUpdate()
                 ->first();
 
             if ($run && $run->status !== 'draft') {
@@ -418,7 +422,7 @@ class PayrollService
                 'processed_at' => null,
             ]);
 
-            $query = Employee::query()->where('status', 'Active');
+            $query = Employee::query()->whereIn('status', ['Active', 'Confirmed', 'Probation', 'On Leave']);
             if (! empty($payload['employee_id'])) {
                 $query->where('id', (int) $payload['employee_id']);
             }
@@ -492,6 +496,14 @@ class PayrollService
                 ->keyBy('employee_id');
 
             $attendanceStatsByEmployee = $this->computeAttendanceAndLeaveStats($employeeIds, $periodStart, $periodEnd);
+            $penaltyRules = AttendancePenaltyRule::query()->where('is_active', true)->get();
+            $prorationsByEmployee = EmployeeProrationRecord::query()
+                ->whereIn('employee_id', $employeeIds)
+                ->where('period_start', '<=', $periodEnd->toDateString())
+                ->where('period_end', '>=', $periodStart->toDateString())
+                ->orderByDesc('id')
+                ->get()
+                ->groupBy('employee_id');
 
             $preloaded = [
                 'defaultTemplate' => $defaultTemplate,
@@ -502,6 +514,8 @@ class PayrollService
                 'loans' => $loanDeductionsByEmployee,
                 'overtimes' => $overtimeRows,
                 'attendanceStats' => $attendanceStatsByEmployee,
+                'penaltyRules' => $penaltyRules,
+                'prorations' => $prorationsByEmployee,
             ];
 
             foreach ($employees as $employee) {
@@ -567,17 +581,34 @@ class PayrollService
      */
     public function markItemPaid(PayrollItem $item, ?string $paymentReference = null): PayrollItem
     {
-        $item->loadMissing('payrollRun');
-        if ($item->payrollRun?->status !== 'processed') {
-            throw new RuntimeException('Only finalized payroll payslips can be marked as paid.');
-        }
+        return DB::transaction(function () use ($item, $paymentReference) {
+            $lockedItem = PayrollItem::query()->lockForUpdate()->findOrFail($item->id);
+            $lockedRun = PayrollRun::query()->lockForUpdate()->findOrFail($lockedItem->payroll_run_id);
 
-        $item->update([
-            'payment_status' => 'paid',
-            'payment_reference' => $paymentReference,
-        ]);
+            if (! in_array($lockedRun->status, ['processed', 'paid'], true)) {
+                throw new RuntimeException('Only finalized payroll payslips can be marked as paid.');
+            }
 
-        return $item->refresh();
+            if ($lockedItem->payment_status !== 'paid') {
+                $lockedItem->update([
+                    'payment_status' => 'paid',
+                    'payment_reference' => $paymentReference,
+                ]);
+            } elseif ($paymentReference !== null && $lockedItem->payment_reference === null) {
+                $lockedItem->update(['payment_reference' => $paymentReference]);
+            }
+
+            $hasUnpaid = PayrollItem::query()
+                ->where('payroll_run_id', $lockedRun->id)
+                ->where('payment_status', '!=', 'paid')
+                ->exists();
+
+            if (! $hasUnpaid && $lockedRun->status !== 'paid') {
+                $lockedRun->update(['status' => 'paid']);
+            }
+
+            return $lockedItem->refresh();
+        });
     }
 
     /**
@@ -627,13 +658,34 @@ class PayrollService
             throw new RuntimeException("No active salary structure found for {$employee->full_name} ({$employee->staff_id}) for period {$periodStart->toDateString()} to {$periodEnd->toDateString()}.");
         }
 
-        $basicSalary = (float) $assignment->basic_salary;
-        $allowanceTotal = (float) (
+        $fullBasicSalary = (float) $assignment->basic_salary;
+        $fullAllowanceTotal = (float) (
             ($assignment->house_rent ?? 0) +
             ($assignment->medical_allowance ?? 0) +
             ($assignment->conveyance_allowance ?? 0) +
             ($assignment->other_allowance ?? 0)
         );
+
+        $basicSalary = $fullBasicSalary;
+        $allowanceTotal = $fullAllowanceTotal;
+
+        // Apply configured EmployeeProrationRecord or mid-period hire proration
+        $prorationRecord = ($preloaded['prorations'][$employee->id] ?? collect())->first();
+        $prorationFactor = 1.0;
+        if ($prorationRecord && (float) $prorationRecord->proration_factor > 0 && (float) $prorationRecord->proration_factor < 1.0) {
+            $prorationFactor = (float) $prorationRecord->proration_factor;
+        } elseif ($employee->hire_date !== null) {
+            $hireDate = CarbonImmutable::parse($employee->hire_date);
+            if ($hireDate->greaterThan($periodStart) && $hireDate->lessThanOrEqualTo($periodEnd)) {
+                $calendarDays = max(1, (int) $periodStart->diffInDays($periodEnd) + 1);
+                $eligibleDays = max(1, (int) $hireDate->diffInDays($periodEnd) + 1);
+                $prorationFactor = round($eligibleDays / $calendarDays, 6);
+            }
+        }
+        if ($prorationFactor < 1.0) {
+            $basicSalary = round($fullBasicSalary * $prorationFactor, 2);
+            $allowanceTotal = round($fullAllowanceTotal * $prorationFactor, 2);
+        }
 
         $bonusTotal = array_key_exists('bonuses', $preloaded)
             ? (float) ($preloaded['bonuses'][$employee->id] ?? 0)
@@ -715,13 +767,35 @@ class PayrollService
             $run->pay_frequency,
             $preloadedDeductions
         );
-        $totalDeduction = $loanDeduction + $otherDeduction + $pfDeduction + $taxDeduction;
+
+        // Apply active AttendancePenaltyRules & unpaid leave deductions
+        $penaltyRules = $preloaded['penaltyRules'] ?? AttendancePenaltyRule::query()->where('is_active', true)->get();
+        $penaltyTotal = $this->applyAttendancePenaltiesAndUnpaidLeave(
+            $item,
+            $employee,
+            $basicSalary,
+            $allowanceTotal,
+            $periodStart,
+            $periodEnd,
+            $periodStats,
+            $penaltyRules
+        );
+        $otherDeduction = round($otherDeduction + $penaltyTotal, 2);
+
+        $totalDeduction = round($loanDeduction + $otherDeduction + $pfDeduction + $taxDeduction, 2);
 
         $item->update([
             'other_deduction' => $otherDeduction,
             'total_deduction' => $totalDeduction,
-            'net_payable' => max(0, $gross - $totalDeduction),
+            'net_payable' => max(0, round($gross - $totalDeduction, 2)),
         ]);
+
+        if ($prorationRecord) {
+            $prorationRecord->update([
+                'payroll_item_id' => $item->id,
+                'payroll_run_id' => $run->id,
+            ]);
+        }
 
         return $item->refresh();
     }
@@ -939,7 +1013,7 @@ class PayrollService
         ?int $departmentId = null
     ): array {
         $query = Employee::query()
-            ->where('status', 'Active')
+            ->whereIn('status', ['Active', 'Confirmed', 'Probation', 'On Leave'])
             ->with(['department:id,name', 'entity:id,name,short_code', 'shift:id,name,start_time,end_time']);
 
         if ($employeeId !== null) {
@@ -1019,7 +1093,7 @@ class PayrollService
 
     /**
      * @param  array<int, int>  $employeeIds
-     * @return array<int, array{attendance_days: int, work_duration_hours: float, leave_days: int}>
+     * @return array<int, array{attendance_days: int, work_duration_hours: float, leave_days: int, unpaid_leave_days: int, late_days: int, absent_days: int, half_days: int}>
      */
     private function computeAttendanceAndLeaveStats(array $employeeIds, CarbonImmutable $periodStart, CarbonImmutable $periodEnd): array
     {
@@ -1033,15 +1107,28 @@ class PayrollService
         $attendanceRows = AttendanceRecord::query()
             ->whereIn('employee_id', $employeeIds)
             ->whereBetween('date', [$startStr, $endStr])
-            ->get(['employee_id', 'date', 'clock_in_time', 'clock_out_time', 'duration_hours']);
+            ->get(['employee_id', 'date', 'clock_in_time', 'clock_out_time', 'duration_hours', 'status']);
 
         $datesByEmp = [];
         $hoursByEmp = [];
+        $lateByEmp = [];
+        $absentByEmp = [];
+        $halfDaysByEmp = [];
         foreach ($attendanceRows as $row) {
             $empId = (int) $row->employee_id;
             $dateStr = $row->date?->format('Y-m-d') ?? '';
-            if ($dateStr !== '') {
+            $statusLower = strtolower((string) ($row->status ?? ''));
+            if ($statusLower === 'absent') {
+                $absentByEmp[$empId] = ($absentByEmp[$empId] ?? 0) + 1;
+                continue;
+            }
+            if ($dateStr !== '' && $statusLower !== 'on leave') {
                 $datesByEmp[$empId][$dateStr] = true;
+            }
+            if ($statusLower === 'late') {
+                $lateByEmp[$empId] = ($lateByEmp[$empId] ?? 0) + 1;
+            } elseif ($statusLower === 'half-day' || $statusLower === 'half day') {
+                $halfDaysByEmp[$empId] = ($halfDaysByEmp[$empId] ?? 0) + 1;
             }
             if ($row->duration_hours !== null) {
                 $hoursByEmp[$empId] = ($hoursByEmp[$empId] ?? 0.0) + (float) $row->duration_hours;
@@ -1049,6 +1136,12 @@ class PayrollService
                 $hoursByEmp[$empId] = ($hoursByEmp[$empId] ?? 0.0) + round($row->clock_in_time->diffInSeconds($row->clock_out_time) / 3600, 2);
             }
         }
+
+        $unpaidCategoryNames = LeaveCategory::query()
+            ->where('is_paid', false)
+            ->pluck('name')
+            ->map(fn ($name) => strtolower(trim((string) $name)))
+            ->all();
 
         $leaves = LeaveRequest::query()
             ->whereIn('employee_id', $employeeIds)
@@ -1061,17 +1154,23 @@ class PayrollService
                             ->where('end_date', '>', $endStr);
                     });
             })
-            ->get(['employee_id', 'start_date', 'end_date']);
+            ->get(['employee_id', 'leave_type', 'start_date', 'end_date']);
 
         $leaveDatesByEmp = [];
+        $unpaidLeaveDatesByEmp = [];
         foreach ($leaves as $leave) {
             $empId = (int) $leave->employee_id;
+            $typeLower = strtolower(trim((string) ($leave->leave_type ?? '')));
+            $isUnpaid = in_array($typeLower, $unpaidCategoryNames, true) || str_contains($typeLower, 'unpaid');
             $cur = $leave->start_date->greaterThan($periodStart) ? CarbonImmutable::parse($leave->start_date) : $periodStart;
             $end = $leave->end_date->lessThan($periodEnd) ? CarbonImmutable::parse($leave->end_date) : $periodEnd;
             while ($cur->lte($end)) {
                 $dStr = $cur->toDateString();
                 if (! isset($datesByEmp[$empId][$dStr])) {
                     $leaveDatesByEmp[$empId][$dStr] = true;
+                    if ($isUnpaid && ! $cur->isWeekend()) {
+                        $unpaidLeaveDatesByEmp[$empId][$dStr] = true;
+                    }
                 }
                 $cur = $cur->addDay();
             }
@@ -1083,13 +1182,110 @@ class PayrollService
                 'attendance_days' => isset($datesByEmp[$id]) ? count($datesByEmp[$id]) : 0,
                 'work_duration_hours' => round((float) ($hoursByEmp[$id] ?? 0.0), 2),
                 'leave_days' => isset($leaveDatesByEmp[$id]) ? count($leaveDatesByEmp[$id]) : 0,
+                'unpaid_leave_days' => isset($unpaidLeaveDatesByEmp[$id]) ? count($unpaidLeaveDatesByEmp[$id]) : 0,
+                'late_days' => (int) ($lateByEmp[$id] ?? 0),
+                'absent_days' => (int) ($absentByEmp[$id] ?? 0),
+                'half_days' => (int) ($halfDaysByEmp[$id] ?? 0),
             ];
         }
 
         return $result;
     }
 
-    private function refreshRunTotals(PayrollRun $run): void
+    /**
+     * @param  array<string, mixed>  $periodStats
+     * @param  iterable<int, AttendancePenaltyRule>  $penaltyRules
+     */
+    private function applyAttendancePenaltiesAndUnpaidLeave(
+        PayrollItem $item,
+        Employee $employee,
+        float $basicSalary,
+        float $allowanceTotal,
+        CarbonImmutable $periodStart,
+        CarbonImmutable $periodEnd,
+        array $periodStats,
+        iterable $penaltyRules
+    ): float {
+        $workingDays = 0;
+        $cursor = $periodStart;
+        while ($cursor->lte($periodEnd)) {
+            if (! $cursor->isWeekend()) {
+                $workingDays++;
+            }
+            $cursor = $cursor->addDay();
+        }
+        $workingDays = max(1, $workingDays);
+
+        $dailyBaseRate = ($basicSalary + $allowanceTotal) / $workingDays;
+        $dailyBasicRate = $basicSalary / $workingDays;
+        $totalPenalty = 0.0;
+        $handledUnpaidLeaveByRule = false;
+
+        foreach ($penaltyRules as $rule) {
+            if (! $rule->is_active) {
+                continue;
+            }
+            if ($rule->entity_id !== null && (string) $rule->entity_id !== (string) $employee->entity_id) {
+                continue;
+            }
+
+            $incidents = match ($rule->penalty_type) {
+                'lateness' => (int) ($periodStats['late_days'] ?? 0),
+                'unapproved_absence' => (int) ($periodStats['absent_days'] ?? 0),
+                'unpaid_leave' => (int) ($periodStats['unpaid_leave_days'] ?? 0),
+                default => 0,
+            };
+
+            if ($incidents <= 0) {
+                continue;
+            }
+
+            if ($rule->max_incidents_per_period !== null) {
+                $incidents = min($incidents, (int) $rule->max_incidents_per_period);
+            }
+
+            $rateBase = $rule->apply_to_gross ? $dailyBaseRate : $dailyBasicRate;
+            $amount = match ($rule->calculation_method) {
+                'fixed_per_incident' => round($incidents * (float) ($rule->amount_per_incident ?? 0), 2),
+                'percentage_of_daily_rate' => round($incidents * $rateBase * ((float) ($rule->percentage_of_daily_rate ?? 0) / 100), 2),
+                default => round($incidents * (float) ($rule->amount_per_incident ?? 0), 2),
+            };
+
+            if ($amount <= 0) {
+                continue;
+            }
+
+            if ($rule->penalty_type === 'unpaid_leave') {
+                $handledUnpaidLeaveByRule = true;
+            }
+
+            $totalPenalty += $amount;
+            PayrollItemDeduction::query()->create([
+                'payroll_item_id' => $item->id,
+                'deduction_type' => $rule->penalty_type,
+                'amount' => $amount,
+                'reason' => "{$rule->name} ({$incidents} incident(s))",
+            ]);
+        }
+
+        $unpaidLeaveDays = (int) ($periodStats['unpaid_leave_days'] ?? 0);
+        if (! $handledUnpaidLeaveByRule && $unpaidLeaveDays > 0) {
+            $unpaidAmount = round($unpaidLeaveDays * $dailyBaseRate, 2);
+            if ($unpaidAmount > 0) {
+                $totalPenalty += $unpaidAmount;
+                PayrollItemDeduction::query()->create([
+                    'payroll_item_id' => $item->id,
+                    'deduction_type' => 'unpaid_leave',
+                    'amount' => $unpaidAmount,
+                    'reason' => "Unpaid leave deduction ({$unpaidLeaveDays} working day(s))",
+                ]);
+            }
+        }
+
+        return round($totalPenalty, 2);
+    }
+
+    public function refreshRunTotals(PayrollRun $run): void
     {
         $run->update([
             'gross_total' => PayrollItem::query()

@@ -20,13 +20,14 @@ import {
   HelpCircle,
   BookOpen,
   RefreshCw,
+  GraduationCap,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { isHrOrAdminUser, filterEmployeesForUser } from '../../utils/rbac';
 import { Badge } from '../common/Badge';
-import { performanceRepository, employeeRepository, classificationRepository } from '../../services';
-import { PerformanceReview, Kpi, Employee, ReviewRating, JobTitle } from '../../types';
+import { performanceRepository, employeeRepository, classificationRepository, trainingRepository } from '../../services';
+import { PerformanceReview, Kpi, Employee, ReviewRating, JobTitle, TrainingCourse, TrainingSession } from '../../types';
 
 interface ScoringItemState {
   kpiId?: number;
@@ -40,7 +41,7 @@ interface ScoringItemState {
 
 export const PerformanceView: React.FC = () => {
   const { currentUser, currentRole } = useAuth();
-  const [activeTab, setActiveTab] = useState<'reviews' | 'kpis' | 'framework' | 'okrs'>('reviews');
+  const [activeTab, setActiveTab] = useState<'reviews' | 'kpis' | 'training' | 'framework' | 'okrs'>('reviews');
   const [checkinFeedback, setCheckinFeedback] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
@@ -50,6 +51,20 @@ export const PerformanceView: React.FC = () => {
   const [kpis, setKpis] = useState<Kpi[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [jobTitles, setJobTitles] = useState<JobTitle[]>([]);
+  const [trainingCourses, setTrainingCourses] = useState<TrainingCourse[]>([]);
+  const [trainingSessions, setTrainingSessions] = useState<TrainingSession[]>([]);
+  const [courseTitle, setCourseTitle] = useState('');
+  const [courseCode, setCourseCode] = useState('');
+  const [courseProvider, setCourseProvider] = useState('');
+  const [courseDuration, setCourseDuration] = useState(8);
+  const [sessionCourseId, setSessionCourseId] = useState('');
+  const [sessionName, setSessionName] = useState('');
+  const [sessionStartDate, setSessionStartDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [sessionEndDate, setSessionEndDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [sessionDelivery, setSessionDelivery] = useState<'In-Person' | 'Online' | 'Hybrid'>('In-Person');
+  const [sessionCapacity, setSessionCapacity] = useState(25);
+  const [enrollEmployeeBySession, setEnrollEmployeeBySession] = useState<Record<number, string>>({});
+  const [trainingSaving, setTrainingSaving] = useState(false);
   const [kpiRoleFilter, setKpiRoleFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(false);
 
@@ -92,11 +107,13 @@ export const PerformanceView: React.FC = () => {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [revList, kpiList, empList, titleList] = await Promise.all([
+      const [revList, kpiList, empList, titleList, courseList, sessionList] = await Promise.all([
         performanceRepository.getReviews(),
         performanceRepository.getKpis(),
         employeeRepository.getAll(),
         classificationRepository.getJobTitles().catch(() => [] as JobTitle[]),
+        trainingRepository.getCourses().catch(() => [] as TrainingCourse[]),
+        trainingRepository.getSessions().catch(() => [] as TrainingSession[]),
       ]);
       const scopedEmps = isHrOrAdmin ? empList : filterEmployeesForUser(currentUser, empList);
       const scopedEmpIds = new Set(scopedEmps.map((e) => String(e.id)));
@@ -105,13 +122,19 @@ export const PerformanceView: React.FC = () => {
         : revList.filter(
             (r) =>
               scopedEmpIds.has(String(r.employeeId)) ||
-              (currentUser.employeeId && String(r.reviewerId) === String(currentUser.employeeId))
+              (currentUser.employeeId && String(r.reviewerId) === String(currentUser.employeeId)) ||
+              (currentUser.staffId && r.employeeStaffId === currentUser.staffId)
           );
 
       setReviews(scopedReviews);
       setKpis(kpiList);
       setEmployees(scopedEmps);
       setJobTitles(titleList);
+      setTrainingCourses(courseList);
+      setTrainingSessions(sessionList);
+      if (courseList.length > 0 && !sessionCourseId) {
+        setSessionCourseId(String(courseList[0].id));
+      }
       if (scopedEmps.length > 0 && !targetEmployeeId) {
         const firstNonSelf =
           scopedEmps.find((e) => String(e.id) !== String(currentUser.employeeId)) || scopedEmps[0];
@@ -418,11 +441,20 @@ export const PerformanceView: React.FC = () => {
     [scoringRatings]
   );
 
-  // Calculate live weighted score
+  // Calculate live weighted score normalized onto canonical 0..5 scale
   const liveWeightedScore = useMemo(() => {
     const items = Object.values(scoringRatings);
     if (items.length === 0) return '0.00';
-    const totalWeighted = items.reduce((sum, item) => sum + Number(item.score) * Number(item.weight), 0);
+    const totalWeighted = items.reduce((sum, item) => {
+      const span = item.maxRating - item.minRating;
+      const normalized =
+        span > 0
+          ? item.minRating <= 0
+            ? (Number(item.score) / item.maxRating) * 5
+            : 1 + ((Number(item.score) - item.minRating) / span) * 4
+          : Number(item.score);
+      return sum + normalized * Number(item.weight);
+    }, 0);
     const totalWeight = items.reduce((sum, item) => sum + Number(item.weight), 0);
     return totalWeight > 0 ? (totalWeighted / totalWeight).toFixed(2) : '0.00';
   }, [scoringRatings]);
@@ -514,6 +546,15 @@ export const PerformanceView: React.FC = () => {
               }`}
             >
               KPI Library ({kpis.length})
+            </button>
+            <button
+              onClick={() => setActiveTab('training')}
+              data-testid="performance-training-tab"
+              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
+                activeTab === 'training' ? 'bg-[#D4AF37] text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Training &amp; Learning ({trainingSessions.length})
             </button>
             <button
               onClick={() => setActiveTab('framework')}
@@ -621,17 +662,24 @@ export const PerformanceView: React.FC = () => {
           ) : (
             <div className="space-y-3">
               {reviews.map((rev) => {
+                const isSelfReview =
+                  (Boolean(currentUser.employeeId) && String(rev.employeeId) === String(currentUser.employeeId)) ||
+                  (Boolean(currentUser.staffId) && Boolean(rev.employeeStaffId) && rev.employeeStaffId === currentUser.staffId);
                 const isAssignedReviewer =
                   Boolean(currentUser.employeeId) &&
                   String(rev.reviewerId) === String(currentUser.employeeId);
                 const canScore =
+                  !isSelfReview &&
                   (rev.status === 'IN_PROGRESS' || rev.status === 'SUBMITTED') &&
                   (isHrOrAdmin ||
                     isAssignedReviewer ||
                     currentRole === 'MANAGER' ||
                     currentRole === 'DEPARTMENT_HEAD' ||
                     currentRole === 'BUSINESS_HEAD');
-                const canApprove = (rev.status === 'EVALUATED' || rev.status === 'SUBMITTED') && isHrOrAdmin;
+                const canApprove =
+                  !isSelfReview &&
+                  (rev.status === 'EVALUATED' || rev.status === 'SUBMITTED') &&
+                  isHrOrAdmin;
 
                 return (
                   <div key={rev.id} className="p-5 rounded-2xl border border-slate-200 bg-white hover:border-slate-300 transition shadow-2xs space-y-4">
@@ -679,7 +727,9 @@ export const PerformanceView: React.FC = () => {
                               {r.comment && <span className="text-[11px] text-slate-500 block truncate italic font-medium">"{r.comment}"</span>}
                             </div>
                             <span className="font-black text-slate-900 shrink-0 font-mono text-xs px-2 py-0.5 rounded bg-white border border-slate-200">
-                              {r.rating > 0 ? `${r.rating} ★` : 'Pending'}
+                              {r.rating > 0 || (r.minRating === 0 && rev.status !== 'IN_PROGRESS')
+                                ? `${r.rating} / ${r.maxRating ?? 5}`
+                                : 'Pending'}
                             </span>
                           </div>
                         ))}
@@ -846,6 +896,305 @@ export const PerformanceView: React.FC = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* TAB 2.5: CORPORATE TRAINING & LEARNING */}
+      {activeTab === 'training' && (
+        <div className="space-y-5" data-testid="training-learning-panel">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-[#174EA6]" />
+                <span>Corporate Training Catalog &amp; Active Sessions</span>
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Track organizational learning courses, scheduled cohorts, enrollments, and completion certifications.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
+              <span className="px-2.5 py-1 rounded-lg bg-slate-100">{trainingCourses.length} Courses</span>
+              <span className="px-2.5 py-1 rounded-lg bg-[#EFF6FF] text-[#174EA6]">{trainingSessions.length} Sessions</span>
+            </div>
+          </div>
+
+          {isHrOrAdmin && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Create Course Form */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!courseTitle.trim() || !courseCode.trim()) return;
+                  setTrainingSaving(true);
+                  try {
+                    await trainingRepository.createCourse({
+                      title: courseTitle.trim(),
+                      code: courseCode.trim().toUpperCase(),
+                      trainerProvider: courseProvider.trim() || undefined,
+                      durationHours: Number(courseDuration) || 4,
+                      isActive: true,
+                    });
+                    setCourseTitle('');
+                    setCourseCode('');
+                    setCourseProvider('');
+                    showSuccess('Training course added to catalog.');
+                    await loadData();
+                  } catch (err: any) {
+                    showError(err?.message || 'Unable to create training course.');
+                  } finally {
+                    setTrainingSaving(false);
+                  }
+                }}
+                className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3"
+              >
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Create Training Course</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Course Title (e.g. Leadership Ethics)"
+                    value={courseTitle}
+                    onChange={(e) => setCourseTitle(e.target.value)}
+                    className="px-3 py-2 rounded-lg border border-slate-200"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Code (e.g. LETH-101)"
+                    value={courseCode}
+                    onChange={(e) => setCourseCode(e.target.value)}
+                    className="px-3 py-2 rounded-lg border border-slate-200 font-mono uppercase"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Trainer / Provider"
+                    value={courseProvider}
+                    onChange={(e) => setCourseProvider(e.target.value)}
+                    className="px-3 py-2 rounded-lg border border-slate-200"
+                  />
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={500}
+                    step={0.5}
+                    value={courseDuration}
+                    onChange={(e) => setCourseDuration(Number(e.target.value))}
+                    className="px-3 py-2 rounded-lg border border-slate-200"
+                    placeholder="Duration (hours)"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={trainingSaving}
+                  className="px-3.5 py-2 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  Add Course
+                </button>
+              </form>
+
+              {/* Schedule Session Form */}
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!sessionCourseId || !sessionName.trim()) return;
+                  setTrainingSaving(true);
+                  try {
+                    await trainingRepository.createSession({
+                      courseId: Number(sessionCourseId),
+                      sessionName: sessionName.trim(),
+                      startDate: sessionStartDate,
+                      endDate: sessionEndDate,
+                      deliveryMethod: sessionDelivery,
+                      maxCapacity: Number(sessionCapacity) || 25,
+                      status: 'Scheduled',
+                    });
+                    setSessionName('');
+                    showSuccess('Training session scheduled.');
+                    await loadData();
+                  } catch (err: any) {
+                    showError(err?.message || 'Unable to schedule training session.');
+                  } finally {
+                    setTrainingSaving(false);
+                  }
+                }}
+                className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3"
+              >
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Schedule Training Session</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <select
+                    value={sessionCourseId}
+                    onChange={(e) => setSessionCourseId(e.target.value)}
+                    required
+                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="">Select Course...</option>
+                    {trainingCourses.map((c) => (
+                      <option key={c.id} value={String(c.id)}>
+                        {c.code} — {c.title}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Session / Cohort Name"
+                    value={sessionName}
+                    onChange={(e) => setSessionName(e.target.value)}
+                    className="px-3 py-2 rounded-lg border border-slate-200"
+                  />
+                  <input
+                    type="date"
+                    required
+                    value={sessionStartDate}
+                    onChange={(e) => setSessionStartDate(e.target.value)}
+                    className="px-3 py-2 rounded-lg border border-slate-200"
+                  />
+                  <input
+                    type="date"
+                    required
+                    value={sessionEndDate}
+                    onChange={(e) => setSessionEndDate(e.target.value)}
+                    className="px-3 py-2 rounded-lg border border-slate-200"
+                  />
+                  <select
+                    value={sessionDelivery}
+                    onChange={(e) => setSessionDelivery(e.target.value as 'In-Person' | 'Online' | 'Hybrid')}
+                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="In-Person">In-Person</option>
+                    <option value="Online">Online</option>
+                    <option value="Hybrid">Hybrid</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={sessionCapacity}
+                    onChange={(e) => setSessionCapacity(Number(e.target.value))}
+                    className="px-3 py-2 rounded-lg border border-slate-200"
+                    placeholder="Max Capacity"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={trainingSaving || trainingCourses.length === 0}
+                  className="px-3.5 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  Schedule Session
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* Sessions & Enrollments List */}
+          {trainingSessions.length === 0 ? (
+            <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-500 text-xs">
+              <GraduationCap className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <p className="font-bold text-slate-700">No training sessions scheduled yet.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {trainingSessions.map((session) => {
+                const isOpen = session.status !== 'Completed' && session.status !== 'Cancelled';
+                const selectedEmpId = enrollEmployeeBySession[session.id] || '';
+                return (
+                  <div key={session.id} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 text-sm">{session.sessionName}</span>
+                          {session.courseTitle && (
+                            <span className="px-2 py-0.5 rounded bg-[#EFF6FF] text-[#174EA6] text-[10px] font-bold">
+                              {session.courseTitle}
+                            </span>
+                          )}
+                          <Badge variant={session.status === 'Completed' ? 'success' : session.status === 'Cancelled' ? 'neutral' : 'info'}>
+                            {session.status}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {session.startDate} to {session.endDate} · {session.deliveryMethod} · Capacity {session.enrolledCount ?? session.enrollments?.length ?? 0}/{session.maxCapacity}
+                        </p>
+                      </div>
+
+                      {isHrOrAdmin && isOpen && (
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={selectedEmpId}
+                            onChange={(e) =>
+                              setEnrollEmployeeBySession((prev) => ({ ...prev, [session.id]: e.target.value }))
+                            }
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
+                          >
+                            <option value="">Enroll staff...</option>
+                            {employees.map((emp) => (
+                              <option key={emp.id} value={String(emp.id)}>
+                                {emp.fullName} ({emp.staffId})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={!selectedEmpId || trainingSaving}
+                            onClick={async () => {
+                              if (!selectedEmpId) return;
+                              setTrainingSaving(true);
+                              try {
+                                await trainingRepository.enrollEmployee(session.id, Number(selectedEmpId));
+                                setEnrollEmployeeBySession((prev) => ({ ...prev, [session.id]: '' }));
+                                showSuccess('Staff member enrolled in training session.');
+                                await loadData();
+                              } catch (err: any) {
+                                showError(err?.message || 'Unable to enroll employee.');
+                              } finally {
+                                setTrainingSaving(false);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Enroll
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {session.enrollments && session.enrollments.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100">
+                        {session.enrollments.map((enr) => (
+                          <div key={enr.id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <p className="font-semibold text-slate-900">{enr.employeeName || `Employee #${enr.employeeId}`}</p>
+                              <p className="text-[11px] text-slate-500">
+                                Status: <strong>{enr.status}</strong>
+                                {enr.completionDate ? ` · Completed ${enr.completionDate}` : ''}
+                              </p>
+                            </div>
+                            {isHrOrAdmin && enr.status !== 'Completed' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await trainingRepository.updateEmployeeTraining(enr.id, { status: 'Completed' });
+                                    showSuccess(`Marked ${enr.employeeName || 'employee'} as Completed.`);
+                                    await loadData();
+                                  } catch (err: any) {
+                                    showError(err?.message || 'Unable to update training status.');
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                Mark Completed
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\HrmSetting;
+use App\Models\LeaveRequest;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -435,16 +436,46 @@ class AttendanceController extends Controller
      */
     public function todaySummary(Request $request): JsonResponse
     {
-        $query = AttendanceRecord::query()->whereDate('date', today());
+        $todayStr = today()->format('Y-m-d');
+        $query = AttendanceRecord::query()->whereDate('date', $todayStr);
         $this->applyScope($query, $request->user());
         $rows = $query->get();
-        $employeeQuery = RoleAuthorization::visibleEmployees($request->user());
+
+        $activeEmployeeIds = RoleAuthorization::visibleEmployees($request->user())
+            ->whereIn('status', ['Active', 'Confirmed', 'Probation'])
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $onLeaveEmployeeIds = $activeEmployeeIds === []
+            ? []
+            : LeaveRequest::query()
+                ->whereIn('employee_id', $activeEmployeeIds)
+                ->where('status', 'Approved')
+                ->whereDate('start_date', '<=', $todayStr)
+                ->whereDate('end_date', '>=', $todayStr)
+                ->pluck('employee_id')
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
+
+        $onLeaveRecordIds = $rows->where('status', 'On Leave')->pluck('employee_id')->map(fn ($id) => (int) $id)->all();
+        $allOnLeaveIds = array_values(array_unique(array_merge($onLeaveEmployeeIds, $onLeaveRecordIds)));
+
+        $attendedOrLeaveIds = array_values(array_unique(array_merge(
+            $rows->pluck('employee_id')->map(fn ($id) => (int) $id)->all(),
+            $allOnLeaveIds
+        )));
+
+        $expectedWorkingCount = count(array_diff($activeEmployeeIds, $attendedOrLeaveIds));
 
         return response()->json([
             'total' => $rows->count(),
             'present' => $rows->whereIn('status', ['Present', 'Late'])->count(),
             'late' => $rows->where('status', 'Late')->count(),
-            'absent' => max(0, $employeeQuery->count() - $rows->pluck('employee_id')->unique()->count()),
+            'onLeave' => count($allOnLeaveIds),
+            'absent' => max(0, $expectedWorkingCount),
         ]);
     }
 
@@ -467,6 +498,17 @@ class AttendanceController extends Controller
             $this->ensureCanClock($request, $employee);
             abort_if($employee->staff_id !== $data['staffId'], 422, 'Employee identity mismatch.');
             abort_if($employee->status === 'Inactive', 422, 'Inactive employees cannot record attendance.');
+            $todayStr = today()->format('Y-m-d');
+            abort_if(
+                LeaveRequest::query()
+                    ->where('employee_id', $employee->id)
+                    ->where('status', 'Approved')
+                    ->whereDate('start_date', '<=', $todayStr)
+                    ->whereDate('end_date', '>=', $todayStr)
+                    ->exists(),
+                409,
+                'Cannot clock in while on approved leave.'
+            );
             abort_if(
                 AttendanceRecord::query()
                     ->where('employee_id', $employee->id)
@@ -550,16 +592,6 @@ class AttendanceController extends Controller
             $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
             $query->whereIn('employee_id', $allowedIds === [] ? [-1] : $allowedIds);
 
-            return;
-        }
-
-        if (RoleAuthorization::canonical($user->role) === 'EMPLOYEE' && $user->department_id !== null) {
-            $departmentIds = Employee::query()
-                ->where('department_id', $user->department_id)
-                ->pluck('id')
-                ->map(fn ($id) => (int) $id)
-                ->all();
-            $query->whereIn('employee_id', $departmentIds === [] ? [-1] : $departmentIds);
             return;
         }
 
@@ -675,21 +707,24 @@ class AttendanceController extends Controller
             return [substr((string) $employee->shift->start_time, 0, 5), (int) $employee->shift->grace_in];
         }
 
+        // Facilities and Maintenance operate an early 07:00 schedule unless explicitly assigned another Shift
+        $deptLower = strtolower($deptName);
+        if (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance')) {
+            return ['07:00', 10];
+        }
+
         $hrmSetting = HrmSetting::query()->latest('id')->first();
         if ($hrmSetting !== null && ! empty($hrmSetting->checkin)) {
             return [substr((string) $hrmSetting->checkin, 0, 5), 10];
         }
 
-        $deptLower = strtolower($deptName);
-        $defaultShiftStart = (str_contains($deptLower, 'facilit') || str_contains($deptLower, 'maintenance'))
-            ? '07:00'
-            : '09:00';
-
-        return [$defaultShiftStart, 10];
+        return ['09:00', 10];
     }
 
     private function present(AttendanceRecord $record): array
     {
+        $tz = config('app.timezone', 'Africa/Lagos');
+
         return [
             'id' => $record->id,
             'employeeId' => $record->employee_id,
@@ -700,6 +735,8 @@ class AttendanceController extends Controller
             'date' => $record->date->format('Y-m-d'),
             'clockInTime' => $record->clock_in_time?->toISOString(),
             'clockOutTime' => $record->clock_out_time?->toISOString(),
+            'clockInLocal' => $record->clock_in_time?->copy()->timezone($tz)->format('H:i'),
+            'clockOutLocal' => $record->clock_out_time?->copy()->timezone($tz)->format('H:i'),
             'durationHours' => $record->duration_hours,
             'status' => $record->status,
             'verificationSource' => $record->verification_source,

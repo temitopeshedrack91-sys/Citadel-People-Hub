@@ -185,6 +185,34 @@ class LeaveController extends Controller
     }
 
     /**
+     * Edit and resubmit a leave request that was returned with 'Requires Correction'.
+     *
+     * PATCH /api/v1/leave-requests/{leaveRequest}
+     */
+    public function resubmit(Request $request, LeaveRecord $leaveRequest): JsonResponse
+    {
+        $allowedTypes = array_values(array_unique(array_merge(
+            ['Annual Leave', 'Sick Leave', 'Maternity Leave', 'Paternity Leave', 'Exam Leave', 'Compassionate Leave', 'Casual Leave'],
+            LeaveCategory::query()->where('is_active', true)->pluck('name')->all()
+        )));
+
+        $data = $request->validate([
+            'leaveType' => ['sometimes', Rule::in($allowedTypes)],
+            'startDate' => ['sometimes', 'date_format:Y-m-d'],
+            'endDate' => ['sometimes', 'date_format:Y-m-d'],
+            'totalDays' => ['sometimes', 'integer', 'min:1', 'max:366'],
+            'reason' => ['sometimes', 'string', 'max:3000'],
+            'relievingStaffId' => ['nullable', 'string', 'max:50'],
+            'relievingStaffName' => ['nullable', 'string', 'max:180'],
+            'handoverColleague' => ['nullable', 'string', 'max:180'],
+        ]);
+
+        $updated = $this->workflow->resubmit($request, $leaveRequest, $data);
+
+        return response()->json(['data' => $this->present($updated)]);
+    }
+
+    /**
      * Retrieve team leave calendar entries for Managers (reporting team only) and HR (all staff).
      *
      * GET /api/v1/leave/team-calendar
@@ -403,6 +431,21 @@ class LeaveController extends Controller
                 ]
             );
 
+            // Propagate updated quota to existing current-year employee balances for this category
+            if (array_key_exists('annual_quota', $data)) {
+                $existingBalances = EmployeeLeaveBalance::query()
+                    ->where('leave_category_id', $locked->id)
+                    ->where('year', $year)
+                    ->lockForUpdate()
+                    ->get();
+
+                foreach ($existingBalances as $bal) {
+                    $bal->total_days = $quota;
+                    $bal->remaining_days = max(0, (float) $quota - (float) $bal->used_days - (float) $bal->pending_days);
+                    $bal->save();
+                }
+            }
+
             AuditLogger::record($request, 'Leave Management', 'Updated leave type', (string) $locked->id, $locked->name);
             RealtimeEventService::publish('leave_categories', 'UPDATE', $locked->id, ['name' => $locked->name], (int) $request->user()->id);
 
@@ -485,8 +528,8 @@ class LeaveController extends Controller
     private function presentCategory(LeaveCategory $category): array
     {
         $activePolicy = $category->policies->first();
-        $annualQuota = (int) ($category->annual_quota ?: ($activePolicy?->days_allowed ?? 0));
-        $carryForward = (int) ($category->carry_forward_limit ?: ($activePolicy?->carry_forward_days ?? 0));
+        $annualQuota = (int) ($category->annual_quota ?? ($activePolicy?->days_allowed ?? 0));
+        $carryForward = (int) ($category->carry_forward_limit ?? ($activePolicy?->carry_forward_days ?? 0));
 
         return [
             'id' => $category->id,

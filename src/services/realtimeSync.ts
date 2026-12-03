@@ -44,7 +44,8 @@ export type RealtimeTable =
   | 'holidays'
   | 'shifts'
   | 'overtimes'
-  | 'hrm_settings';
+  | 'hrm_settings'
+  | 'leave_categories';
 
 export type RealtimeEventType = 'INSERT' | 'UPDATE' | 'DELETE' | '*';
 
@@ -73,8 +74,8 @@ class RealtimeSyncManager {
   private channels = new Map<string, ChannelSubscriptionState>();
   private readonly maxReconnectAttempts = 5;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private eventSource: EventSource | null = null;
   private sseAbortController: AbortController | null = null;
+  private sseConnecting = false;
   private sseConnected = false;
   private sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private lastEventId: number | null = null;
@@ -227,7 +228,7 @@ class RealtimeSyncManager {
       this.closeSseStream();
       return;
     }
-    if (this.eventSource && this.eventSource.readyState !== EventSource.CLOSED) {
+    if (this.sseAbortController || this.sseConnecting) {
       return;
     }
 
@@ -235,6 +236,10 @@ class RealtimeSyncManager {
   }
 
   private async openSseWithTicket(apiBase: string): Promise<void> {
+    if (this.sseConnecting || this.sseAbortController) {
+      return;
+    }
+    this.sseConnecting = true;
     try {
       const ticketRes = await requestLaravelData<{ ticket: string }>('/realtime/ticket', {
         method: 'POST',
@@ -333,10 +338,13 @@ class RealtimeSyncManager {
       })();
     } catch {
       this.sseConnected = false;
+    } finally {
+      this.sseConnecting = false;
     }
   }
 
   private closeSseStream(): void {
+    this.sseConnecting = false;
     this.sseConnected = false;
     if (this.sseReconnectTimer) {
       clearTimeout(this.sseReconnectTimer);

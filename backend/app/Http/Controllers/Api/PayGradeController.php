@@ -28,8 +28,10 @@ class PayGradeController extends Controller
         return response()->json(['data' => $query->get()]);
     }
 
-    public function show(PayGrade $payGrade): JsonResponse
+    public function show(Request $request, PayGrade $payGrade): JsonResponse
     {
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR/Admin can view salary bands.');
+
         return response()->json(['data' => $payGrade]);
     }
 

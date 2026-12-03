@@ -183,7 +183,7 @@ export interface ITalentRepository {
   toggleTaskCompletion(journeyId: string, taskId: string, isCompleted: boolean, version?: number): Promise<OnboardingJourney>;
   createOnboardingTask?(journeyId: string, task: Omit<OnboardingTask, 'id' | 'isCompleted'>, version?: number): Promise<OnboardingJourney>;
   reorderOnboardingTasks?(journeyId: string, taskIds: string[], version?: number): Promise<OnboardingJourney>;
-  sendTaskReminder?(journeyId: string, taskId: string): Promise<boolean>;
+  sendTaskReminder?(journeyId: string, taskId: string): Promise<OnboardingJourney | boolean>;
   sendBulkTaskReminders?(journeyId: string): Promise<{ remindedCount: number; journey: OnboardingJourney }>;
   completeOnboardingJourney?(journeyId: string, version?: number): Promise<OnboardingJourney>;
   toggleDocumentSubmission?(journeyId: string, docId: string, isSubmitted: boolean, version?: number): Promise<OnboardingJourney>;
@@ -243,7 +243,7 @@ export interface IPayrollRepository {
     disbursed_at?: string;
     notes?: string;
   }): Promise<EmployeeLoan>;
-  approveLoan(id: string): Promise<EmployeeLoan>;
+  approveLoan(id: string, step?: 'supervisor' | 'final', remarks?: string): Promise<EmployeeLoan>;
 
   // Deductions
   getDeductions(filter?: { employee_id?: string }): Promise<EmployeeDeduction[]>;
@@ -264,8 +264,20 @@ export interface IPayrollRepository {
     employee_id: string;
     employee_rate?: number;
     employer_rate?: number;
+    opening_balance?: number;
     status?: 'active' | 'inactive';
   }): Promise<EmployeeProvidentFund>;
+
+  // Bonuses
+  getBonuses?(filter?: { employee_id?: string }): Promise<any[]>;
+  createBonus?(data: {
+    employee_id: string;
+    bonus_name: string;
+    amount: number;
+    bonus_date: string;
+    remarks?: string;
+  }): Promise<any>;
+  deleteBonus?(id: string): Promise<void>;
   getMonthlySummary?(params?: {
     month?: string;
     period_start?: string;

@@ -56,14 +56,14 @@ export const PayrollView: React.FC = () => {
 
   const payrollPerms = useMemo(() => getPayrollUiPermissions(currentUser), [currentUser]);
 
-  // Active Tab (self-service lands on Loans tab directly since Payslips tab is omitted from navigation)
+  // Active Tab (self-service lands on Payslips tab; HR lands on Pay Runs)
   type TabKey = PayrollTabKey;
-  const effectiveDefaultTab: TabKey = payrollPerms.canManagePayroll ? 'runs' : 'loans';
+  const effectiveDefaultTab: TabKey = payrollPerms.defaultTab;
   const renderedTabs = useMemo<TabKey[]>(
     () =>
       payrollPerms.canManagePayroll
-        ? ['runs', 'worksheet', 'structures', 'assignments', 'loans', 'deductions']
-        : ['loans'],
+        ? ['runs', 'payslips', 'worksheet', 'structures', 'assignments', 'loans', 'deductions']
+        : ['payslips', 'loans'],
     [payrollPerms.canManagePayroll]
   );
   const [activeTab, setActiveTab] = useState<TabKey>(() => effectiveDefaultTab);
@@ -75,6 +75,7 @@ export const PayrollView: React.FC = () => {
   // Core Data States
   const [loading, setLoading] = useState(true);
   const [runs, setRuns] = useState<PayrollRun[]>([]);
+  const [payslips, setPayslips] = useState<PayrollItem[]>([]);
   const [templates, setTemplates] = useState<SalaryTemplate[]>([]);
   const [assignments, setAssignments] = useState<EmployeeSalaryAssignment[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
@@ -173,6 +174,7 @@ export const PayrollView: React.FC = () => {
   }
   const [worksheetData, setWorksheetData] = useState<WorksheetRow[]>([]);
   const [worksheetFilename, setWorksheetFilename] = useState<string | null>(null);
+  const [uploadedWorksheetFile, setUploadedWorksheetFile] = useState<File | null>(null);
   const [isCommittingWorksheet, setIsCommittingWorksheet] = useState(false);
 
   // Load payroll data scoped to user permissions (prevents 403 calls for self-service staff)
@@ -187,8 +189,9 @@ export const PayrollView: React.FC = () => {
       };
 
       if (payrollPerms.canManagePayroll) {
-        const [rList, tList, aList, lList, dList, pfList, empList, summaryRes] = await Promise.allSettled([
+        const [rList, pList, tList, aList, lList, dList, pfList, empList, summaryRes] = await Promise.allSettled([
           payrollRepository.getPayrollRuns(),
+          payrollRepository.getPayslips(),
           payrollRepository.getSalaryTemplates(),
           payrollRepository.getAssignments(),
           payrollRepository.getLoans(),
@@ -200,11 +203,12 @@ export const PayrollView: React.FC = () => {
             : Promise.resolve([]),
         ]);
 
-        const failed = [rList, tList, aList, lList, dList, pfList, empList]
+        const failed = [rList, pList, tList, aList, lList, dList, pfList, empList]
           .filter((r) => r.status === 'rejected')
           .map((r) => (r as PromiseRejectedResult).reason?.message || 'Unknown error');
 
         if (rList.status === 'fulfilled') setRuns(toArr(rList.value));
+        if (pList.status === 'fulfilled') setPayslips(toArr(pList.value));
         if (tList.status === 'fulfilled') setTemplates(toArr(tList.value));
         if (aList.status === 'fulfilled') setAssignments(toArr(aList.value));
         if (lList.status === 'fulfilled') setLoans(toArr(lList.value));
@@ -215,13 +219,26 @@ export const PayrollView: React.FC = () => {
         if (failed.length > 0) setDataLoadError(failed.join('; '));
         else setDataLoadError(null);
       } else {
-        const [lList, empList] = await Promise.allSettled([
+        const [pList, lList, empList] = await Promise.allSettled([
+          payrollRepository.getPayslips(),
           payrollRepository.getLoans(),
           employeeRepository.getAll(),
         ]);
         const actorId = String(currentUser.employeeId || currentUser.id || '');
         const staffId = currentUser.staffId;
         const failed: string[] = [];
+        if (pList.status === 'fulfilled') {
+          const allPayslips = toArr(pList.value) as PayrollItem[];
+          setPayslips(
+            allPayslips.filter(
+              (item) =>
+                String(item.employee_id) === actorId ||
+                (staffId && item.employee?.staff_id === staffId)
+            )
+          );
+        } else {
+          failed.push((pList as PromiseRejectedResult).reason?.message || 'Failed to load payslips');
+        }
         if (lList.status === 'fulfilled') {
           const allLoans = toArr(lList.value) as EmployeeLoan[];
           setLoans(
@@ -438,10 +455,10 @@ export const PayrollView: React.FC = () => {
     setIsPayRunModalOpen(true);
   };
 
-  // Handle Loan Approval
-  const handleApproveLoan = async (loanId: string) => {
+  // Handle Loan Approval (multi-stage: supervisor -> final)
+  const handleApproveLoan = async (loanId: string, step: 'supervisor' | 'final' = 'final') => {
     try {
-      const approved = await payrollRepository.approveLoan(loanId);
+      const approved = await payrollRepository.approveLoan(loanId, step);
       await auditRepository.logAction({
         userId: currentUser?.id || 'sys-admin',
         userName: currentUser?.name || 'Administrator',
@@ -449,14 +466,57 @@ export const PayrollView: React.FC = () => {
         module: 'Payroll',
         action: 'APPROVE_LOAN',
         recordAffectedId: approved.id,
-        recordAffectedTitle: `Loan ${approved.loan_number}`,
+        recordAffectedTitle: `Loan ${approved.loan_number} (${step})`,
         severity: 'Info',
       });
-      showNotification(`Loan ${approved.loan_number} approved and activated.`);
+      showNotification(
+        step === 'supervisor'
+          ? `Loan ${approved.loan_number} received supervisor approval.`
+          : `Loan ${approved.loan_number} approved and activated.`
+      );
       loadData();
     } catch (err: any) {
       showError(`Error approving loan: ${err?.message || 'Unknown error'}`);
     }
+  };
+
+  // Download single payslip summary CSV
+  const handleDownloadPayslipCsv = (item: PayrollItem) => {
+    const empName =
+      item.employee?.full_name ||
+      item.employee?.name ||
+      `${item.employee?.first_name || ''} ${item.employee?.last_name || ''}`.trim() ||
+      item.employee_id;
+    const rows = [
+      ['Field', 'Amount (NGN)'],
+      ['Employee', empName],
+      ['Staff ID', item.employee?.staff_id || '—'],
+      ['Pay Run', item.payroll_run?.run_number || item.payroll_run?.period_label || item.payroll_run_id],
+      ['Basic Salary', String(Number(item.basic_salary || 0))],
+      ['Allowances', String(Number(item.allowance_total || 0))],
+      ['Overtime', String(Number(item.overtime_amount || 0))],
+      ['Gross Pay', String(Number(item.gross_salary || 0))],
+      ['PAYE Tax', String(Number(item.tax_amount ?? item.tax_deduction ?? 0))],
+      ['Pension / PF', String(Number(item.provident_fund_amount ?? item.provident_fund_deduction ?? 0))],
+      ['Loan Deduction', String(Number(item.loan_repayment_amount ?? item.loan_deduction ?? 0))],
+      ['Other Deductions', String(Number(item.other_deduction || 0))],
+      ['Total Deductions', String(Number(item.total_deduction ?? item.deduction_total ?? 0))],
+      ['Net Pay', String(Number(item.net_salary ?? item.net_payable ?? 0))],
+      ['Payment Status', item.payment_status || 'pending'],
+    ];
+    const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    if (typeof window !== 'undefined' && typeof window.Blob !== 'undefined' && typeof window.URL?.createObjectURL === 'function') {
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Payslip_${item.employee?.staff_id || item.employee_id}_${item.id}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+    showNotification('Payslip downloaded.');
   };
 
   // Handle Create Salary Structure
@@ -707,6 +767,7 @@ export const PayrollView: React.FC = () => {
     if (!file) return;
 
     setWorksheetFilename(file.name);
+    setUploadedWorksheetFile(file);
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
@@ -756,7 +817,7 @@ export const PayrollView: React.FC = () => {
             totalDeductions,
             net,
             status: matchedEmp ? 'valid' : 'warning',
-            statusMessage: matchedEmp ? 'Verified active staff' : 'Unmatched Staff ID (will create unlinked payslip)',
+            statusMessage: matchedEmp ? 'Verified active staff' : 'Unmatched Staff ID (will skip or require manual mapping)',
           };
         });
 
@@ -769,7 +830,7 @@ export const PayrollView: React.FC = () => {
     reader.readAsText(file);
   };
 
-  // Commit verified worksheet into a formal Pay Run
+  // Commit verified worksheet into a formal Pay Run (preserves uploaded CSV figures via Excel import pipeline when available)
   const handleCommitWorksheet = async () => {
     if (worksheetData.length === 0) {
       showError('No worksheet data to commit. Please load or upload worksheet rows first.');
@@ -781,16 +842,62 @@ export const PayrollView: React.FC = () => {
       const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
       const monthStr = monthNames[now.getMonth()];
       const yearStr = now.getFullYear();
+      const lastDay = new Date(yearStr, now.getMonth() + 1, 0).getDate();
+      const periodStart = `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+      const periodEnd = `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+      const payDate = `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(Math.min(28, lastDay)).padStart(2, '0')}`;
+      const periodLabel = `${monthStr} ${yearStr} CGCC Official Worksheet Pay Run`;
 
-      const created = await payrollRepository.generatePayrollRun({
-        title: `${monthStr} ${yearStr} CGCC Official Worksheet Pay Run`,
-        period_label: `${monthStr} ${yearStr} CGCC Official Worksheet Pay Run`,
-        pay_frequency: 'monthly',
-        period_start: `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-01`,
-        period_end: `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-28`,
-        pay_date: `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-26`,
-        notes: `Imported from CGCC worksheet: ${worksheetFilename || 'CGCC_Monthly_Worksheet.csv'} (${worksheetData.length} personnel).`,
-      });
+      let createdRunId = '';
+      let createdRunLabel = periodLabel;
+
+      if (
+        uploadedWorksheetFile &&
+        'importExcelPayroll' in payrollRepository &&
+        typeof payrollRepository.importExcelPayroll === 'function' &&
+        'processImportBatch' in payrollRepository &&
+        typeof payrollRepository.processImportBatch === 'function'
+      ) {
+        const mappings = [
+          { excel_column: 'Staff ID', payroll_field: 'staff_id', field_type: 'identifier', is_required: true, is_identifier: true },
+          { excel_column: 'Basic Salary (40%)', payroll_field: 'basic_salary', field_type: 'earning' },
+          { excel_column: 'Housing Allowance (25%)', payroll_field: 'house_rent', field_type: 'earning' },
+          { excel_column: 'Transport Allowance (15%)', payroll_field: 'conveyance_allowance', field_type: 'earning' },
+          { excel_column: 'Medical Allowance (10%)', payroll_field: 'medical_allowance', field_type: 'earning' },
+          { excel_column: 'Other Allowance (10%)', payroll_field: 'other_allowance', field_type: 'earning' },
+          { excel_column: 'PAYE Tax', payroll_field: 'tax_deduction', field_type: 'deduction' },
+          { excel_column: 'Pension Employee (8%)', payroll_field: 'provident_fund_deduction', field_type: 'deduction' },
+          { excel_column: 'Loan Deduction', payroll_field: 'loan_deduction', field_type: 'deduction' },
+          { excel_column: 'Attendance Penalty', payroll_field: 'attendance_penalty', field_type: 'deduction' },
+        ];
+        const batch = await payrollRepository.importExcelPayroll({
+          file: uploadedWorksheetFile,
+          mappings,
+          import_options: { pay_frequency: 'monthly' },
+        });
+        const processed = await payrollRepository.processImportBatch(String(batch.id), {
+          create_payroll_run: true,
+          period_start: periodStart,
+          period_end: periodEnd,
+          pay_date: payDate,
+          pay_frequency: 'monthly',
+          period_label: periodLabel,
+        });
+        createdRunId = String(processed?.payroll_run?.id ?? batch.payroll_run_id ?? batch.id);
+        createdRunLabel = processed?.payroll_run?.period_label || periodLabel;
+      } else {
+        const created = await payrollRepository.generatePayrollRun({
+          title: periodLabel,
+          period_label: periodLabel,
+          pay_frequency: 'monthly',
+          period_start: periodStart,
+          period_end: periodEnd,
+          pay_date: payDate,
+          notes: `Imported from CGCC worksheet: ${worksheetFilename || 'CGCC_Monthly_Worksheet.csv'} (${worksheetData.length} personnel).`,
+        });
+        createdRunId = created.id;
+        createdRunLabel = created.run_number || periodLabel;
+      }
 
       await auditRepository.logAction({
         userId: currentUser?.id || 'sys-admin',
@@ -798,12 +905,12 @@ export const PayrollView: React.FC = () => {
         userRole: (currentUser?.role as any) || 'ADMIN',
         module: 'Payroll',
         action: 'IMPORT_PAYROLL_WORKSHEET',
-        recordAffectedId: created.id,
-        recordAffectedTitle: `Imported Pay Run ${created.run_number}`,
+        recordAffectedId: createdRunId,
+        recordAffectedTitle: `Imported Pay Run ${createdRunLabel}`,
         severity: 'Info',
       });
 
-      showNotification(`Pay run ${created.run_number} draft successfully created from worksheet!`);
+      showNotification(`Pay run ${createdRunLabel} draft successfully created from worksheet!`);
       setActiveTab('runs');
       loadData();
     } catch (err: any) {
@@ -990,6 +1097,7 @@ export const PayrollView: React.FC = () => {
           {(
             [
               { key: 'runs', label: 'Pay Runs & Cycles', count: runs.length },
+              { key: 'payslips', label: payrollPerms.canManagePayroll ? 'Payslips' : 'My Payslips', count: payslips.length },
               { key: 'worksheet', label: 'CGCC Worksheet & Template' },
               { key: 'structures', label: 'Salary Structures', count: templates.length },
               { key: 'assignments', label: 'Staff Assignments', count: assignments.length },
@@ -1104,7 +1212,7 @@ export const PayrollView: React.FC = () => {
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
                               run.status === 'paid'
                                 ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                : run.status === 'approved'
+                                : run.status === 'approved' || (run.status as string) === 'processed'
                                 ? 'bg-blue-100 text-blue-800 border border-blue-200'
                                 : 'bg-amber-100 text-amber-800 border border-amber-200'
                             }`}
@@ -1232,6 +1340,140 @@ export const PayrollView: React.FC = () => {
                         </td>
                       </tr>
                     ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB CONTENT: PAYSLIPS (HR & SELF-SERVICE) */}
+      {activeTab === 'payslips' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                {payrollPerms.canManagePayroll ? 'Issued Employee Payslips' : 'My Personal Payslips'}
+              </h3>
+              <p className="text-xs text-slate-500">
+                Itemized monthly earnings, statutory PAYE &amp; pension deductions, overtime, and disbursement status.
+              </p>
+            </div>
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search staff or period..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400"
+              />
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                  <tr>
+                    <th className="py-3.5 px-4">Employee</th>
+                    <th className="py-3.5 px-4">Cycle / Period</th>
+                    <th className="py-3.5 px-4 text-right">Basic + Allow.</th>
+                    <th className="py-3.5 px-4 text-right">Overtime</th>
+                    <th className="py-3.5 px-4 text-right">Gross</th>
+                    <th className="py-3.5 px-4 text-right">Deductions</th>
+                    <th className="py-3.5 px-4 text-right">Net Pay</th>
+                    <th className="py-3.5 px-4 text-center">Status</th>
+                    <th className="py-3.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {payslips
+                    .filter((item) => {
+                      if (!searchQuery.trim()) return true;
+                      const q = searchQuery.toLowerCase();
+                      const empName = (item.employee?.full_name || item.employee?.name || '').toLowerCase();
+                      const staffCode = (item.employee?.staff_id || '').toLowerCase();
+                      const period = (item.payroll_run?.period_label || item.payroll_run?.run_number || '').toLowerCase();
+                      return empName.includes(q) || staffCode.includes(q) || period.includes(q);
+                    })
+                    .map((item) => {
+                      const empName =
+                        item.employee?.full_name ||
+                        item.employee?.name ||
+                        `${item.employee?.first_name || ''} ${item.employee?.last_name || ''}`.trim() ||
+                        item.employee_id;
+                      const runStatus = item.payroll_run?.status;
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4">
+                            <div className="font-bold text-slate-900">{empName}</div>
+                            {item.employee?.staff_id && (
+                              <div className="text-[10px] text-slate-400">{item.employee.staff_id}</div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-700">
+                            {item.payroll_run?.period_label || item.payroll_run?.run_number || `Run #${item.payroll_run_id}`}
+                          </td>
+                          <td className="py-3 px-4 text-right font-medium text-slate-700">
+                            {formatMoney(Number(item.basic_salary || 0) + Number(item.allowance_total || 0))}
+                          </td>
+                          <td className="py-3 px-4 text-right font-semibold text-[#174EA6]">
+                            {Number(item.overtime_amount || 0) > 0 ? `+${formatMoney(item.overtime_amount)}` : '—'}
+                          </td>
+                          <td className="py-3 px-4 text-right font-semibold text-slate-900">
+                            {formatMoney(Number(item.gross_salary || 0))}
+                          </td>
+                          <td className="py-3 px-4 text-right font-medium text-rose-600">
+                            -{formatMoney(Number(item.total_deduction ?? item.deduction_total ?? 0))}
+                          </td>
+                          <td className="py-3 px-4 text-right font-black text-emerald-700">
+                            {formatMoney(Number(item.net_salary ?? item.net_payable ?? 0))}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                item.payment_status === 'paid'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {item.payment_status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadPayslipCsv(item)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-[10px] font-bold cursor-pointer"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>CSV</span>
+                              </button>
+                              {payrollPerms.canMarkPayslipPaid &&
+                                item.payment_status !== 'paid' &&
+                                runStatus !== 'draft' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkPayslipPaid(item.id)}
+                                    className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white rounded-lg text-[10px] font-bold cursor-pointer"
+                                  >
+                                    Mark Paid
+                                  </button>
+                                )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  {payslips.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="py-10 text-center text-xs text-slate-400">
+                        No issued payslips found yet.
+                      </td>
+                    </tr>
                   )}
                 </tbody>
               </table>
@@ -1783,23 +2025,37 @@ export const PayrollView: React.FC = () => {
                           className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
                             loan.status === 'active'
                               ? 'bg-emerald-100 text-emerald-800'
-                              : loan.status === 'pending'
+                              : ['pending', 'pending_supervisor', 'pending_final'].includes(String(loan.status))
                               ? 'bg-amber-100 text-amber-800'
                               : 'bg-slate-100 text-slate-700'
                           }`}
                         >
-                          {loan.status}
+                          {String(loan.status).replace(/_/g, ' ')}
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right">
-                        {payrollPerms.canApproveLoan && loan.status === 'pending' && (
-                          <button
-                            onClick={() => handleApproveLoan(loan.id)}
-                            className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-lg text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
-                          >
-                            Approve
-                          </button>
-                        )}
+                        {payrollPerms.canApproveLoan &&
+                          ['pending', 'pending_supervisor', 'pending_final'].includes(String(loan.status)) &&
+                          String(loan.employee_id) !== String(currentUser?.employeeId || currentUser?.id || '') && (
+                            <div className="inline-flex items-center gap-1.5">
+                              {String(loan.status) === 'pending_supervisor' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleApproveLoan(loan.id, 'supervisor')}
+                                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                                >
+                                  Supervisor Approve
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleApproveLoan(loan.id, 'final')}
+                                className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-lg text-[11px] font-bold shadow-xs transition-colors cursor-pointer"
+                              >
+                                Final Approve
+                              </button>
+                            </div>
+                          )}
                       </td>
                     </tr>
                   ))}
