@@ -100,17 +100,20 @@ function attendanceRecordToSummary(
       String(e.id) === String(log.employeeId) ||
       (e.staffId && log.employeeStaffId && e.staffId === log.employeeStaffId)
   );
-  const rawClockIn = (log as AttendanceRecord & { clockInLocal?: string | null }).clockInLocal || log.clockInTime;
-  const rawClockOut = (log as AttendanceRecord & { clockOutLocal?: string | null }).clockOutLocal || log.clockOutTime;
-  const clockIn = rawClockIn ? formatClockTimeLocal(rawClockIn) : '—';
-  const clockOut = rawClockOut ? formatClockTimeLocal(rawClockOut) : '—';
+  const rawClockIn = log.clockInLocal || log.clockInTime;
+  const rawClockOut = log.clockOutLocal || log.clockOutTime;
+  const isLeave = log.status === 'On Leave' || log.verificationSource === 'Leave_Approval';
+  const clockIn = isLeave ? '—' : rawClockIn ? formatClockTimeLocal(rawClockIn) : '—';
+  const clockOut = isLeave ? '—' : rawClockOut ? formatClockTimeLocal(rawClockOut) : '—';
   const punchNoteMatch = log.notes?.match(/(\d+)\s+punch/i);
   const parsedPunches = punchNoteMatch ? Number(punchNoteMatch[1]) : null;
   const punchCount =
-    parsedPunches && parsedPunches > 0
+    isLeave
+      ? 0
+      : parsedPunches && parsedPunches > 0
       ? parsedPunches
-      : log.clockInTime
-      ? log.clockOutTime && log.clockOutTime !== log.clockInTime
+      : rawClockIn
+      ? rawClockOut && rawClockOut !== rawClockIn
         ? 2
         : 1
       : 0;
@@ -128,8 +131,10 @@ function attendanceRecordToSummary(
     firstPunchAt: clockIn !== '—' ? `${log.date}T${clockIn}` : '',
     lastPunchAt: clockOut !== '—' ? `${log.date}T${clockOut}` : '',
     punchCount,
-    punchDirections: { in: log.clockInTime ? 1 : 0, out: log.clockOutTime ? 1 : 0, unknown: 0 },
+    punchDirections: { in: !isLeave && rawClockIn ? 1 : 0, out: !isLeave && rawClockOut ? 1 : 0, unknown: 0 },
     punches: [],
+    status: log.status,
+    verificationSource: log.verificationSource || null,
   };
 }
 
@@ -151,6 +156,7 @@ export const AttendanceView: React.FC = () => {
   const [otDate, setOtDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [otHours, setOtHours] = useState(2);
   const [otRate, setOtRate] = useState(2500);
+  const [otCurrency, setOtCurrency] = useState('NGN');
   const [otNotes, setOtNotes] = useState('');
   const [otSaving, setOtSaving] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -1177,6 +1183,8 @@ export const AttendanceView: React.FC = () => {
                                   ? 'bg-amber-50 text-amber-800 border-amber-200'
                                   : statusMeta.badgeTone === 'rose'
                                   ? 'bg-rose-50 text-rose-800 border-rose-200'
+                                  : statusMeta.badgeTone === 'blue'
+                                  ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
                                   : 'bg-slate-100 text-slate-700 border-slate-200';
                               return (
                                 <span
@@ -1430,9 +1438,9 @@ export const AttendanceView: React.FC = () => {
             <div className="p-4 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  Entity &amp; Unit Work Hours Master Matrix
+                  Institutional Reference Schedules Matrix
                 </h3>
-                <p className="text-[11px] text-slate-600">Standard operating shifts, early shifts, and special schedules from Workbook Sheet 7</p>
+                <p className="text-[11px] text-slate-600">Standard operating shifts, early shifts, and special schedules from Workbook Sheet 7 (for custom shifts use Configured Work Shifts above)</p>
               </div>
               <span className="text-xs font-bold px-2.5 py-1 bg-[#0B1F3A] text-white border border-slate-700 rounded-lg">
                 5 Active Schedules
@@ -1749,11 +1757,12 @@ export const AttendanceView: React.FC = () => {
                       date: otDate,
                       hours: Number(otHours),
                       rate: Number(otRate),
+                      currency: otCurrency,
                       notes: otNotes.trim() || undefined,
                     });
                     setOvertimes((prev) => [created, ...prev]);
                     setOtNotes('');
-                    showToast(`Logged ${created.hours}h overtime (₦${created.amount.toLocaleString()}).`);
+                    showToast(`Logged ${created.hours}h overtime (${created.currency || otCurrency} ${created.amount.toLocaleString()}).`);
                   } catch (err: any) {
                     showToast(err?.message || 'Unable to log overtime.');
                   } finally {
@@ -1801,20 +1810,33 @@ export const AttendanceView: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Rate (₦/hr) *</label>
-                  <input
-                    type="number"
-                    step="1"
-                    min="0"
-                    required
-                    value={otRate}
-                    onChange={(e) => setOtRate(Number(e.target.value))}
-                    className="w-full p-2 rounded-lg border border-slate-300 bg-white"
-                  />
+                  <label className="block font-semibold text-slate-700 mb-1">Rate ({otCurrency}/hr) *</label>
+                  <div className="flex gap-1">
+                    <select
+                      aria-label="Overtime Currency"
+                      value={otCurrency}
+                      onChange={(e) => setOtCurrency(e.target.value)}
+                      className="p-2 rounded-lg border border-slate-300 bg-white font-semibold"
+                    >
+                      <option value="NGN">NGN</option>
+                      <option value="USD">USD</option>
+                      <option value="GBP">GBP</option>
+                      <option value="EUR">EUR</option>
+                    </select>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={otRate}
+                      onChange={(e) => setOtRate(Number(e.target.value))}
+                      className="w-full p-2 rounded-lg border border-slate-300 bg-white"
+                    />
+                  </div>
                 </div>
                 <div>
                   <div className="text-[11px] font-bold text-slate-600 mb-1">
-                    Total: ₦{(Number(otHours || 0) * Number(otRate || 0)).toLocaleString()}
+                    Total: {otCurrency} {(Number(otHours || 0) * Number(otRate || 0)).toLocaleString()}
                   </div>
                   <button
                     type="submit"

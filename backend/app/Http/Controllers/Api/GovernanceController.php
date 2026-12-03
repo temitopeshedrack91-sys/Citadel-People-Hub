@@ -110,7 +110,7 @@ class GovernanceController extends Controller
         }
 
         $record = DB::transaction(function () use ($request, $user, $employee, $data, $isHr): ProfileChangeRequest {
-            $status = $isHr ? 'APPROVED' : 'PENDING_HR_APPROVAL';
+            $status = ($isHr && ! $isSelf) ? 'APPROVED' : 'PENDING_HR_APPROVAL';
             $record = ProfileChangeRequest::create([
                 'employee_id' => $employee->id,
                 'employee_staff_id' => $employee->staff_id,

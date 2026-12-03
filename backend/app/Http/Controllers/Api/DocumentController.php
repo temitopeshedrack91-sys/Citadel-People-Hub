@@ -340,17 +340,29 @@ class DocumentController extends Controller
         return Storage::disk(config('filesystems.default'))->download($document->storage_path, $document->file_name);
     }
 
+    private function isUnlinkedSystemAdmin(\App\Models\User $user): bool
+    {
+        return RoleAuthorization::isSystemAdmin($user)
+            && $user->entity_id === null
+            && $user->department_id === null
+            && $user->staff_id === null;
+    }
+
     private function canAccess(Request $request, HubDocument $document): bool
     {
         $user = $request->user();
+        $normalizedEntityScope = strtolower(trim((string) ($document->entity_scope ?? '')));
+        $isOrgWideEntityScope = $normalizedEntityScope === ''
+            || $normalizedEntityScope === 'all citadel entities'
+            || $normalizedEntityScope === 'all entities'
+            || $normalizedEntityScope === 'all';
+        $hasDeptScope = trim((string) ($document->department_scope ?? '')) !== '';
+
         if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $isUnlinkedSystemAdmin = RoleAuthorization::isSystemAdmin($user)
-                && $user->entity_id === null
-                && $user->department_id === null
-                && $user->staff_id === null;
-            if ($isUnlinkedSystemAdmin && ($document->employee_id !== null || $document->entity_scope !== null || $document->department_scope !== null)) {
+            if ($this->isUnlinkedSystemAdmin($user) && ($document->employee_id !== null || ! $isOrgWideEntityScope || $hasDeptScope)) {
                 return false;
             }
+
             return true;
         }
         // Individual employee compliance documents must strictly follow employee-document ownership/scoping
@@ -365,17 +377,12 @@ class DocumentController extends Controller
         if ($document->is_sensitive || in_array($document->access_level, ['Restricted_PCCM_Only', 'PCCM_Only'], true)) {
             return false;
         }
-        $normalizedScope = strtolower(trim((string) ($document->entity_scope ?? '')));
-        $isOrgWide = $normalizedScope === ''
-            || $normalizedScope === 'all citadel entities'
-            || $normalizedScope === 'all entities'
-            || $normalizedScope === 'all';
-        if (! $isOrgWide) {
+        if (! $isOrgWideEntityScope) {
             $userEntityName = strtolower(trim((string) ($user->entity?->name ?? '')));
             $userEntityShort = strtolower(trim((string) ($user->entity?->short_code ?? '')));
             $matchesEntity = Entity::sameEntity($user->entity_id, (string) $document->entity_scope)
-                || ($userEntityName !== '' && $userEntityName === $normalizedScope)
-                || ($userEntityShort !== '' && $userEntityShort === $normalizedScope);
+                || ($userEntityName !== '' && $userEntityName === $normalizedEntityScope)
+                || ($userEntityShort !== '' && $userEntityShort === $normalizedEntityScope);
 
             if (! $matchesEntity) {
                 return false;
@@ -397,7 +404,7 @@ class DocumentController extends Controller
     {
         $user = $request->user();
         if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            return true;
+            return ! $this->isUnlinkedSystemAdmin($user);
         }
 
         $rawRole = strtoupper(trim((string) $user->role));
@@ -432,7 +439,7 @@ class DocumentController extends Controller
     {
         $user = $request->user();
         if (RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            return true;
+            return ! $this->isUnlinkedSystemAdmin($user);
         }
 
         $rawRole = strtoupper(trim((string) $user->role));

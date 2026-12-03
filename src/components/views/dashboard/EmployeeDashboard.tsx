@@ -408,12 +408,20 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     if (!comment) return;
     setSavingAppraisalId(rev.id);
     try {
-      await performanceRepository.evaluateReview(rev.id, {
-        ratings: rev.ratings || [],
-        employeeComments: comment,
-        reviewerComments: rev.reviewerComments || undefined,
-        version: rev.version,
-      });
+      await (
+        performanceRepository.submitSelfReflection
+          ? performanceRepository.submitSelfReflection(rev.id, {
+              employeeComments: comment,
+              submit: true,
+              version: rev.version,
+            })
+          : performanceRepository.evaluateReview(rev.id, {
+              ratings: rev.ratings || [],
+              employeeComments: comment,
+              reviewerComments: rev.reviewerComments || undefined,
+              version: rev.version,
+            })
+      );
       setSelfAppraisalComments((prev) => ({ ...prev, [rev.id]: '' }));
       setActionToast('Self-appraisal reflection submitted to your reviewer.');
       setTimeout(() => setActionToast(null), 4000);

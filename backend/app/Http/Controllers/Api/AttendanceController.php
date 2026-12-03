@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
+use App\Models\Holiday;
 use App\Models\HrmSetting;
 use App\Models\LeaveRequest;
 use App\Services\RealtimeEventService;
@@ -216,11 +217,13 @@ class AttendanceController extends Controller
                         $lockedEmployeeIds[$matchedEmployeeId] = true;
                     }
                     $identity = 'staff:'.trim($match['employee']->staff_id).'|'.$timestamp;
-                    $touchedEmployeeDates[$match['employee']->id.'|'.$punchDate] = [
-                        'employee' => $match['employee'],
-                        'date' => $punchDate,
-                        'deviceId' => $deviceId,
-                    ];
+                    if (! in_array((string) $match['employee']->status, ['Inactive', 'Resigned', 'Terminated', 'Offboarded', 'Suspended', 'Retired'], true)) {
+                        $touchedEmployeeDates[$match['employee']->id.'|'.$punchDate] = [
+                            'employee' => $match['employee'],
+                            'date' => $punchDate,
+                            'deviceId' => $deviceId,
+                        ];
+                    }
                 } else {
                     $identity = 'device:'.$deviceId.'|'.$timestamp;
                     $this->recordUnmatchedDevice($unmatchedByDevice, $deviceId, $timestamp, $punch['sourceLine'] ?? null, $match['candidateStaffIds']);
@@ -259,6 +262,23 @@ class AttendanceController extends Controller
                 /** @var Employee $emp */
                 $emp = $entry['employee'];
                 $punchDate = $entry['date'];
+
+                $hasLeaveCoverage = LeaveRequest::query()
+                    ->where('employee_id', $emp->id)
+                    ->where('status', 'Approved')
+                    ->whereDate('start_date', '<=', $punchDate)
+                    ->whereDate('end_date', '>=', $punchDate)
+                    ->exists()
+                    || AttendanceRecord::query()
+                        ->where('employee_id', $emp->id)
+                        ->whereDate('date', $punchDate)
+                        ->where('status', 'On Leave')
+                        ->exists();
+
+                if ($hasLeaveCoverage) {
+                    continue;
+                }
+
                 $agg = DB::table('biometric_attendance_punches')
                     ->where('employee_id', $emp->id)
                     ->where('punch_date', $punchDate)
@@ -462,6 +482,7 @@ class AttendanceController extends Controller
 
         $onLeaveRecordIds = $rows->where('status', 'On Leave')->pluck('employee_id')->map(fn ($id) => (int) $id)->all();
         $allOnLeaveIds = array_values(array_unique(array_merge($onLeaveEmployeeIds, $onLeaveRecordIds)));
+        $isApprovedHoliday = Holiday::isApprovedHoliday($todayStr);
 
         $attendedOrLeaveIds = array_values(array_unique(array_merge(
             $rows->pluck('employee_id')->map(fn ($id) => (int) $id)->all(),
@@ -475,7 +496,8 @@ class AttendanceController extends Controller
             'present' => $rows->whereIn('status', ['Present', 'Late'])->count(),
             'late' => $rows->where('status', 'Late')->count(),
             'onLeave' => count($allOnLeaveIds),
-            'absent' => max(0, $expectedWorkingCount),
+            'absent' => $isApprovedHoliday ? 0 : max(0, $expectedWorkingCount),
+            'isHoliday' => $isApprovedHoliday,
         ]);
     }
 

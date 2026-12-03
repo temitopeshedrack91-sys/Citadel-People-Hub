@@ -242,6 +242,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/performance/reviews', [PerformanceController::class, 'reviews']);
         Route::get('/performance/reviews/{performanceReview}', [PerformanceController::class, 'showReview']);
         Route::post('/performance/reviews', [PerformanceController::class, 'storeReview'])->middleware('throttle:mutations');
+        Route::post('/performance/reviews/{performanceReview}/self-reflection', [PerformanceController::class, 'submitSelfReflection'])->middleware('throttle:mutations');
         Route::post('/performance/reviews/{performanceReview}/evaluate', [PerformanceController::class, 'evaluateReview'])->middleware('throttle:mutations');
         Route::post('/performance/reviews/{performanceReview}/approve', [PerformanceController::class, 'approveReview'])->middleware('throttle:mutations');
 

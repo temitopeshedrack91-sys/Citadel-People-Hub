@@ -29,9 +29,11 @@ export interface AttendanceRecord {
   date: string;
   clockInTime?: string;
   clockOutTime?: string;
+  clockInLocal?: string | null;
+  clockOutLocal?: string | null;
   durationHours?: number;
   status: AttendanceStatus;
-  verificationSource: VerificationSource;
+  verificationSource: VerificationSource | 'Leave_Approval';
   deviceId?: string;
   notes?: string;
 }
@@ -83,6 +85,7 @@ export interface OvertimeRecord {
   hours: number;
   rate: number;
   amount: number;
+  currency?: string;
   status: 'pending' | 'approved' | 'rejected';
   notes?: string | null;
   approvedByName?: string | null;

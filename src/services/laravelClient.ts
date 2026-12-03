@@ -53,7 +53,9 @@ export const isLaravelApiConfigured = (): boolean => Boolean(getLaravelApiBaseUr
 
 export function inferRealtimeTablesFromPath(path: string): string[] {
   if (path.startsWith('/employees')) return ['employees'];
-  if (path.startsWith('/leave-categories')) return ['leave_categories', 'leave_balances'];
+  if (path.startsWith('/leave-categories') || path.startsWith('/leave/categories')) {
+    return ['leave_categories', 'leave_balances'];
+  }
   if (path.startsWith('/leave')) return ['leave_requests', 'leave_balances'];
   if (path.startsWith('/entities')) return ['entities'];
   if (path.startsWith('/departments')) return ['departments'];

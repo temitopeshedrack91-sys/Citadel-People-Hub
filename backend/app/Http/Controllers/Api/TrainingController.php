@@ -266,7 +266,7 @@ class TrainingController extends Controller
 
             $employee = Employee::query()->findOrFail($data['employeeId']);
             abort_if(
-                in_array($employee->status, ['Inactive', 'Resigned', 'Terminated', 'Offboarded'], true),
+                in_array($employee->status, ['Inactive', 'Resigned', 'Terminated', 'Offboarded', 'Suspended', 'Retired'], true),
                 422,
                 'Inactive or separated employees cannot be enrolled in training sessions.'
             );

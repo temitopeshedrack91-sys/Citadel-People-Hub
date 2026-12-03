@@ -464,7 +464,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
       };
       const replaced = await documentRepository.replaceEmployeeDocument(employee!.id, doc.id, payload, file);
       await handleAuditLog('Replaced Employee Document', replaced, doc.fileName);
-      setEmployeeDocs((prev) => prev.map((d) => (d.id === replaced.id ? replaced : d)));
+      setEmployeeDocs((prev) => prev.map((d) => (String(d.id) === String(doc.id) ? replaced : d)));
       setStatusMessage(`"${replaced.title}" replaced successfully.`);
       clearStatus();
     } catch (error: any) {
@@ -1978,7 +1978,8 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                       {latestScored?.ratings && latestScored.ratings.length > 0 ? (
                         latestScored.ratings.map((rating, idx) => {
                           const rVal = Number(rating.rating ?? 0);
-                          const pct = rVal > 0 ? Math.min(100, Math.round((rVal / 5) * 100)) : 0;
+                          const maxVal = Number(rating.maxRating ?? 5) || 5;
+                          const pct = rVal > 0 ? Math.min(100, Math.round((rVal / maxVal) * 100)) : 0;
                           return (
                             <div key={idx} className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 space-y-2">
                               <div className="flex justify-between gap-2 text-xs">
@@ -1986,7 +1987,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                                   {idx + 1}. {rating.kpiTitle} ({Number(rating.weight ?? 0)}%)
                                 </span>
                                 <span className="font-mono font-bold text-[#174EA6] shrink-0">
-                                  {rVal > 0 ? `${rVal.toFixed(1)} / 5.0` : 'Pending'}
+                                  {rVal > 0 ? `${rVal.toFixed(1)} / ${maxVal.toFixed(1)}` : 'Pending'}
                                 </span>
                               </div>
                               <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">

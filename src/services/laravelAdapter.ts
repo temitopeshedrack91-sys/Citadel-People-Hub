@@ -240,6 +240,7 @@ export class LaravelLeaveRepository implements ILeaveRepository {
   createCategory(payload: {
     name: string;
     code?: string;
+    isPaid?: boolean;
     annualQuota: number;
     encashable: boolean;
     carryForwardLimit: number;
@@ -256,6 +257,7 @@ export class LaravelLeaveRepository implements ILeaveRepository {
     payload: Partial<{
       name: string;
       code: string;
+      isPaid: boolean;
       annualQuota: number;
       encashable: boolean;
       carryForwardLimit: number;
@@ -292,6 +294,25 @@ export class LaravelLeaveRepository implements ILeaveRepository {
     return requestLaravelData('/leave-requests', {
       method: 'POST',
       body: JSON.stringify(request),
+    });
+  }
+
+  resubmitRequest(
+    requestId: string,
+    payload: {
+      leaveType?: string;
+      startDate?: string;
+      endDate?: string;
+      totalDays?: number;
+      reason?: string;
+      relievingStaffId?: string | null;
+      relievingStaffName?: string | null;
+      handoverColleague?: string | null;
+    }
+  ): Promise<LeaveRequest> {
+    return requestLaravelData(`/leave-requests/${encodeURIComponent(requestId)}/resubmit`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     });
   }
 
@@ -1443,6 +1464,20 @@ export class LaravelPerformanceRepository implements IPerformanceRepository {
     });
   }
 
+  async submitSelfReflection(
+    id: number,
+    data: {
+      employeeComments: string;
+      submit?: boolean;
+      version?: number;
+    }
+  ): Promise<PerformanceReview> {
+    return requestLaravelData(`/performance/reviews/${id}/self-reflection`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
   async approveReview(id: number, version?: number): Promise<PerformanceReview> {
     return requestLaravelData(
       `/performance/reviews/${id}/approve`,
@@ -1540,15 +1575,35 @@ export class LaravelRecruitmentPipelineRepository implements IRecruitmentPipelin
 }
 
 export class LaravelTrainingRepository implements ITrainingRepository {
+  private normalizeCourse(c: any): TrainingCourse {
+    return {
+      ...c,
+      trainerProvider: c.trainerProvider ?? c.trainer_provider ?? null,
+      durationHours: Number(c.durationHours ?? c.duration_hours ?? 0),
+      isActive: c.isActive !== undefined ? Boolean(c.isActive) : c.is_active !== undefined ? Boolean(c.is_active) : true,
+      sessionsCount: Number(c.sessionsCount ?? c.sessions_count ?? 0),
+    };
+  }
+
   async getCourses(activeOnly: boolean = true): Promise<TrainingCourse[]> {
-    return requestLaravelData(`/training/courses?activeOnly=${activeOnly}`);
+    const rows = await requestLaravelData<any[]>(`/training/courses?activeOnly=${activeOnly}`);
+    return (Array.isArray(rows) ? rows : []).map((c) => this.normalizeCourse(c));
   }
 
   async createCourse(data: Partial<TrainingCourse>): Promise<TrainingCourse> {
-    return requestLaravelData('/training/courses', {
+    const created = await requestLaravelData<any>('/training/courses', {
       method: 'POST',
       body: JSON.stringify(data),
     });
+    return this.normalizeCourse(created);
+  }
+
+  async updateCourse(id: number, data: Partial<TrainingCourse>): Promise<TrainingCourse> {
+    const updated = await requestLaravelData<any>(`/training/courses/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+    return this.normalizeCourse(updated);
   }
 
   async getSessions(filter?: { courseId?: number; status?: string }): Promise<TrainingSession[]> {
@@ -1562,6 +1617,19 @@ export class LaravelTrainingRepository implements ITrainingRepository {
     return requestLaravelData('/training/sessions', {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  }
+
+  async updateSession(id: number, data: Partial<TrainingSession>): Promise<TrainingSession> {
+    return requestLaravelData(`/training/sessions/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async deleteSession(id: number): Promise<void> {
+    await requestLaravel(`/training/sessions/${id}`, {
+      method: 'DELETE',
     });
   }
 
@@ -1771,7 +1839,7 @@ export class LaravelOvertimeRepository implements IOvertimeRepository {
     return requestLaravelData<OvertimeRecord[]>(`/overtimes${params.size ? `?${params}` : ''}`);
   }
 
-  create(payload: { employeeId: string; date: string; hours: number; rate: number; notes?: string; status?: string }): Promise<OvertimeRecord> {
+  create(payload: { employeeId: string; date: string; hours: number; rate: number; currency?: string; notes?: string; status?: string }): Promise<OvertimeRecord> {
     return requestLaravelData('/overtimes', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -1791,9 +1859,10 @@ export class LaravelOvertimeRepository implements IOvertimeRepository {
 }
 
 export class LaravelHolidayRepository implements IHolidayRepository {
-  async getAll(filter?: { year?: number; region?: string; approvedOnly?: boolean }): Promise<HolidayRecord[]> {
+  async getAll(filter?: { year?: number; month?: number; region?: string; approvedOnly?: boolean }): Promise<HolidayRecord[]> {
     const params = new URLSearchParams();
     if (filter?.year) params.set('year', String(filter.year));
+    if (filter?.month) params.set('month', String(filter.month));
     if (filter?.region) params.set('region', filter.region);
     if (filter?.approvedOnly !== undefined) params.set('approvedOnly', filter.approvedOnly ? '1' : '0');
     return requestLaravelData<HolidayRecord[]>(`/holidays${params.size ? `?${params}` : ''}`);

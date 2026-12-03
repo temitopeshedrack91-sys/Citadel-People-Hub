@@ -24,7 +24,7 @@ import { DOCUMENT_FILTER_OPTIONS, matchesDocumentCategoryFilter } from '../../ut
 
 export const DocumentsView: React.FC = () => {
   const { currentUser, currentRole, permissions, isAuthenticated } = useAuth();
-  const { entities, loading: entitiesLoading, reload: reloadCatalog } = useOrganizationCatalog();
+  const { entities, departments, loading: entitiesLoading, reload: reloadCatalog } = useOrganizationCatalog();
   const [documents, setDocuments] = useState<HubDocument[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -38,6 +38,7 @@ export const DocumentsView: React.FC = () => {
   const [docDescription, setDocDescription] = useState('');
   const [docAccessLevel, setDocAccessLevel] = useState<'Public' | 'Departmental' | 'PCCM_Only'>('Public');
   const [docEntityScope, setDocEntityScope] = useState('All Citadel Entities');
+  const [docDepartmentScope, setDocDepartmentScope] = useState('');
   const [selectedFileName, setSelectedFileName] = useState('');
   const [selectedFileSize, setSelectedFileSize] = useState('1.2 MB');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -100,6 +101,7 @@ export const DocumentsView: React.FC = () => {
         description: docDescription || `Official ${docCategory} published for ${docEntityScope}`,
         accessLevel: docAccessLevel,
         entityScope: docEntityScope,
+        departmentScope: docAccessLevel === 'Departmental' ? (docDepartmentScope.trim() || currentUser.departmentName || undefined) : undefined,
         version: 'v1.0',
         fileSize: selectedFileSize,
         fileName: selectedFileName || `${docTitle.replace(/\s+/g, '_')}.pdf`,
@@ -125,6 +127,7 @@ export const DocumentsView: React.FC = () => {
       setIsUploadModalOpen(false);
       setDocTitle('');
       setDocDescription('');
+      setDocDepartmentScope('');
       setSelectedFileName('');
       setSelectedFile(null);
     } finally {
@@ -413,6 +416,29 @@ Timestamp:     ${new Date().toLocaleString()}
                   ))}
                 </select>
               </div>
+
+              {docAccessLevel === 'Departmental' && (
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Department Scope *</label>
+                  <select
+                    required
+                    value={docDepartmentScope}
+                    onChange={(e) => setDocDepartmentScope(e.target.value)}
+                    className="w-full p-2.5 rounded-xl border border-slate-300 bg-white focus:outline-none focus:border-[#174EA6]"
+                  >
+                    <option value="">Select target department...</option>
+                    {departments.map((dept) => (
+                      <option key={dept.id} value={dept.name}>
+                        {dept.name}
+                      </option>
+                    ))}
+                    {currentUser.departmentName &&
+                      !departments.some((d) => d.name === currentUser.departmentName) && (
+                        <option value={currentUser.departmentName}>{currentUser.departmentName}</option>
+                      )}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="block text-slate-700 font-semibold mb-1">Description</label>

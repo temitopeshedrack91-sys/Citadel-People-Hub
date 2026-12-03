@@ -38,34 +38,62 @@ class HolidayController extends Controller
         }
 
         if (! empty($filters['region'])) {
-            $query->where('region', $filters['region']);
-        }
-
-        if (! empty($filters['year'])) {
-            $year = (int) $filters['year'];
-            $query->where(function ($sub) use ($year) {
-                $sub->whereYear('from_date', $year)
-                    ->orWhereYear('to_date', $year)
-                    ->orWhere('recurring', true);
+            $region = strtolower(trim($filters['region']));
+            $query->where(function ($sub) use ($region) {
+                $sub->whereNull('region')
+                    ->orWhereRaw('LOWER(region) = ?', [$region])
+                    ->orWhereRaw("LOWER(region) = 'all'");
             });
         }
 
-        if (! empty($filters['month'])) {
-            $month = (int) $filters['month'];
-            $query->where(function ($sub) use ($month) {
-                $sub->whereMonth('from_date', $month)
-                    ->orWhereMonth('to_date', $month)
-                    ->orWhere(function ($span) use ($month) {
-                        $span->whereMonth('from_date', '<', $month)
-                            ->whereMonth('to_date', '>', $month);
-                    });
-            });
-        }
+        $targetYear = isset($filters['year']) ? (int) $filters['year'] : null;
+        $targetMonth = isset($filters['month']) ? (int) $filters['month'] : null;
 
-        $holidays = $query->orderBy('from_date')->orderBy('id')->limit(300)->get();
+        $holidays = $query->orderBy('from_date')->orderBy('id')->limit(300)->get()->filter(function (Holiday $holiday) use ($targetYear, $targetMonth): bool {
+            if ($targetYear === null && $targetMonth === null) {
+                return true;
+            }
+
+            if ($targetYear !== null && $targetMonth !== null) {
+                $monthStart = Carbon::createFromDate($targetYear, $targetMonth, 1)->format('Y-m-d');
+                $monthEnd = Carbon::createFromDate($targetYear, $targetMonth, 1)->endOfMonth()->format('Y-m-d');
+                $yearsToCheck = $holiday->recurring ? [$targetYear - 1, $targetYear] : [(int) $holiday->from_date->year];
+                foreach ($yearsToCheck as $yr) {
+                    [$projFrom, $projTo] = $holiday->projectedBoundsForYear((int) $yr);
+                    if ($projFrom <= $monthEnd && $projTo >= $monthStart) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            if ($targetYear !== null) {
+                if ($holiday->recurring) {
+                    return true;
+                }
+                $yearStart = sprintf('%04d-01-01', $targetYear);
+                $yearEnd = sprintf('%04d-12-31', $targetYear);
+
+                return $holiday->from_date->format('Y-m-d') <= $yearEnd && $holiday->to_date->format('Y-m-d') >= $yearStart;
+            }
+
+            $probeYear = (int) $holiday->from_date->year;
+            $probeYears = $holiday->recurring ? [$probeYear - 1, $probeYear] : range((int) $holiday->from_date->year, (int) $holiday->to_date->year);
+            foreach ($probeYears as $yr) {
+                $monthStart = Carbon::createFromDate((int) $yr, $targetMonth, 1)->format('Y-m-d');
+                $monthEnd = Carbon::createFromDate((int) $yr, $targetMonth, 1)->endOfMonth()->format('Y-m-d');
+                [$projFrom, $projTo] = $holiday->projectedBoundsForYear((int) $yr);
+                if ($projFrom <= $monthEnd && $projTo >= $monthStart) {
+                    return true;
+                }
+            }
+
+            return false;
+        })->values();
 
         return response()->json([
-            'data' => $holidays->map(fn (Holiday $h) => $this->present($h)),
+            'data' => $holidays->map(fn (Holiday $h) => $this->present($h, $targetYear)),
         ]);
     }
 
@@ -210,6 +238,8 @@ class HolidayController extends Controller
 
     public function myHoliday(Request $request, int $year, int $month): JsonResponse
     {
+        $role = RoleAuthorization::canonical($request->user()->role);
+        abort_if($role === null || $role === 'VIEWER', 403, 'You are not authorized to access the holiday calendar.');
         abort_if($year < 2000 || $year > 2100 || $month < 1 || $month > 12, 422, 'Invalid year or month.');
 
         $daysInMonth = Carbon::createFromDate($year, $month, 1)->daysInMonth;
@@ -217,19 +247,20 @@ class HolidayController extends Controller
 
         $days = [];
         for ($day = 1; $day <= $daysInMonth; $day++) {
-            $date = Carbon::createFromDate($year, $month, $day)->startOfDay();
-            $matched = $approvedHolidays->first(function (Holiday $h) use ($date, $year) {
-                $from = $h->from_date->copy()->startOfDay();
-                $to = $h->to_date->copy()->startOfDay();
-                if ($h->recurring) {
-                    $from = Carbon::createFromDate($year, $from->month, min($from->day, Carbon::createFromDate($year, $from->month, 1)->daysInMonth))->startOfDay();
-                    $to = Carbon::createFromDate($year, $to->month, min($to->day, Carbon::createFromDate($year, $to->month, 1)->daysInMonth))->startOfDay();
+            $dateStr = Carbon::createFromDate($year, $month, $day)->format('Y-m-d');
+            $matched = $approvedHolidays->first(function (Holiday $h) use ($dateStr, $year) {
+                $yearsToCheck = $h->recurring ? [$year - 1, $year] : [(int) $h->from_date->year];
+                foreach ($yearsToCheck as $yr) {
+                    [$projFrom, $projTo] = $h->projectedBoundsForYear((int) $yr);
+                    if ($dateStr >= $projFrom && $dateStr <= $projTo) {
+                        return true;
+                    }
                 }
 
-                return $date->betweenIncluded($from, $to);
+                return false;
             });
 
-            $days[$day] = $matched ? $this->present($matched) : null;
+            $days[$day] = $matched ? $this->present($matched, $year) : null;
         }
 
         return response()->json([
@@ -254,15 +285,21 @@ class HolidayController extends Controller
         return $input;
     }
 
-    private function present(Holiday $h): array
+    private function present(Holiday $h, ?int $targetYear = null): array
     {
+        [$fromDate, $toDate] = ($targetYear !== null && $h->recurring)
+            ? $h->projectedBoundsForYear($targetYear)
+            : [$h->from_date?->format('Y-m-d'), $h->to_date?->format('Y-m-d')];
+
         return [
             'id' => (string) $h->id,
             'userId' => $h->user_id ? (string) $h->user_id : null,
             'createdBy' => $h->user?->name ?? 'HR Admin',
             'title' => $h->title ?: ($h->note ?: 'Public Holiday'),
-            'fromDate' => $h->from_date?->format('Y-m-d'),
-            'toDate' => $h->to_date?->format('Y-m-d'),
+            'fromDate' => $fromDate,
+            'toDate' => $toDate,
+            'originalFromDate' => $h->from_date?->format('Y-m-d'),
+            'originalToDate' => $h->to_date?->format('Y-m-d'),
             'note' => $h->note ?? '',
             'recurring' => (bool) $h->recurring,
             'region' => $h->region ?? 'All Entities',

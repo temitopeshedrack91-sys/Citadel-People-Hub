@@ -115,12 +115,14 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   const [ltEditingId, setLtEditingId] = useState<string | number | null>(null);
   const [ltName, setLtName] = useState('');
   const [ltAnnualQuota, setLtAnnualQuota] = useState(15);
+  const [ltIsPaid, setLtIsPaid] = useState(true);
   const [ltEncashable, setLtEncashable] = useState(true);
   const [ltCarryForward, setLtCarryForward] = useState(5);
   const [ltError, setLtError] = useState<string | null>(null);
   const [ltSaving, setLtSaving] = useState(false);
 
-  // Form state
+  // Form & amendment state
+  const [editingCorrectionId, setEditingCorrectionId] = useState<string | null>(null);
   const defaultLeaveDates = useMemo(() => getDefaultLeaveDateRange(), []);
   const [leaveType, setLeaveType] = useState<LeaveType>('Annual Leave');
   const [startDate, setStartDate] = useState(() => defaultLeaveDates.startDate);
@@ -626,6 +628,43 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
     }
   };
 
+  const handleRequestCorrection = async (req: LeaveRequest) => {
+    setActionError(null);
+    setProcessingId(req.id);
+    try {
+      const customNote = (reviewComments[req.id] || '').trim();
+      const comment =
+        customNote || `Returned for correction at ${formatStageLabel(req.approvalStage)} by ${currentUser.name}.`;
+
+      await leaveRepository.updateStatus(
+        req.id,
+        'Requires Correction',
+        currentUser.name,
+        comment
+      );
+      await auditRepository.logAction({
+        userId: currentUser.id,
+        userName: currentUser.name,
+        userRole: currentRole,
+        module: 'Leave Management',
+        action: 'Requested Correction on Leave Request',
+        recordAffectedId: req.id,
+        recordAffectedTitle: `${req.leaveType} for ${req.employeeName}`,
+        previousValue: req.status,
+        newValue: 'Requires Correction',
+        severity: 'Info',
+      });
+
+      setReviewComments((prev) => ({ ...prev, [req.id]: '' }));
+      await loadData();
+      showToast(`Leave request for ${req.employeeName} returned for correction.`);
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to request correction.');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
   const handleCancel = async (req: LeaveRequest) => {
     setActionError(null);
     setProcessingId(req.id);
@@ -654,6 +693,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
       if (ltEditingId !== null && leaveRepository.updateCategory) {
         await leaveRepository.updateCategory(ltEditingId, {
           name: ltName.trim(),
+          isPaid: ltIsPaid,
           annualQuota: Number(ltAnnualQuota),
           encashable: ltEncashable,
           carryForwardLimit: Number(ltCarryForward),
@@ -662,6 +702,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
       } else if (leaveRepository.createCategory) {
         await leaveRepository.createCategory({
           name: ltName.trim(),
+          isPaid: ltIsPaid,
           annualQuota: Number(ltAnnualQuota),
           encashable: ltEncashable,
           carryForwardLimit: Number(ltCarryForward),
@@ -671,6 +712,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
       setLtEditingId(null);
       setLtName('');
       setLtAnnualQuota(15);
+      setLtIsPaid(true);
       setLtEncashable(true);
       setLtCarryForward(5);
       await loadData();
@@ -872,6 +914,15 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                   <span>Decline</span>
                 </button>
                 <button
+                  onClick={() => handleRequestCorrection(req)}
+                  disabled={isProcessing}
+                  data-testid="leave-correction-btn"
+                  className="px-3.5 py-2 rounded-lg bg-[#FAF5EB] hover:bg-[#F3E8D0] text-[#926812] border border-[#E9D59A] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 text-[#B88A24]" />
+                  <span>Request Correction</span>
+                </button>
+                <button
                   onClick={() => handleApprove(req)}
                   disabled={isProcessing}
                   data-testid="leave-approve-btn"
@@ -881,6 +932,27 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                   <span>{stageLabel}</span>
                 </button>
               </>
+            )}
+
+            {isRequester && req.status === 'Requires Correction' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingCorrectionId(String(req.id));
+                  setLeaveType((req.leaveType || 'Annual Leave') as LeaveType);
+                  setStartDate(req.startDate);
+                  setEndDate(req.endDate);
+                  setReason((req.reason || '').replace(/\s*\[Attachment:[^\]]*\]\s*$/, '').trim());
+                  setHandoverColleague(req.handoverColleague || req.relievingStaffName || '');
+                  setSubmitError(null);
+                  setShowApplyModal(true);
+                }}
+                data-testid="leave-resubmit-btn"
+                className="px-3.5 py-2 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <CalendarDays className="w-3.5 h-3.5" />
+                <span>Amend &amp; Resubmit</span>
+              </button>
             )}
 
             {isRequester && isPending && (
@@ -1095,7 +1167,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
               <div className="col-span-2">
                 <dt className="text-slate-500 font-medium">Total Duration</dt>
                 <dd className="font-bold text-[#174EA6] tabular-nums mt-0.5">
-                  {req.totalDays || req.daysRequested} Working Days
+                  {req.totalDays || req.daysRequested} Calendar Days
                 </dd>
               </div>
             </dl>
@@ -1397,6 +1469,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                 type="button"
                 aria-label="Close leave modal"
                 onClick={() => {
+                  setEditingCorrectionId(null);
                   setShowApplyModal(false);
                   onCloseApplyModal?.();
                 }}
@@ -1406,7 +1479,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
               </button>
               <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
                 <CalendarDays className="w-4 h-4 text-white" />
-                <span>Submit Leave Application</span>
+                <span>{editingCorrectionId ? 'Amend & Resubmit Leave Application' : 'Submit Leave Application'}</span>
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
                 Staff: {currentUser.name} ({currentUser.staffId}) · {currentUser.departmentName}

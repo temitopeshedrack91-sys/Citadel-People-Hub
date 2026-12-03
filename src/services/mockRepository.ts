@@ -2326,6 +2326,28 @@ export class MockPerformanceRepository implements IPerformanceRepository {
     rev.status = 'EVALUATED';
     rev.version = (rev.version ?? 1) + 1;
     saveStorage('performance_reviews', this.reviews);
+    return rev;
+  }
+
+  async submitSelfReflection(
+    id: number,
+    data: { employeeComments: string; submit?: boolean; version?: number }
+  ): Promise<PerformanceReview> {
+    await sleep();
+    this.refreshReviews();
+    const rev = this.reviews.find((r) => r.id === id);
+    if (!rev) throw new Error('Review not found');
+    rev.employeeComments = data.employeeComments;
+    if (data.submit !== false && (rev.status === 'DRAFT' || rev.status === 'IN_PROGRESS')) {
+      rev.status = 'SUBMITTED';
+    }
+    rev.version = (rev.version ?? 1) + 1;
+    saveStorage('performance_reviews', this.reviews);
+    return rev;
+  }
+    rev.status = 'EVALUATED';
+    rev.version = (rev.version ?? 1) + 1;
+    saveStorage('performance_reviews', this.reviews);
     return { ...rev };
   }
 
@@ -2632,6 +2654,14 @@ export class MockTrainingRepository implements ITrainingRepository {
     return c;
   }
 
+  async updateCourse(id: number, data: Partial<TrainingCourse>): Promise<TrainingCourse> {
+    await sleep();
+    const idx = this.courses.findIndex((c) => c.id === id);
+    if (idx === -1) throw new Error('Course not found');
+    this.courses[idx] = { ...this.courses[idx], ...data };
+    return this.courses[idx];
+  }
+
   async getSessions(): Promise<TrainingSession[]> {
     await sleep();
     return [...this.sessions];
@@ -2652,6 +2682,22 @@ export class MockTrainingRepository implements ITrainingRepository {
     };
     this.sessions.push(s);
     return s;
+  }
+
+  async updateSession(id: number, data: Partial<TrainingSession>): Promise<TrainingSession> {
+    await sleep();
+    const idx = this.sessions.findIndex((s) => s.id === id);
+    if (idx === -1) throw new Error('Session not found');
+    this.sessions[idx] = { ...this.sessions[idx], ...data };
+    return this.sessions[idx];
+  }
+
+  async deleteSession(id: number): Promise<void> {
+    await sleep();
+    const idx = this.sessions.findIndex((s) => s.id === id);
+    if (idx !== -1) {
+      this.sessions[idx] = { ...this.sessions[idx], status: 'Cancelled' };
+    }
   }
 
   async enrollEmployee(sessionId: number, employeeId: number): Promise<EmployeeTraining> {

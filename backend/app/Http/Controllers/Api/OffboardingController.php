@@ -338,7 +338,7 @@ class OffboardingController extends Controller
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
             $actor = RoleAuthorization::resolveEmployee($user);
             $actorDeptName = strtolower(trim((string) ($actor?->department?->name ?? '')));
-            $isDeptLead = in_array(RoleAuthorization::canonical($user->role), ['DEPARTMENT_HEAD', 'BUSINESS_HEAD', 'MANAGER'], true);
+            $isDeptLead = in_array(RoleAuthorization::canonical($user->role), ['DEPARTMENT_HEAD', 'BUSINESS_HEAD'], true);
 
             if ($data['department'] === 'hr') {
                 abort(403, 'Only HR/Admin personnel can sign off HR clearance.');
@@ -349,7 +349,7 @@ class OffboardingController extends Controller
                 $isFunctionalLead = true;
             }
             if ($data['department'] === 'it') {
-                $isItLead = $isDeptLead && (str_contains($actorDeptName, 'ict') || str_contains($actorDeptName, 'it') || str_contains($actorDeptName, 'technology'));
+                $isItLead = $isDeptLead && (bool) preg_match('/\b(it|ict|tech|technology|information\s+tech)\b/i', $actorDeptName);
                 $target = Employee::query()->findOrFail($offboardingRequest->employee_id);
                 $isInHierarchy = $actor !== null && collect(
                     app(\App\Services\EmployeeHierarchyService::class)->getSupervisorChain($target)

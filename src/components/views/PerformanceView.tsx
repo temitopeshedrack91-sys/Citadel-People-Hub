@@ -53,6 +53,7 @@ export const PerformanceView: React.FC = () => {
   const [jobTitles, setJobTitles] = useState<JobTitle[]>([]);
   const [trainingCourses, setTrainingCourses] = useState<TrainingCourse[]>([]);
   const [trainingSessions, setTrainingSessions] = useState<TrainingSession[]>([]);
+  const [editingCourseId, setEditingCourseId] = useState<number | null>(null);
   const [courseTitle, setCourseTitle] = useState('');
   const [courseCode, setCourseCode] = useState('');
   const [courseProvider, setCourseProvider] = useState('');
@@ -103,6 +104,27 @@ export const PerformanceView: React.FC = () => {
     currentRole === 'MANAGER' ||
     currentRole === 'DEPARTMENT_HEAD' ||
     currentRole === 'BUSINESS_HEAD';
+
+  // Build direct + transitive reporting subtree for strict frontend scoring parity
+  const subtreeEmployeeIds = useMemo(() => {
+    const allowed = new Set<string>();
+    const rootId = currentUser.employeeId ? String(currentUser.employeeId) : '';
+    if (!rootId) return allowed;
+    const queue = [rootId];
+    const visited = new Set<string>([rootId]);
+    while (queue.length > 0) {
+      const parentId = queue.shift()!;
+      for (const emp of employees) {
+        const empId = String(emp.id);
+        if (emp.managerId && String(emp.managerId) === parentId && !visited.has(empId)) {
+          visited.add(empId);
+          allowed.add(empId);
+          queue.push(empId);
+        }
+      }
+    }
+    return allowed;
+  }, [employees, currentUser.employeeId]);
 
   const loadData = useCallback(async () => {
     try {
@@ -378,8 +400,8 @@ export const PerformanceView: React.FC = () => {
     if (rev.ratings && rev.ratings.length > 0) {
       rev.ratings.forEach((r, idx) => {
         const linked = r.kpiId ? kpis.find((k) => k.id === r.kpiId) : undefined;
-        const minR = Number(linked?.minRating ?? 1);
-        const maxR = Number(linked?.maxRating ?? 5);
+        const minR = Number(r.minRating ?? linked?.minRating ?? 1);
+        const maxR = Number(r.maxRating ?? linked?.maxRating ?? 5);
         const rawWeight = r.weight !== undefined && r.weight !== null ? Number(r.weight) : Number(linked?.weight ?? 0);
         const defaultScore = r.rating && Number(r.rating) > 0 ? Number(r.rating) : Math.min(maxR, Math.max(minR, 4));
         initialScores[idx] = {
@@ -441,20 +463,11 @@ export const PerformanceView: React.FC = () => {
     [scoringRatings]
   );
 
-  // Calculate live weighted score normalized onto canonical 0..5 scale
+  // Calculate live weighted average matching backend PerformanceController::evaluateReview
   const liveWeightedScore = useMemo(() => {
     const items = Object.values(scoringRatings);
     if (items.length === 0) return '0.00';
-    const totalWeighted = items.reduce((sum, item) => {
-      const span = item.maxRating - item.minRating;
-      const normalized =
-        span > 0
-          ? item.minRating <= 0
-            ? (Number(item.score) / item.maxRating) * 5
-            : 1 + ((Number(item.score) - item.minRating) / span) * 4
-          : Number(item.score);
-      return sum + normalized * Number(item.weight);
-    }, 0);
+    const totalWeighted = items.reduce((sum, item) => sum + Number(item.score) * Number(item.weight), 0);
     const totalWeight = items.reduce((sum, item) => sum + Number(item.weight), 0);
     return totalWeight > 0 ? (totalWeighted / totalWeight).toFixed(2) : '0.00';
   }, [scoringRatings]);
@@ -671,11 +684,16 @@ export const PerformanceView: React.FC = () => {
                 const canScore =
                   !isSelfReview &&
                   (rev.status === 'IN_PROGRESS' || rev.status === 'SUBMITTED') &&
-                  (isHrOrAdmin ||
-                    isAssignedReviewer ||
-                    currentRole === 'MANAGER' ||
-                    currentRole === 'DEPARTMENT_HEAD' ||
-                    currentRole === 'BUSINESS_HEAD');
+                  (isHrOrAdmin || isAssignedReviewer || subtreeEmployeeIds.has(String(rev.employeeId)));
+                const reviewMaxScale =
+                  rev.ratings && rev.ratings.length > 0
+                    ? Math.max(
+                        ...rev.ratings.map((r) => {
+                          const linked = r.kpiId ? kpis.find((k) => k.id === r.kpiId) : undefined;
+                          return Number(r.maxRating ?? linked?.maxRating ?? 5);
+                        })
+                      )
+                    : 5;
                 const canApprove =
                   !isSelfReview &&
                   (rev.status === 'EVALUATED' || rev.status === 'SUBMITTED') &&
@@ -703,7 +721,7 @@ export const PerformanceView: React.FC = () => {
                         {rev.finalRating !== null && rev.finalRating !== undefined && (
                           <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#EFF6FF] text-[#174EA6] font-bold text-xs border border-[#BFDBFE] shadow-2xs">
                             <Star className="w-3.5 h-3.5 text-[#B88A24] fill-amber-500" />
-                            <span>Weighted Score: {rev.finalRating.toFixed(2)} / 5.0</span>
+                            <span>Weighted Score: {rev.finalRating.toFixed(2)} / {reviewMaxScale.toFixed(1)}</span>
                           </div>
                         )}
                         <Badge variant={rev.status === 'APPROVED' ? 'success' : rev.status === 'EVALUATED' ? 'info' : 'warning'}>
@@ -920,34 +938,65 @@ export const PerformanceView: React.FC = () => {
 
           {isHrOrAdmin && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Create Course Form */}
+              {/* Create / Edit Course Form */}
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!courseTitle.trim() || !courseCode.trim()) return;
                   setTrainingSaving(true);
                   try {
-                    await trainingRepository.createCourse({
-                      title: courseTitle.trim(),
-                      code: courseCode.trim().toUpperCase(),
-                      trainerProvider: courseProvider.trim() || undefined,
-                      durationHours: Number(courseDuration) || 4,
-                      isActive: true,
-                    });
+                    if (editingCourseId !== null && trainingRepository.updateCourse) {
+                      await trainingRepository.updateCourse(editingCourseId, {
+                        title: courseTitle.trim(),
+                        code: courseCode.trim().toUpperCase(),
+                        trainerProvider: courseProvider.trim() || undefined,
+                        durationHours: Number(courseDuration) || 4,
+                      });
+                      showSuccess('Training course updated.');
+                    } else {
+                      await trainingRepository.createCourse({
+                        title: courseTitle.trim(),
+                        code: courseCode.trim().toUpperCase(),
+                        trainerProvider: courseProvider.trim() || undefined,
+                        durationHours: Number(courseDuration) || 4,
+                        isActive: true,
+                      });
+                      showSuccess('Training course added to catalog.');
+                    }
+                    setEditingCourseId(null);
                     setCourseTitle('');
                     setCourseCode('');
                     setCourseProvider('');
-                    showSuccess('Training course added to catalog.');
+                    setCourseDuration(8);
                     await loadData();
                   } catch (err: any) {
-                    showError(err?.message || 'Unable to create training course.');
+                    showError(err?.message || 'Unable to save training course.');
                   } finally {
                     setTrainingSaving(false);
                   }
                 }}
                 className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3"
               >
-                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Create Training Course</h4>
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                    {editingCourseId !== null ? 'Edit Training Course' : 'Create Training Course'}
+                  </h4>
+                  {editingCourseId !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCourseId(null);
+                        setCourseTitle('');
+                        setCourseCode('');
+                        setCourseProvider('');
+                        setCourseDuration(8);
+                      }}
+                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <input
                     type="text"
@@ -988,7 +1037,7 @@ export const PerformanceView: React.FC = () => {
                   disabled={trainingSaving}
                   className="px-3.5 py-2 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                 >
-                  Add Course
+                  {editingCourseId !== null ? 'Save Course Changes' : 'Add Course'}
                 </button>
               </form>
 
@@ -1086,6 +1135,59 @@ export const PerformanceView: React.FC = () => {
             </div>
           )}
 
+          {/* Course Catalog Management Table */}
+          {trainingCourses.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+              <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Course Catalog ({trainingCourses.length})</h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {trainingCourses.map((course) => (
+                  <div key={course.id} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-[10px] font-bold text-[#174EA6] block">{course.code}</span>
+                      <p className="font-bold text-slate-900 truncate">{course.title}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {course.durationHours}h · {course.trainerProvider || 'Internal'} · {course.isActive ? 'Active' : 'Inactive'}
+                      </p>
+                    </div>
+                    {isHrOrAdmin && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCourseId(course.id);
+                            setCourseTitle(course.title);
+                            setCourseCode(course.code);
+                            setCourseProvider(course.trainerProvider || '');
+                            setCourseDuration(course.durationHours || 4);
+                          }}
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-[#174EA6] hover:bg-white cursor-pointer"
+                          title="Edit Course"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await trainingRepository.updateCourse?.(course.id, { isActive: !course.isActive });
+                              showSuccess(course.isActive ? `Deactivated "${course.title}".` : `Activated "${course.title}".`);
+                              await loadData();
+                            } catch (err: any) {
+                              showError(err?.message || 'Unable to update course status.');
+                            }
+                          }}
+                          className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          {course.isActive ? 'Deactivate' : 'Activate'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Sessions & Enrollments List */}
           {trainingSessions.length === 0 ? (
             <div className="p-8 text-center bg-white rounded-2xl border border-slate-200 text-slate-500 text-xs">
@@ -1118,7 +1220,7 @@ export const PerformanceView: React.FC = () => {
                       </div>
 
                       {isHrOrAdmin && isOpen && (
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <select
                             value={selectedEmpId}
                             onChange={(e) =>
@@ -1127,7 +1229,9 @@ export const PerformanceView: React.FC = () => {
                             className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
                           >
                             <option value="">Enroll staff...</option>
-                            {employees.map((emp) => (
+                            {employees
+                              .filter((emp) => !['Inactive', 'Resigned', 'Terminated', 'Offboarded', 'Suspended', 'Retired'].includes(emp.status || ''))
+                              .map((emp) => (
                               <option key={emp.id} value={String(emp.id)}>
                                 {emp.fullName} ({emp.staffId})
                               </option>
@@ -1154,6 +1258,48 @@ export const PerformanceView: React.FC = () => {
                           >
                             Enroll
                           </button>
+                          {trainingRepository.updateSession && (
+                            <button
+                              type="button"
+                              disabled={trainingSaving}
+                              onClick={async () => {
+                                setTrainingSaving(true);
+                                try {
+                                  await trainingRepository.updateSession?.(session.id, { status: 'Completed' });
+                                  showSuccess(`Marked session "${session.sessionName}" Completed.`);
+                                  await loadData();
+                                } catch (err: any) {
+                                  showError(err?.message || 'Unable to complete session.');
+                                } finally {
+                                  setTrainingSaving(false);
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Complete Session
+                            </button>
+                          )}
+                          {trainingRepository.deleteSession && (
+                            <button
+                              type="button"
+                              disabled={trainingSaving}
+                              onClick={async () => {
+                                setTrainingSaving(true);
+                                try {
+                                  await trainingRepository.deleteSession?.(session.id);
+                                  showSuccess(`Cancelled session "${session.sessionName}".`);
+                                  await loadData();
+                                } catch (err: any) {
+                                  showError(err?.message || 'Unable to cancel session.');
+                                } finally {
+                                  setTrainingSaving(false);
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Cancel Session
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1292,68 +1438,88 @@ export const PerformanceView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: STRATEGIC OKRS */}
+      {/* TAB 4: LIVE CYCLE GOALS & STRATEGIC OBJECTIVES */}
       {activeTab === 'okrs' && (
         <div className="space-y-4">
-          {[
-            {
-              title: 'Digital Systems & Biometric Optimization',
-              category: 'Organizational Excellence',
-              progress: 85,
-              dueDate: 'Q4 2026',
-              keyResults: [
-                'Complete ZKTeco device integration across all 3 Citadel gates',
-                'Achieve 95% self-service adoption on Citadel People Hub',
-              ],
-            },
-            {
-              title: 'PCCM Policy Harmonization & Employee Handbook',
-              category: 'People & Culture',
-              progress: 70,
-              dueDate: 'Q4 2026',
-              keyResults: [
-                'Publish updated Leave and Ethics charters for CGCC and CSOG',
-                'Conduct orientation workshops for Citadel Holdings retail heads',
-              ],
-            },
-            {
-              title: 'Leadership Development & Capacity Building',
-              category: 'Talent Growth',
-              progress: 60,
-              dueDate: 'Q1 2027',
-              keyResults: [
-                'Conduct 3 supervisory coaching masterclasses for Dept Heads',
-                'Enroll 20 high-potential candidates into School of Government executive tracks',
-              ],
-            },
-          ].map((obj, i) => (
-            <div key={i} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span className="text-[10px] font-bold text-[#B88A24] uppercase tracking-wider block">{obj.category}</span>
-                  <h3 className="text-sm font-bold text-slate-900 mt-0.5">{obj.title}</h3>
-                </div>
-                <div className="text-right">
-                  <span className="text-base font-black text-[#174EA6]">{obj.progress}%</span>
-                  <span className="text-[10px] text-slate-500 block font-mono">Target: {obj.dueDate}</span>
-                </div>
-              </div>
+          {(() => {
+            const approvedCount = reviews.filter((r) => r.status === 'APPROVED').length;
+            const totalReviews = reviews.length;
+            const approvalPct = totalReviews > 0 ? Math.round((approvedCount / totalReviews) * 100) : 0;
+            const scoredReviews = reviews.filter((r) => r.finalRating !== null && r.finalRating !== undefined);
+            const avgRating =
+              scoredReviews.length > 0
+                ? scoredReviews.reduce((s, r) => s + Number(r.finalRating || 0), 0) / scoredReviews.length
+                : 0;
+            const totalSessions = trainingSessions.length;
+            const completedSessions = trainingSessions.filter((s) => s.status === 'Completed').length;
+            const activeKpis = kpis.filter((k) => k.isActive !== false);
 
-              <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
-                <div className="bg-[#174EA6] h-2 rounded-full transition-all" style={{ width: `${obj.progress}%` }}></div>
-              </div>
+            const liveObjectives = [
+              {
+                title: 'Cycle Appraisal Completion & Sign-Off',
+                category: 'Performance Governance',
+                progress: approvalPct,
+                dueDate: `${approvedCount} / ${totalReviews} Approved`,
+                keyResults: [
+                  `${reviews.filter((r) => r.status === 'EVALUATED').length} reviews evaluated awaiting HR final sign-off`,
+                  `${reviews.filter((r) => r.status === 'IN_PROGRESS' || r.status === 'SUBMITTED').length} reviews open for supervisor scoring or self-reflection`,
+                ],
+              },
+              {
+                title: 'Weighted KPI Benchmark Attainment',
+                category: 'Active KPI Framework',
+                progress: Math.min(100, Math.round((avgRating / 5) * 100)),
+                dueDate: scoredReviews.length > 0 ? `${avgRating.toFixed(2)} Avg Score` : 'No scores yet',
+                keyResults:
+                  activeKpis.slice(0, 3).map(
+                    (k) => `${k.indicator} (${Number(k.weight)}% weight · scale ${k.minRating}–${k.maxRating})`
+                  ).length > 0
+                    ? activeKpis.slice(0, 3).map(
+                        (k) => `${k.indicator} (${Number(k.weight)}% weight · scale ${k.minRating}–${k.maxRating})`
+                      )
+                    : ['Configure active KPIs in the KPI Library tab to track weighted deliverables.'],
+              },
+              {
+                title: 'Workforce Learning & Capability Growth',
+                category: 'Training & Development',
+                progress: totalSessions > 0 ? Math.round((completedSessions / totalSessions) * 100) : 0,
+                dueDate: `${completedSessions} / ${totalSessions} Sessions Done`,
+                keyResults: [
+                  `${trainingCourses.filter((c) => c.isActive !== false).length} active training courses published in catalog`,
+                  `${trainingSessions.reduce((sum, s) => sum + Number(s.enrolledCount ?? s.enrollments?.length ?? 0), 0)} total staff enrollments across sessions`,
+                ],
+              },
+            ];
 
-              <div className="space-y-1.5 pt-1">
-                <span className="text-[11px] font-bold text-slate-700 block">Key Results:</span>
-                {obj.keyResults.map((kr, idx) => (
-                  <div key={idx} className="flex items-center gap-2 text-xs text-slate-600">
-                    <Target className="w-3.5 h-3.5 text-[#B88A24] shrink-0" />
-                    <span>{kr}</span>
+            return liveObjectives.map((obj, i) => (
+              <div key={i} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-bold text-[#B88A24] uppercase tracking-wider block">{obj.category}</span>
+                    <h3 className="text-sm font-bold text-slate-900 mt-0.5">{obj.title}</h3>
                   </div>
-                ))}
+                  <div className="text-right">
+                    <span className="text-base font-black text-[#174EA6]">{obj.progress}%</span>
+                    <span className="text-[10px] text-slate-500 block font-mono">{obj.dueDate}</span>
+                  </div>
+                </div>
+
+                <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                  <div className="bg-[#174EA6] h-2 rounded-full transition-all" style={{ width: `${obj.progress}%` }}></div>
+                </div>
+
+                <div className="space-y-1.5 pt-1">
+                  <span className="text-[11px] font-bold text-slate-700 block">Live Indicators:</span>
+                  {obj.keyResults.map((kr, idx) => (
+                    <div key={idx} className="flex items-center gap-2 text-xs text-slate-600">
+                      <Target className="w-3.5 h-3.5 text-[#B88A24] shrink-0" />
+                      <span>{kr}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            ));
+          })()}
         </div>
       )}
 
@@ -1695,7 +1861,9 @@ export const PerformanceView: React.FC = () => {
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Calculated Overall Weighted Score:</span>
                   <div className="flex items-center gap-2 mt-0.5">
                     <span className="text-2xl font-black text-[#174EA6]">{liveWeightedScore}</span>
-                    <span className="text-xs text-slate-500 font-bold">/ 5.0 Stars</span>
+                    <span className="text-xs text-slate-500 font-bold">
+                      / {Math.max(5, ...Object.values(scoringRatings).map((s) => Number(s.maxRating || 5))).toFixed(1)} Max Scale
+                    </span>
                     <span
                       className={`ml-2 px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
                         Math.abs(liveTotalScoringWeight - 100) < 0.01

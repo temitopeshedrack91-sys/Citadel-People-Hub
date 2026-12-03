@@ -75,6 +75,8 @@ export interface DailyAttendanceSummary {
   punchCount: number;
   punchDirections: PunchDirectionCount;
   punches: MatchedPunch[];
+  status?: string | null;
+  verificationSource?: string | null;
 }
 
 export interface SkippedExportRow {

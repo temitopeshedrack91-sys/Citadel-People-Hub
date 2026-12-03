@@ -21,6 +21,7 @@ import { buildCalendarIcs } from '../../utils/hrisAuditHelpers';
 export interface CalendarEventItem {
   id: string;
   holidayId?: string;
+  holidayUserId?: string | null;
   isApproved?: boolean;
   recurring?: boolean;
   date: string; // e.g. '21 Oct 2026'
@@ -69,12 +70,19 @@ export const CalendarView: React.FC = () => {
 
   const loadHolidays = useCallback(async () => {
     try {
-      const list = await holidayRepository.getAll();
+      const list = await holidayRepository.getAll(
+        filterByMonth
+          ? {
+              year: currentMonthDate.getFullYear(),
+              month: currentMonthDate.getMonth() + 1,
+            }
+          : undefined
+      );
       setHolidays(Array.isArray(list) ? list : []);
     } catch {
       setHolidays([]);
     }
-  }, []);
+  }, [currentMonthDate, filterByMonth]);
 
   const loadCalendarLeaves = useCallback(async () => {
     try {
@@ -190,30 +198,53 @@ export const CalendarView: React.FC = () => {
 
   const liveHolidayEvents: CalendarEventItem[] = useMemo(() => {
     const viewYear = currentMonthDate.getFullYear();
-    return holidays.map((h) => {
-      const projectedFrom =
-        h.recurring && h.fromDate && h.fromDate.length >= 10
-          ? `${viewYear}${h.fromDate.slice(4)}`
-          : h.fromDate;
-      const projectedTo =
-        h.recurring && h.toDate && h.toDate.length >= 10
-          ? `${viewYear}${h.toDate.slice(4)}`
-          : h.toDate;
+    const events: CalendarEventItem[] = [];
 
-      return {
-        id: `holiday-${h.id}`,
-        holidayId: String(h.id),
-        isApproved: h.isApproved,
-        recurring: h.recurring,
-        date: formatDisplayDate(projectedFrom),
-        monthKey: (projectedFrom || '').slice(0, 7),
-        time: h.isApproved ? (h.recurring ? 'Annual Public Holiday' : 'Public Holiday') : 'Pending HR Approval',
-        title: h.title || h.note || 'Public Holiday',
-        category: 'Holiday',
-        entity: h.region || 'All Entities',
-        description: `${projectedFrom}${projectedTo && projectedTo !== projectedFrom ? ` to ${projectedTo}` : ''}${h.note ? ` · ${h.note}` : ''}`,
-      };
-    });
+    for (const h of holidays) {
+      const fromParts = (h.fromDate || '').split('-').map(Number);
+      const toParts = (h.toDate || h.fromDate || '').split('-').map(Number);
+      const baseYear = fromParts[0] || viewYear;
+      const fromMonth = fromParts[1] || 1;
+      const fromDay = fromParts[2] || 1;
+      const startYear = h.recurring ? viewYear : baseYear;
+      const maxDaysInStartMonth = new Date(startYear, fromMonth, 0).getDate();
+      const clampedStartDay = Math.min(fromDay, maxDaysInStartMonth);
+
+      const baseStartUtc = new Date(Date.UTC(baseYear, fromMonth - 1, fromDay));
+      const baseEndUtc = new Date(Date.UTC(toParts[0] || baseYear, (toParts[1] || fromMonth) - 1, toParts[2] || fromDay));
+      const spanDays = Math.max(0, Math.round((baseEndUtc.getTime() - baseStartUtc.getTime()) / 86400000));
+
+      const effectiveStart = `${startYear}-${String(fromMonth).padStart(2, '0')}-${String(clampedStartDay).padStart(2, '0')}`;
+      const effectiveEndUtc = new Date(Date.UTC(startYear, fromMonth - 1, clampedStartDay + spanDays));
+      const effectiveTo = effectiveEndUtc.toISOString().slice(0, 10);
+
+      const seenMonths = new Set<string>();
+      const cursor = new Date(Date.UTC(startYear, fromMonth - 1, clampedStartDay));
+      while (cursor.getTime() <= effectiveEndUtc.getTime()) {
+        const mk = `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, '0')}`;
+        if (!seenMonths.has(mk)) {
+          seenMonths.add(mk);
+          const dayIso = cursor.toISOString().slice(0, 10);
+          events.push({
+            id: seenMonths.size === 1 ? `holiday-${h.id}` : `holiday-${h.id}-${mk}`,
+            holidayId: String(h.id),
+            holidayUserId: h.userId ? String(h.userId) : null,
+            isApproved: h.isApproved,
+            recurring: h.recurring,
+            date: formatDisplayDate(dayIso),
+            monthKey: mk,
+            time: h.isApproved ? (h.recurring ? 'Annual Public Holiday' : 'Public Holiday') : 'Pending HR Approval',
+            title: h.title || h.note || 'Public Holiday',
+            category: 'Holiday',
+            entity: h.region || 'All Entities',
+            description: `${effectiveStart}${effectiveTo && effectiveTo !== effectiveStart ? ` to ${effectiveTo}` : ''}${h.note ? ` · ${h.note}` : ''}`,
+          });
+        }
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+    }
+
+    return events;
   }, [holidays, currentMonthDate]);
 
   const combinedEvents = useMemo(() => {
@@ -484,16 +515,18 @@ export const CalendarView: React.FC = () => {
                       Approve
                     </button>
                   )}
-                  {evt.holidayId && isHrOrAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteHoliday(evt.holidayId!)}
-                      aria-label={`Delete ${evt.title}`}
-                      className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  {evt.holidayId &&
+                    (isHrOrAdmin ||
+                      (!evt.isApproved && evt.holidayUserId && String(evt.holidayUserId) === String(currentUser.id))) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteHoliday(evt.holidayId!)}
+                        aria-label={`Delete ${evt.title}`}
+                        className="p-1.5 rounded-xl bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   <button
                     onClick={() => handleSyncToOutlook(evt)}
                     data-testid={`btn-sync-calendar-${evt.id}`}

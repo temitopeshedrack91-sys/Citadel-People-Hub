@@ -104,6 +104,7 @@ export interface ILeaveRepository {
   createCategory?(payload: {
     name: string;
     code?: string;
+    isPaid?: boolean;
     annualQuota: number;
     encashable: boolean;
     carryForwardLimit: number;
@@ -112,6 +113,7 @@ export interface ILeaveRepository {
   updateCategory?(id: string | number, payload: Partial<{
     name: string;
     code: string;
+    isPaid: boolean;
     annualQuota: number;
     encashable: boolean;
     carryForwardLimit: number;
@@ -121,6 +123,16 @@ export interface ILeaveRepository {
   getBalances(employeeId?: string): Promise<LeaveBalanceRecord[]>;
   getTeamCalendar(params?: { startDate?: string; endDate?: string }): Promise<TeamCalendarLeaveEvent[]>;
   submitRequest(request: Omit<LeaveRequest, 'id' | 'appliedDate' | 'status'>): Promise<LeaveRequest>;
+  resubmitRequest?(requestId: string, payload: {
+    leaveType?: string;
+    startDate?: string;
+    endDate?: string;
+    totalDays?: number;
+    reason?: string;
+    relievingStaffId?: string | null;
+    relievingStaffName?: string | null;
+    handoverColleague?: string | null;
+  }): Promise<LeaveRequest>;
   updateStatus(requestId: string, status: WorkflowStatus, actorName: string, comments?: string): Promise<LeaveRequest>;
 }
 
@@ -297,13 +309,13 @@ export interface IShiftRepository {
 
 export interface IOvertimeRepository {
   getAll(filter?: { employeeId?: string; status?: string; month?: string }): Promise<OvertimeRecord[]>;
-  create(payload: { employeeId: string; date: string; hours: number; rate: number; notes?: string; status?: string }): Promise<OvertimeRecord>;
+  create(payload: { employeeId: string; date: string; hours: number; rate: number; currency?: string; notes?: string; status?: string }): Promise<OvertimeRecord>;
   update(id: string, payload: Partial<OvertimeRecord>): Promise<OvertimeRecord>;
   delete(id: string): Promise<void>;
 }
 
 export interface IHolidayRepository {
-  getAll(filter?: { year?: number; region?: string; approvedOnly?: boolean }): Promise<HolidayRecord[]>;
+  getAll(filter?: { year?: number; month?: number; region?: string; approvedOnly?: boolean }): Promise<HolidayRecord[]>;
   create(payload: { title?: string; fromDate: string; toDate: string; note?: string; recurring?: boolean; region?: string }): Promise<HolidayRecord>;
   update(id: string, payload: Partial<HolidayRecord>): Promise<HolidayRecord>;
   approve(id: string): Promise<HolidayRecord>;
@@ -360,6 +372,14 @@ export interface IPerformanceRepository {
       version?: number;
     }
   ): Promise<import('../types').PerformanceReview>;
+  submitSelfReflection?(
+    id: number,
+    data: {
+      employeeComments: string;
+      submit?: boolean;
+      version?: number;
+    }
+  ): Promise<import('../types').PerformanceReview>;
   approveReview(id: number, version?: number): Promise<import('../types').PerformanceReview>;
 }
 
@@ -397,8 +417,11 @@ export interface IRecruitmentPipelineRepository {
 export interface ITrainingRepository {
   getCourses(activeOnly?: boolean): Promise<import('../types').TrainingCourse[]>;
   createCourse(data: Partial<import('../types').TrainingCourse>): Promise<import('../types').TrainingCourse>;
+  updateCourse?(id: number, data: Partial<import('../types').TrainingCourse>): Promise<import('../types').TrainingCourse>;
   getSessions(filter?: { courseId?: number; status?: string }): Promise<import('../types').TrainingSession[]>;
   createSession(data: Partial<import('../types').TrainingSession>): Promise<import('../types').TrainingSession>;
+  updateSession?(id: number, data: Partial<import('../types').TrainingSession>): Promise<import('../types').TrainingSession>;
+  deleteSession?(id: number): Promise<void>;
   enrollEmployee(sessionId: number, employeeId: number): Promise<import('../types').EmployeeTraining>;
   updateEmployeeTraining(enrollmentId: number, data: Partial<import('../types').EmployeeTraining>): Promise<import('../types').EmployeeTraining>;
 }

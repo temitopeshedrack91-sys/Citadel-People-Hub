@@ -471,6 +471,72 @@ class PerformanceController extends Controller
         return response()->json(['data' => $this->presentReview($updated->load(['employee', 'reviewer', 'ratings.kpi']))]);
     }
 
+    /**
+     * Allow the appraised employee to submit self-reflection comments without altering scores or ratings.
+     *
+     * POST /api/v1/performance/reviews/{performanceReview}/self-reflection
+     */
+    public function submitSelfReflection(Request $request, PerformanceReview $performanceReview): JsonResponse
+    {
+        $user = $request->user();
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        abort_unless(
+            $selfEmployee !== null && (int) $selfEmployee->id === (int) $performanceReview->employee_id,
+            403,
+            'Only the appraised employee can submit a self-reflection on this review.'
+        );
+
+        $data = $request->validate([
+            'employeeComments' => ['required', 'string', 'max:4000'],
+            'submit' => ['sometimes', 'boolean'],
+            'version' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $updated = DB::transaction(function () use ($request, $user, $performanceReview, $data) {
+            $locked = PerformanceReview::query()->lockForUpdate()->findOrFail($performanceReview->id);
+
+            abort_if(
+                $locked->status === 'APPROVED',
+                409,
+                'This appraisal has been finalized and approved; self-reflection is locked.'
+            );
+
+            if (isset($data['version']) && (int) $locked->version !== (int) $data['version']) {
+                abort(409, 'This appraisal was updated by another user. Refresh before submitting.');
+            }
+
+            $previousStatus = $locked->status;
+            $shouldSubmit = (bool) ($data['submit'] ?? true);
+            $nextStatus = ($shouldSubmit && in_array($locked->status, ['DRAFT', 'IN_PROGRESS'], true))
+                ? 'SUBMITTED'
+                : $locked->status;
+
+            $locked->update([
+                'employee_comments' => trim($data['employeeComments']),
+                'status' => $nextStatus,
+                'version' => ((int) $locked->version) + 1,
+            ]);
+
+            AuditLogger::record(
+                $request,
+                'Performance',
+                'Submitted Employee Self-Reflection',
+                (string) $locked->id,
+                "Review #{$locked->id}",
+                $previousStatus,
+                $nextStatus
+            );
+            RealtimeEventService::publish('performance_reviews', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'status' => $nextStatus,
+            ], (int) $user->id);
+
+            return $locked->fresh();
+        });
+
+        return response()->json(['data' => $this->presentReview($updated->load(['employee', 'reviewer', 'ratings.kpi']))]);
+    }
+
     public function approveReview(Request $request, PerformanceReview $performanceReview): JsonResponse
     {
         $selfEmployee = RoleAuthorization::resolveEmployee($request->user());

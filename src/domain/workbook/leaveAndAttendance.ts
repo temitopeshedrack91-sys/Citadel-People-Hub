@@ -99,13 +99,28 @@ export const WORKBOOK_LEAVE_POLICIES: WorkbookLeavePolicy[] = [
   },
 ];
 
+const CASUAL_LEAVE_FALLBACK_POLICY: WorkbookLeavePolicy = {
+  leaveType: 'Casual Leave' as WorkbookLeaveType,
+  entitlementLabel: '7 days per annum',
+  entitlementDays: 7,
+  approvalRoute: 'MANAGER_TO_HR',
+  attachmentRequirement: 'SUBJECTIVE_OPTIONAL',
+  attachmentLabel: 'Supporting Note (optional)',
+  requiresConfirmedEmployee: false,
+  minServiceYears: 0,
+  advanceNoticePolicy: 'ADVISORY',
+  notes: 'Casual Leave policy: 7 days/year with Manager -> HR approval.',
+};
+
 export function getWorkbookLeavePolicy(leaveType: string): WorkbookLeavePolicy | null {
   const lower = (leaveType || '').trim().toLowerCase();
-  return (
+  const matched =
     WORKBOOK_LEAVE_POLICIES.find(
       (p) => p.leaveType.toLowerCase() === lower || lower.includes(p.leaveType.toLowerCase().replace(' leave', ''))
-    ) || null
-  );
+    ) || null;
+  if (matched) return matched;
+  if (lower.includes('casual')) return CASUAL_LEAVE_FALLBACK_POLICY;
+  return null;
 }
 
 export function isConfirmedEmployee(employee: LeaveEligibilityEmployeeInput): boolean {
@@ -215,6 +230,7 @@ export function validateLeaveApplication(input: LeaveApplicationValidationInput)
       (l) =>
         l.status !== 'Rejected' &&
         l.status !== 'Cancelled' &&
+        l.status !== 'Requires Correction' &&
         l.startDate <= input.endDate &&
         l.endDate >= input.startDate
     );

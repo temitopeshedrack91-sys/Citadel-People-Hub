@@ -331,9 +331,10 @@ class LeaveController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:120', Rule::unique('leave_categories', 'name')->where(fn ($q) => $q->where('is_active', true))],
             'code' => ['sometimes', 'nullable', 'string', 'max:20'],
-            'annual_quota' => ['required', 'integer', 'min:0', 'max:366'],
+            'is_paid' => ['sometimes', 'boolean'],
+            'annual_quota' => ['nullable', 'integer', 'min:0', 'max:366'],
             'encashable' => ['required', 'boolean'],
-            'carry_forward_limit' => ['required', 'integer', 'min:0', 'max:366'],
+            'carry_forward_limit' => ['nullable', 'integer', 'min:0', 'max:366'],
             'description' => ['sometimes', 'nullable', 'string', 'max:500'],
         ]);
 
@@ -343,15 +344,18 @@ class LeaveController extends Controller
                 $words = preg_split('/\s+/', strtoupper(trim($data['name']))) ?: [];
                 $code = substr(implode('', array_map(fn ($w) => substr($w, 0, 1), $words)) ?: 'LV', 0, 10);
             }
+            $isPaid = array_key_exists('is_paid', $data) ? (bool) $data['is_paid'] : (bool) $data['encashable'];
+            $quota = array_key_exists('annual_quota', $data) && $data['annual_quota'] !== null ? (int) $data['annual_quota'] : null;
+            $carry = array_key_exists('carry_forward_limit', $data) && $data['carry_forward_limit'] !== null ? (int) $data['carry_forward_limit'] : 0;
 
             $category = LeaveCategory::query()->where('name', trim($data['name']))->first();
             if ($category) {
                 $category->update([
                     'code' => $code,
-                    'is_paid' => (bool) $data['encashable'],
-                    'annual_quota' => (int) $data['annual_quota'],
+                    'is_paid' => $isPaid,
+                    'annual_quota' => $quota,
                     'encashable' => (bool) $data['encashable'],
-                    'carry_forward_limit' => (int) $data['carry_forward_limit'],
+                    'carry_forward_limit' => $carry,
                     'description' => $data['description'] ?? $category->description,
                     'is_active' => true,
                 ]);
@@ -359,10 +363,10 @@ class LeaveController extends Controller
                 $category = LeaveCategory::create([
                     'name' => trim($data['name']),
                     'code' => $code,
-                    'is_paid' => (bool) $data['encashable'],
-                    'annual_quota' => (int) $data['annual_quota'],
+                    'is_paid' => $isPaid,
+                    'annual_quota' => $quota,
                     'encashable' => (bool) $data['encashable'],
-                    'carry_forward_limit' => (int) $data['carry_forward_limit'],
+                    'carry_forward_limit' => $carry,
                     'description' => $data['description'] ?? null,
                     'is_active' => true,
                 ]);
@@ -373,13 +377,13 @@ class LeaveController extends Controller
                 ['leave_category_id' => $category->id, 'effective_year' => $year],
                 [
                     'name' => "Standard {$category->name} {$year}",
-                    'days_allowed' => (int) $data['annual_quota'],
-                    'carry_forward_days' => (int) $data['carry_forward_limit'],
+                    'days_allowed' => $quota ?? 0,
+                    'carry_forward_days' => $carry,
                     'is_active' => true,
                 ]
             );
 
-            AuditLogger::record($request, 'Leave Management', 'Created leave type', (string) $category->id, $category->name, null, "Quota {$data['annual_quota']}d");
+            AuditLogger::record($request, 'Leave Management', 'Created leave type', (string) $category->id, $category->name, null, 'Quota '.($quota ?? 0).'d');
             RealtimeEventService::publish('leave_categories', 'INSERT', $category->id, ['name' => $category->name], (int) $request->user()->id);
 
             return $category->load(['policies' => fn ($q) => $q->where('is_active', true)]);
@@ -398,22 +402,31 @@ class LeaveController extends Controller
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:120', Rule::unique('leave_categories', 'name')->ignore($leaveCategory->id)->where(fn ($q) => $q->where('is_active', true))],
             'code' => ['sometimes', 'nullable', 'string', 'max:20'],
-            'annual_quota' => ['sometimes', 'integer', 'min:0', 'max:366'],
+            'is_paid' => ['sometimes', 'boolean'],
+            'annual_quota' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:366'],
             'encashable' => ['sometimes', 'boolean'],
-            'carry_forward_limit' => ['sometimes', 'integer', 'min:0', 'max:366'],
+            'carry_forward_limit' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:366'],
             'description' => ['sometimes', 'nullable', 'string', 'max:500'],
         ]);
 
         $updated = DB::transaction(function () use ($request, $leaveCategory, $data): LeaveCategory {
             $locked = LeaveCategory::query()->lockForUpdate()->findOrFail($leaveCategory->id);
             $encashable = array_key_exists('encashable', $data) ? (bool) $data['encashable'] : (bool) ($locked->encashable ?? $locked->is_paid);
-            $quota = array_key_exists('annual_quota', $data) ? (int) $data['annual_quota'] : (int) $locked->annual_quota;
-            $carry = array_key_exists('carry_forward_limit', $data) ? (int) $data['carry_forward_limit'] : (int) $locked->carry_forward_limit;
+            $isPaid = array_key_exists('is_paid', $data)
+                ? (bool) $data['is_paid']
+                : (array_key_exists('encashable', $data) ? $encashable : (bool) $locked->is_paid);
+            $quota = array_key_exists('annual_quota', $data)
+                ? ($data['annual_quota'] !== null ? (int) $data['annual_quota'] : null)
+                : $locked->annual_quota;
+            $policyDays = $quota ?? ($locked->policies()->where('is_active', true)->orderByDesc('effective_year')->value('days_allowed') ?? 0);
+            $carry = array_key_exists('carry_forward_limit', $data) && $data['carry_forward_limit'] !== null
+                ? (int) $data['carry_forward_limit']
+                : (int) ($locked->carry_forward_limit ?? 0);
 
             $locked->update([
                 'name' => isset($data['name']) ? trim($data['name']) : $locked->name,
                 'code' => array_key_exists('code', $data) && $data['code'] !== null ? trim($data['code']) : $locked->code,
-                'is_paid' => $encashable,
+                'is_paid' => $isPaid,
                 'annual_quota' => $quota,
                 'encashable' => $encashable,
                 'carry_forward_limit' => $carry,
@@ -425,17 +438,17 @@ class LeaveController extends Controller
                 ['leave_category_id' => $locked->id, 'effective_year' => $year],
                 [
                     'name' => "Standard {$locked->name} {$year}",
-                    'days_allowed' => $quota,
+                    'days_allowed' => (int) $policyDays,
                     'carry_forward_days' => $carry,
                     'is_active' => true,
                 ]
             );
 
-            // Propagate updated quota to existing current-year employee balances for this category
-            if (array_key_exists('annual_quota', $data)) {
+            // Propagate updated quota to existing current & future year employee balances for this category
+            if (array_key_exists('annual_quota', $data) && $quota !== null) {
                 $existingBalances = EmployeeLeaveBalance::query()
                     ->where('leave_category_id', $locked->id)
-                    ->where('year', $year)
+                    ->where('year', '>=', $year)
                     ->lockForUpdate()
                     ->get();
 
@@ -444,6 +457,8 @@ class LeaveController extends Controller
                     $bal->remaining_days = max(0, (float) $quota - (float) $bal->used_days - (float) $bal->pending_days);
                     $bal->save();
                 }
+
+                RealtimeEventService::publish('leave_balances', 'UPDATE', $locked->id, ['leaveCategoryId' => $locked->id], (int) $request->user()->id);
             }
 
             AuditLogger::record($request, 'Leave Management', 'Updated leave type', (string) $locked->id, $locked->name);
@@ -517,6 +532,9 @@ class LeaveController extends Controller
         }
         if (array_key_exists('carryForwardLimit', $input) && ! array_key_exists('carry_forward_limit', $input)) {
             $input['carry_forward_limit'] = $input['carryForwardLimit'];
+        }
+        if (array_key_exists('isPaid', $input) && ! array_key_exists('is_paid', $input)) {
+            $input['is_paid'] = $input['isPaid'];
         }
         if (array_key_exists('isPaid', $input) && ! array_key_exists('encashable', $input)) {
             $input['encashable'] = $input['isPaid'];
