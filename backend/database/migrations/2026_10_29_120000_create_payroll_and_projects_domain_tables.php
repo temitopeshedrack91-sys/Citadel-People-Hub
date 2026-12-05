@@ -316,7 +316,7 @@ return new class extends Migration
                 $table->id();
                 $table->foreignId('leave_category_id')->constrained('leave_categories')->cascadeOnDelete();
                 $table->string('name');
-                $table->unsignedSmallInteger('days_allowed')->default(20);
+                $table->unsignedSmallInteger('days_allowed')->default(21);
                 $table->unsignedSmallInteger('carry_forward_days')->default(0);
                 $table->unsignedSmallInteger('effective_year')->default(2026);
                 $table->boolean('is_active')->default(true);

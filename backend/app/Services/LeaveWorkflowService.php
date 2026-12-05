@@ -11,6 +11,7 @@ use App\Models\SystemNotification;
 use App\Models\User;
 use App\Repositories\EmployeeRepository;
 use App\Repositories\LeaveRepository;
+use App\Services\LeaveWebhookDispatcher;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Carbon\Carbon;
@@ -32,6 +33,7 @@ class LeaveWorkflowService
     public function __construct(
         private readonly LeaveRepository $leaves,
         private readonly EmployeeRepository $employees,
+        private readonly LeaveWebhookDispatcher $webhooks,
     ) {}
 
     /**
@@ -310,8 +312,14 @@ class LeaveWorkflowService
 
             $record->update($updates);
             $this->reconcileLeaveBalance($record, $previousStatus, $newStatus, $nextStage);
+
             if ($newStatus === 'Approved' && $nextStage === 'COMPLETE') {
                 $this->syncApprovedLeaveAttendance($record, $employee);
+                $this->webhooks->dispatch((string) $record->id, 'approved', $this->webhookPayload($record));
+            }
+
+            if ($newStatus === 'Cancelled') {
+                $this->webhooks->dispatch((string) $record->id, 'cancelled', $this->webhookPayload($record));
             }
 
             AuditLogger::record(
@@ -361,6 +369,7 @@ class LeaveWorkflowService
         ]);
 
         $this->reconcileLeaveBalance($record, $previousStatus, 'Cancelled', $record->approval_stage);
+        $this->webhooks->dispatch((string) $record->id, 'cancelled', $this->webhookPayload($record));
         if ($previousStatus === 'Approved') {
             $this->clearLeaveAttendance($record);
         }
@@ -535,6 +544,23 @@ class LeaveWorkflowService
                 $balance->save();
             }
         }
+    }
+
+    private function webhookPayload(LeaveRequest $record): array
+    {
+        return [
+            'leave_request_id' => (string) $record->id,
+            'employee_id' => (string) $record->employee_id,
+            'employee_staff_id' => $record->employee_staff_id,
+            'employee_name' => $record->employee_name,
+            'leave_type' => $record->leave_type,
+            'start_date' => $record->start_date->format('Y-m-d'),
+            'end_date' => $record->end_date->format('Y-m-d'),
+            'total_days' => (int) $record->total_days,
+            'status' => $record->status,
+            'department_name' => $record->department_name,
+            'entity_name' => $record->entity_name,
+        ];
     }
 
     /**

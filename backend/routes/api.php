@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\HrmSettingController;
 use App\Http\Controllers\Api\IdentityLinkController;
 use App\Http\Controllers\Api\JobTitleController;
 use App\Http\Controllers\Api\LeaveController;
+use App\Http\Controllers\Api\LeaveWebhookController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OffboardingController;
 use App\Http\Controllers\Api\OrganizationController;
@@ -75,6 +76,12 @@ Route::prefix('v1')->group(function () {
         Route::get('/leave/balances', [LeaveController::class, 'balances']);
         Route::get('/employees/{employeeId}/leave-balances', [LeaveController::class, 'balances']);
         Route::post('/leave/entitlements', [LeaveController::class, 'storeEntitlement'])->middleware('throttle:mutations');
+
+        // Leave webhook endpoints (HR/Admin only)
+        Route::get('/leave/webhooks', [LeaveWebhookController::class, 'index']);
+        Route::post('/leave/webhooks', [LeaveWebhookController::class, 'store'])->middleware('throttle:mutations');
+        Route::delete('/leave/webhooks/{webhookEndpoint}', [LeaveWebhookController::class, 'destroy'])->middleware('throttle:mutations');
+        Route::get('/leave/webhooks/logs', [LeaveWebhookController::class, 'logs']);
 
         // Payroll Backend Endpoints
         Route::prefix('payroll')->group(function () {
