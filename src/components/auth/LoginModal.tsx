@@ -149,7 +149,7 @@ const DEMO_CREDENTIALS: {
     color: 'bg-[#174EA6] text-white',
     permissions: [
       'Employee self-service portal',
-      'Supabase database tasks & syncing',
+      'Laravel API tasks & syncing',
       'Shift schedules & leave requests',
       'Team notes & handovers',
     ],
@@ -585,7 +585,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     Citadel People Hub Demo Accounts (All 7 Users)
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    Pre-provisioned in Supabase PostgreSQL &bull; Click to sign in or copy credentials.
+                    Pre-provisioned in the Laravel API &bull; Click to sign in or copy credentials.
                   </p>
                 </div>
                 <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-full">

@@ -2,7 +2,8 @@
  * Data Service Singleton Instances
  * Citadel People Hub
  *
- * Connected directly to Supabase PostgreSQL & Storage, with optional Laravel API adapter.
+ * Connected to the authenticated Laravel API, with local mock fallback for
+ * isolated UI development.
  */
 
 import {
@@ -29,7 +30,7 @@ import {
   LaravelHrmSettingRepository,
 } from './laravelAdapter';
 import { isLaravelApiConfigured } from './laravelClient';
-import { canUseSupabaseDirectAccess, shouldUseLaravelBackend } from '../utils/authMode';
+import { shouldUseLaravelBackend } from '../utils/authMode';
 import {
   IAttendanceRepository,
   IAuditRepository,
@@ -65,68 +66,46 @@ import {
   MockHolidayRepository,
   MockHrmSettingRepository,
 } from './mockRepository';
-import {
-  SupabaseAttendanceRepository,
-  SupabaseAuditRepository,
-  SupabaseDocumentRepository,
-  SupabaseEmployeeRepository,
-  SupabaseLeaveRepository,
-  SupabaseNotificationRepository,
-  SupabaseOrganizationRepository,
-  SupabaseTalentRepository,
-  SupabasePayrollRepository,
-} from './supabaseAdapter';
 
-// Production and configured environments use the authenticated API. Browser
-// database access is limited to an explicit local-development opt-in because
-// the canonical project's RLS and Storage policies have not been verified.
-// In test environments, mock repositories are used for UI isolation unless direct integration tests instantiate Laravel adapters.
 export const useLaravelApi = import.meta.env.MODE === 'test'
   ? false
   : shouldUseLaravelBackend(import.meta.env.PROD, isLaravelApiConfigured());
-const useSupabaseDirectAccess = import.meta.env.MODE === 'test'
-  ? false
-  : canUseSupabaseDirectAccess(
-      import.meta.env.DEV,
-      useLaravelApi,
-      import.meta.env.VITE_ENABLE_SUPABASE_DIRECT_DEV_ACCESS === 'true'
-    );
 
 export const employeeRepository: IEmployeeRepository = useLaravelApi
   ? new LaravelEmployeeRepository()
-  : useSupabaseDirectAccess ? new SupabaseEmployeeRepository() : new MockEmployeeRepository();
+  : new MockEmployeeRepository();
 
 export const organizationRepository = useLaravelApi
   ? new LaravelOrganizationRepository()
-  : useSupabaseDirectAccess ? new SupabaseOrganizationRepository() : new MockOrganizationRepository();
+  : new MockOrganizationRepository();
 
 export const leaveRepository: ILeaveRepository = useLaravelApi
   ? new LaravelLeaveRepository()
-  : useSupabaseDirectAccess ? new SupabaseLeaveRepository() : new MockLeaveRepository();
+  : new MockLeaveRepository();
 
 export const attendanceRepository: IAttendanceRepository = useLaravelApi
   ? new LaravelAttendanceRepository()
-  : useSupabaseDirectAccess ? new SupabaseAttendanceRepository() : new MockAttendanceRepository();
+  : new MockAttendanceRepository();
 
 export const auditRepository: IAuditRepository = useLaravelApi
   ? new LaravelAuditRepository()
-  : useSupabaseDirectAccess ? new SupabaseAuditRepository() : new MockAuditRepository();
+  : new MockAuditRepository();
 
 export const documentRepository = useLaravelApi
   ? new LaravelDocumentRepository()
-  : useSupabaseDirectAccess ? new SupabaseDocumentRepository() : new MockDocumentRepository();
+  : new MockDocumentRepository();
 
 export const notificationRepository = useLaravelApi
   ? new LaravelNotificationRepository()
-  : useSupabaseDirectAccess ? new SupabaseNotificationRepository() : new MockNotificationRepository();
+  : new MockNotificationRepository();
 
 export const talentRepository: ITalentRepository = useLaravelApi
   ? new LaravelTalentRepository()
-  : useSupabaseDirectAccess ? new SupabaseTalentRepository() : new MockTalentRepository();
+  : new MockTalentRepository();
 
 export const payrollRepository = useLaravelApi
   ? new LaravelPayrollRepository()
-  : useSupabaseDirectAccess ? new SupabasePayrollRepository() : new MockPayrollRepository();
+  : new MockPayrollRepository();
 
 export const classificationRepository = useLaravelApi
   ? new LaravelClassificationRepository()

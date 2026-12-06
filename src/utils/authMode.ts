@@ -22,14 +22,3 @@ export function shouldUseLaravelBackend(
 ): boolean {
   return isProduction || isConfigured || isApiDataModeForced(dataMode);
 }
-
-export function canUseSupabaseDirectAccess(
-  isDevelopmentBuild: boolean,
-  backendEnabled: boolean,
-  directAccessExplicitlyEnabled: boolean
-): boolean {
-  if (isApiDataModeForced()) {
-    return false;
-  }
-  return isDevelopmentBuild && !backendEnabled && directAccessExplicitlyEnabled;
-}

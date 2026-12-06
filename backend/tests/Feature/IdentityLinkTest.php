@@ -274,7 +274,7 @@ class IdentityLinkTest extends TestCase
             'password' => 'Password123!',
         ])->assertOk()
             ->assertJsonPath('user.identityVerified', false)
-            ->assertJsonPath('user.supabaseUserId', null);
+            ->assertJsonPath('user.identityUserId', null);
     }
 
     public function test_linked_user_auth_response_shows_identity_verified_true(): void
@@ -304,7 +304,7 @@ class IdentityLinkTest extends TestCase
         IdentityLink::create([
             'user_id' => $user->id,
             'employee_id' => $employee->id,
-            'provider' => 'supabase',
+            'provider' => 'local',
             'provider_user_id' => '550e8400-e29b-41d4-a716-446655440003',
             'status' => 'verified',
             'verification_method' => 'hr_review',
@@ -316,7 +316,7 @@ class IdentityLinkTest extends TestCase
             'password' => 'Password123!',
         ])->assertOk()
             ->assertJsonPath('user.identityVerified', true)
-            ->assertJsonPath('user.supabaseUserId', '550e8400-e29b-41d4-a716-446655440003');
+            ->assertJsonPath('user.identityUserId', '550e8400-e29b-41d4-a716-446655440003');
     }
 
     public function test_revoked_identity_link_is_not_valid(): void
@@ -346,7 +346,7 @@ class IdentityLinkTest extends TestCase
         $link = IdentityLink::create([
             'user_id' => $user->id,
             'employee_id' => $employee->id,
-            'provider' => 'supabase',
+            'provider' => 'local',
             'provider_user_id' => '550e8400-e29b-41d4-a716-446655440004',
             'status' => 'verified',
             'verification_method' => 'hr_review',
@@ -425,7 +425,7 @@ class IdentityLinkTest extends TestCase
         IdentityLink::create([
             'user_id' => $user->id,
             'employee_id' => $employee->id,
-            'provider' => 'supabase',
+            'provider' => 'local',
             'provider_user_id' => '550e8400-e29b-41d4-a716-446655440006',
             'status' => 'verified',
             'verification_method' => 'hr_review',
@@ -470,11 +470,11 @@ class IdentityLinkTest extends TestCase
 
         $this->assertDatabaseHas('audit_logs', [
             'module' => 'Identity Management',
-            'action' => 'Linked Supabase identity',
+            'action' => 'Linked identity',
         ]);
 
         $logEntry = AuditLog::where('module', 'Identity Management')
-            ->where('action', 'Linked Supabase identity')
+            ->where('action', 'Linked identity')
             ->first();
         $this->assertNotNull($logEntry, 'Audit log entry should exist');
         $this->assertEquals($this->admin->id, $logEntry->user_id);

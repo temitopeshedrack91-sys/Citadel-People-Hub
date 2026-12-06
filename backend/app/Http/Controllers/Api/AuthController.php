@@ -157,7 +157,7 @@ class AuthController extends Controller
 
         $identityLink = IdentityLink::query()
             ->where('user_id', $user->id)
-            ->where('provider', 'supabase')
+            ->where('provider', 'local')
             ->where('status', IdentityLink::STATUS_VERIFIED)
             ->whereNull('revoked_at')
             ->first();
@@ -184,7 +184,7 @@ class AuthController extends Controller
             'departmentId' => $user->department_id ?? $employee?->department_id,
             'departmentName' => $user->department?->name ?? $employee?->department?->name,
             'jobTitle' => $user->job_title ?? $employee?->job_title,
-            'supabaseUserId' => $identityLink?->provider_user_id,
+            'identityUserId' => $identityLink?->provider_user_id,
             'identityVerified' => $identityLink !== null && $employee !== null,
         ];
     }

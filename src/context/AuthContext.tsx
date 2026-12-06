@@ -10,9 +10,8 @@ import React, { createContext, useContext, useState, useMemo, useEffect } from '
 import { User, UserRole, RolePermissions } from '../types';
 import { getLaravelAccessToken, isLaravelApiConfigured, requestLaravel, requestLaravelData, setLaravelAccessToken } from '../services/laravelClient';
 import { realtimeSync } from '../services/realtimeSync';
-import { authService, type AuthUser } from '../services/supabaseService';
 import { getRolePermissions, isManagerUser } from '../utils/rbac';
-import { canUseLocalPersonaAuthentication, canUseSupabaseDirectAccess, shouldUseLaravelBackend } from '../utils/authMode';
+import { canUseLocalPersonaAuthentication, shouldUseLaravelBackend } from '../utils/authMode';
 
 export interface PersonaOption {
   user: User;
@@ -204,7 +203,7 @@ export const PRESET_PERSONAS: PersonaOption[] = import.meta.env.DEV ? [
       permissions: ['self_service'],
     },
     badgeLabel: 'Backend Lead',
-    description: 'Core platform architect for Supabase PostgreSQL syncing, offline cache, and API resilience.',
+      description: 'Core platform architect for Laravel API syncing, offline cache, and API resilience.',
   },
 
   // 8. Data & Growth Analyst (People & Culture Intelligence)
@@ -278,29 +277,6 @@ const SUPPORTED_ROLES: UserRole[] = [
   'DEPARTMENT_HEAD',
   'SYSTEM_ADMIN',
 ];
-
-function resolveSupabaseRole(role?: string | null): UserRole {
-  const normalizedRole = role?.trim().toUpperCase();
-  return normalizedRole && SUPPORTED_ROLES.includes(normalizedRole as UserRole)
-    ? normalizedRole as UserRole
-    : 'EMPLOYEE';
-}
-
-function createSupabasePersona(authUser: AuthUser): PersonaOption {
-  const role = resolveSupabaseRole(authUser.role);
-  return {
-    user: {
-      ...DEFAULT_PERSONA.user,
-      id: authUser.id,
-      name: authUser.fullName || authUser.email.split('@')[0],
-      email: authUser.email,
-      role,
-      jobTitle: role === 'EMPLOYEE' ? 'Employee' : role.replaceAll('_', ' '),
-    },
-    badgeLabel: role.replaceAll('_', ' '),
-    description: `Authenticated Supabase account: ${authUser.email}`,
-  };
-}
 
 function createLaravelPersona(user: {
   id: string;
@@ -395,15 +371,10 @@ export const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 /**
  * React Provider wrapping the application to manage session tokens,
- * user persona hydration from Laravel or Supabase, and dynamic RBAC evaluation.
+ * user persona hydration from the Laravel API, and dynamic RBAC evaluation.
  */
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const backendEnabled = shouldUseLaravelBackend(import.meta.env.PROD, isLaravelApiConfigured());
-  const supabaseAuthEnabled = canUseSupabaseDirectAccess(
-    import.meta.env.DEV,
-    backendEnabled,
-    import.meta.env.VITE_ENABLE_SUPABASE_DIRECT_DEV_ACCESS === 'true'
-  );
   const localPersonaAuthenticationEnabled = canUseLocalPersonaAuthentication(
     import.meta.env.DEV,
     backendEnabled,
@@ -479,70 +450,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return () => { isMounted = false; };
     }
 
-    const storedAuth = localStorage.getItem('citadel_authenticated');
-    if (storedAuth === 'true' && typeof authService?.onAuthStateChange === 'function') {
-      const { data: authListener } = authService.onAuthStateChange((user) => {
-        if (user) {
-          setCurrentPersona(createSupabasePersona(user));
-          try {
-            localStorage.setItem('citadel_authenticated', 'true');
-            localStorage.removeItem('citadel_logged_out');
-          } catch {}
-          setIsAuthenticated(true);
-        } else if (!localPersonaAuthenticationEnabled) {
-          setCurrentPersona(DEFAULT_PERSONA);
-          setIsAuthenticated(false);
-        }
-      });
-
-      return () => {
-        isMounted = false;
-        authListener?.subscription.unsubscribe();
-      };
-    }
-
-    if (!supabaseAuthEnabled) {
+    if (!localPersonaAuthenticationEnabled) {
       setIsAuthenticated(false);
       return () => { isMounted = false; };
     }
 
-    authService.getCurrentUser().then((user) => {
-      try {
-        if (localStorage.getItem('citadel_logged_out') === 'true') {
-          return;
-        }
-      } catch {}
-      if (isMounted && user) {
-        setCurrentPersona(createSupabasePersona(user));
-        try {
-          localStorage.setItem('citadel_authenticated', 'true');
-          localStorage.removeItem('citadel_logged_out');
-        } catch {}
-        setIsAuthenticated(true);
-      } else if (isMounted && !localPersonaAuthenticationEnabled) {
-        setIsAuthenticated(false);
-      }
-    });
+    const storedAuth = localStorage.getItem('citadel_authenticated');
+    if (storedAuth === 'true') {
+      setIsAuthenticated(true);
+    }
 
-    const { data: authListener } = authService.onAuthStateChange((user) => {
-      if (user) {
-        setCurrentPersona(createSupabasePersona(user));
-        try {
-          localStorage.setItem('citadel_authenticated', 'true');
-          localStorage.removeItem('citadel_logged_out');
-        } catch {}
-        setIsAuthenticated(true);
-      } else if (!localPersonaAuthenticationEnabled) {
-        setCurrentPersona(DEFAULT_PERSONA);
-        setIsAuthenticated(false);
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      authListener?.subscription.unsubscribe();
-    };
-  }, [backendEnabled, defaultPersona, localPersonaAuthenticationEnabled, supabaseAuthEnabled]);
+    return () => { isMounted = false; };
+  }, [backendEnabled, defaultPersona, localPersonaAuthenticationEnabled]);
 
   useEffect(() => {
     if (!backendEnabled) return;
@@ -590,31 +509,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       throw new Error('New accounts must be provisioned by an administrator while the Laravel API is active.');
     }
 
-    if (!supabaseAuthEnabled) {
-      throw new Error('Account registration requires the Laravel API or explicit local Supabase development access.');
-    }
-
-    const signupData = await authService.signUp(email, password, name);
-    if (!signupData.user) {
-      throw new Error('Account registration did not return a user. Please try again.');
-    }
-
-    if (!signupData.session) {
-      return { requiresEmailConfirmation: true };
-    }
-
-    const authenticatedUser = await authService.getCurrentUser();
-    if (!authenticatedUser) {
-      throw new Error('The new account is not available yet. Confirm your work email, then sign in.');
-    }
-
-    setCurrentPersona(createSupabasePersona(authenticatedUser));
-    try {
-      localStorage.removeItem('citadel_logged_out');
-      localStorage.setItem('citadel_authenticated', 'true');
-    } catch {}
-    setIsAuthenticated(true);
-    return { requiresEmailConfirmation: false };
+    throw new Error('Account registration requires the Laravel API.');
   };
 
   const login = async (email: string, password: string) => {
@@ -643,29 +538,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
-    if (!supabaseAuthEnabled) {
-      throw new Error('Sign-in requires the Laravel API or explicit local Supabase development access.');
-    }
-
-    const { user: supabaseUser } = await authService.signIn(cleanEmail, password);
-    if (!supabaseUser) {
-      throw new Error('Sign-in failed. Please check your credentials and try again.');
-    }
-    const authenticatedUser = await authService.getCurrentUser();
-    if (!authenticatedUser) {
-      throw new Error('Your account profile could not be loaded. Please contact the system administrator.');
-    }
-
-    const persona = createSupabasePersona(authenticatedUser);
-    setCurrentPersona(persona);
-    if (persona.user.role === 'PCCM_SUPER_ADMIN') {
-      setSelectedEntityFilter('all');
-    }
-    try {
-      localStorage.removeItem('citadel_logged_out');
-      localStorage.setItem('citadel_authenticated', 'true');
-    } catch {}
-    setIsAuthenticated(true);
+    throw new Error('Sign-in requires the Laravel API.');
   };
 
   const logout = async () => {
@@ -673,11 +546,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem('citadel_logged_out', 'true');
       localStorage.removeItem('citadel_authenticated');
     } catch {}
-    if (supabaseAuthEnabled) {
-      try {
-        await authService.signOut();
-      } catch {}
-    }
     if (backendEnabled) {
       try {
         await requestLaravel('/auth/logout', { method: 'POST' });
@@ -715,10 +583,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         },
       }));
       return;
-    }
-
-    if (supabaseAuthEnabled) {
-      throw new Error('Profile updates are not configured for the Supabase development adapter.');
     }
 
     setCurrentPersona((prev) => ({

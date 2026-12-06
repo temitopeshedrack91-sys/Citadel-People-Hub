@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canUseLocalPersonaAuthentication, canUseSupabaseDirectAccess, shouldUseLaravelBackend } from '../utils/authMode';
+import { canUseLocalPersonaAuthentication, shouldUseLaravelBackend } from '../utils/authMode';
 
 describe('local persona authentication', () => {
   it('is available in development when no authenticated backend is configured', () => {
@@ -29,16 +29,7 @@ describe('production data plane selection', () => {
     expect(shouldUseLaravelBackend(false, true)).toBe(true);
   });
 
-  it('keeps local Supabase/demo mode in development without an API', () => {
+  it('keeps local demo mode in development without an API', () => {
     expect(shouldUseLaravelBackend(false, false)).toBe(false);
-  });
-});
-
-describe('direct Supabase access', () => {
-  it('is disabled unless explicitly enabled in a development build without Laravel', () => {
-    expect(canUseSupabaseDirectAccess(true, false, true)).toBe(true);
-    expect(canUseSupabaseDirectAccess(true, false, false)).toBe(false);
-    expect(canUseSupabaseDirectAccess(true, true, true)).toBe(false);
-    expect(canUseSupabaseDirectAccess(false, false, true)).toBe(false);
   });
 });

@@ -12,7 +12,7 @@ return new class extends Migration
             $table->id();
             $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
             $table->foreignId('employee_id')->nullable()->constrained('employees')->nullOnDelete();
-            $table->string('provider', 40)->default('supabase');
+            $table->string('provider', 40)->default('local');
             $table->string('provider_user_id', 128);
             $table->string('status', 30)->default('pending')->index();
             $table->string('verification_method', 60);

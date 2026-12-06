@@ -1,20 +1,17 @@
 /**
  * Citadel Realtime Synchronization Service
  *
- * Supports two transports seamlessly:
- * 1. Laravel SSE Stream (/api/v1/realtime/stream) + incremental polling fallback + BroadcastChannel.
- * 2. Supabase Realtime Postgres Changes WebSocket when running directly against Supabase / unit tests.
+ * Transport: Laravel SSE Stream (/api/v1/realtime/stream) + incremental
+ * polling fallback + BroadcastChannel / local-mutation events.
  */
 
-import { RealtimeChannel, RealtimePostgresChangesPayload } from '@supabase/supabase-js';
-import { supabase } from '../utils/supabase/client';
 import {
   getLaravelAccessToken,
   getLaravelApiBaseUrl,
   isLaravelApiConfigured,
   requestLaravelData,
 } from './laravelClient';
-import { canUseSupabaseDirectAccess, shouldUseLaravelBackend } from '../utils/authMode';
+import { shouldUseLaravelBackend } from '../utils/authMode';
 
 export type RealtimeTable =
   | 'employees'
@@ -50,15 +47,12 @@ export type RealtimeTable =
 export type RealtimeEventType = 'INSERT' | 'UPDATE' | 'DELETE' | '*';
 
 export type RealtimeCallback<T extends { [key: string]: any } = { [key: string]: any }> = (
-  payload: RealtimePostgresChangesPayload<T>
+  payload: Record<string, any>
 ) => void;
 
 interface ChannelSubscriptionState {
-  channel: RealtimeChannel | null;
   subscribers: Map<RealtimeCallback<any>, RealtimeEventType>;
-  reconnectAttempts: number;
-  reconnectTimer?: ReturnType<typeof setTimeout> | null;
-  status: 'SUBSCRIBED' | 'TIMED_OUT' | 'CHANNEL_ERROR' | 'CLOSED' | 'CONNECTING';
+  status: 'SUBSCRIBED' | 'CLOSED' | 'CONNECTING';
 }
 
 interface RealtimeEventItem {
@@ -72,7 +66,6 @@ interface RealtimeEventItem {
 
 class RealtimeSyncManager {
   private channels = new Map<string, ChannelSubscriptionState>();
-  private readonly maxReconnectAttempts = 5;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private sseAbortController: AbortController | null = null;
   private sseConnecting = false;
@@ -95,16 +88,6 @@ class RealtimeSyncManager {
     return shouldUseLaravelBackend(import.meta.env.PROD, isLaravelApiConfigured());
   }
 
-  private shouldUseSupabaseRealtime(useLaravel: boolean): boolean {
-    if (useLaravel) return false;
-    if (import.meta.env.MODE === 'test') return true;
-    return canUseSupabaseDirectAccess(
-      import.meta.env.DEV,
-      useLaravel,
-      import.meta.env.VITE_ENABLE_SUPABASE_DIRECT_DEV_ACCESS === 'true'
-    );
-  }
-
   public subscribe<T extends { [key: string]: any } = { [key: string]: any }>(
     table: RealtimeTable,
     callback: RealtimeCallback<T>,
@@ -112,13 +95,13 @@ class RealtimeSyncManager {
   ): () => void {
     const channelKey = `realtime:${table}`;
     const useLaravel = this.shouldUseLaravelRealtime();
-    const useSupabase = this.shouldUseSupabaseRealtime(useLaravel);
     let state = this.channels.get(channelKey);
 
     if (!state) {
-      state = useSupabase
-        ? this.initSupabaseChannel(channelKey, table, event)
-        : this.initLaravelChannel();
+      state = {
+        subscribers: new Map(),
+        status: 'SUBSCRIBED',
+      };
       this.channels.set(channelKey, state);
     }
 
@@ -137,32 +120,12 @@ class RealtimeSyncManager {
       currentState.subscribers.delete(callback);
 
       if (currentState.subscribers.size === 0) {
-        if (currentState.reconnectTimer) {
-          clearTimeout(currentState.reconnectTimer);
-          currentState.reconnectTimer = null;
-        }
-        if (currentState.channel) {
-          try {
-            supabase.removeChannel(currentState.channel);
-          } catch (err) {
-            console.warn(`[RealtimeSync] Error removing channel ${channelKey}:`, err);
-          }
-        }
         this.channels.delete(channelKey);
 
         if (this.channels.size === 0) {
           this.teardownLaravelTransport();
         }
       }
-    };
-  }
-
-  private initLaravelChannel(): ChannelSubscriptionState {
-    return {
-      channel: null,
-      subscribers: new Map(),
-      reconnectAttempts: 0,
-      status: 'SUBSCRIBED',
     };
   }
 
@@ -209,7 +172,6 @@ class RealtimeSyncManager {
       void this.pollLaravelEventsNow(true);
       this.pollTimer = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-        // When SSE is healthy, polling acts only as a lightweight fallback sync
         if (!this.sseConnected) {
           void this.pollLaravelEventsNow();
         }
@@ -455,7 +417,7 @@ class RealtimeSyncManager {
     }
   };
 
-  private emitToTable(table: string, payload: RealtimePostgresChangesPayload<any>): void {
+  private emitToTable(table: string, payload: Record<string, any>): void {
     const channelKey = `realtime:${table}`;
     const state = this.channels.get(channelKey);
     if (!state) return;
@@ -480,107 +442,6 @@ class RealtimeSyncManager {
         })
       );
     }
-  }
-
-  private initSupabaseChannel(
-    channelKey: string,
-    table: RealtimeTable,
-    event: RealtimeEventType
-  ): ChannelSubscriptionState {
-    const state: ChannelSubscriptionState = {
-      channel: null,
-      subscribers: new Map(),
-      reconnectAttempts: 0,
-      status: 'CONNECTING',
-    };
-
-    const setup = () => {
-      const channel = supabase
-        .channel(channelKey)
-        .on(
-          'postgres_changes' as any,
-          { event, schema: 'public', table },
-          (payload: RealtimePostgresChangesPayload<any>) => {
-            const incomingType = String((payload as any)?.eventType || '').toUpperCase();
-            state.subscribers.forEach((subscribedEvent, cb) => {
-              if (
-                subscribedEvent !== '*' &&
-                incomingType &&
-                subscribedEvent.toUpperCase() !== incomingType
-              ) {
-                return;
-              }
-              try {
-                cb(payload);
-              } catch (cbErr) {
-                console.error(`[RealtimeSync] Callback error for ${table}:`, cbErr);
-              }
-            });
-
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new CustomEvent('citadel:realtime-change', {
-                  detail: { table, payload },
-                })
-              );
-            }
-          }
-        )
-        .subscribe((status) => {
-          state.status = status as any;
-
-          if (status === 'SUBSCRIBED') {
-            state.reconnectAttempts = 0;
-          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            console.warn(`[RealtimeSync] Channel ${channelKey} received status ${status}. Attempting reconnection...`);
-            this.handleReconnect(channelKey, table, event);
-          }
-        });
-
-      state.channel = channel;
-    };
-
-    setup();
-    return state;
-  }
-
-  private handleReconnect(channelKey: string, table: RealtimeTable, event: RealtimeEventType) {
-    const state = this.channels.get(channelKey);
-    if (!state || state.subscribers.size === 0) return;
-
-    if (import.meta.env.MODE === 'test' && !(supabase.channel as any)?._isMockFunction) {
-      return;
-    }
-
-    if (state.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.error(`[RealtimeSync] Max reconnection attempts reached for ${channelKey}.`);
-      return;
-    }
-
-    state.reconnectAttempts++;
-    const delay = Math.min(1000 * Math.pow(2, state.reconnectAttempts), 15000);
-
-    if (state.reconnectTimer) {
-      clearTimeout(state.reconnectTimer);
-    }
-
-    state.reconnectTimer = setTimeout(async () => {
-      state.reconnectTimer = null;
-      if (!this.channels.has(channelKey) || state.subscribers.size === 0) return;
-      try {
-        if (state.channel) {
-          await supabase.removeChannel(state.channel);
-        }
-      } catch {}
-      try {
-        const fresh = this.initSupabaseChannel(channelKey, table, event);
-        fresh.subscribers = state.subscribers;
-        fresh.reconnectAttempts = state.reconnectAttempts;
-        this.channels.set(channelKey, fresh);
-      } catch (err) {
-        console.warn(`[RealtimeSync] Reconnect error for ${channelKey}:`, err);
-      }
-    }, delay);
   }
 
   public getActiveSubscriptions(): Record<string, { subscribers: number; status: string }> {

@@ -12,7 +12,7 @@ class LinkIdentity extends Command
 {
     protected $signature = 'identity:link
         {user : User email address or ID}
-        {provider_user_id : The provider user ID (UUID for Supabase)}
+        {provider_user_id : The provider user ID (UUID)}
         {--verification_method= : Verification method (e.g., staff_id_manual, hr_review)}
         {--evidence= : Optional evidence reference}
         {--staff_id= : Required staff ID for verification}';
@@ -70,7 +70,7 @@ class LinkIdentity extends Command
         }
 
         $existingVerified = IdentityLink::query()
-            ->where('provider', 'supabase')
+            ->where('provider', 'local')
             ->where('provider_user_id', $providerUserId)
             ->where('status', IdentityLink::STATUS_VERIFIED)
             ->first();

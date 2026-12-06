@@ -79,7 +79,7 @@ class IdentityLinkController extends Controller
     {
         $links = IdentityLink::query()
             ->where('user_id', $request->user()->id)
-            ->where('provider', 'supabase')
+            ->where('provider', 'local')
             ->where('status', IdentityLink::STATUS_VERIFIED)
             ->whereNull('revoked_at')
             ->first();

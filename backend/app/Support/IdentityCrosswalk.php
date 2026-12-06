@@ -33,7 +33,7 @@ class IdentityCrosswalk
 
         $link = DB::transaction(function () use ($user, $employee, $providerUserId, $verificationMethod, $verificationEvidence, $evidenceReference, $actor, $request): IdentityLink {
             $existingVerifiedProvider = IdentityLink::query()
-                ->where('provider', 'supabase')
+                ->where('provider', 'local')
                 ->where('provider_user_id', $providerUserId)
                 ->where('status', IdentityLink::STATUS_VERIFIED)
                 ->first();
@@ -43,13 +43,13 @@ class IdentityCrosswalk
 
             $existingVerifiedUser = IdentityLink::query()
                 ->where('user_id', $user->id)
-                ->where('provider', 'supabase')
+                ->where('provider', 'local')
                 ->where('status', IdentityLink::STATUS_VERIFIED)
                 ->first();
             $existingVerifiedEmployee = $employee->id !== null
                 ? IdentityLink::query()
                     ->where('employee_id', $employee->id)
-                    ->where('provider', 'supabase')
+                    ->where('provider', 'local')
                     ->where('status', IdentityLink::STATUS_VERIFIED)
                     ->first()
                 : null;
@@ -64,7 +64,7 @@ class IdentityCrosswalk
             $link = IdentityLink::create([
                 'user_id' => $user->id,
                 'employee_id' => $employee->id,
-                'provider' => 'supabase',
+                'provider' => 'local',
                 'provider_user_id' => $providerUserId,
                 'status' => IdentityLink::STATUS_VERIFIED,
                 'verification_method' => $verificationMethod,
@@ -80,7 +80,7 @@ class IdentityCrosswalk
                 'user_name' => $actor->name,
                 'user_role' => $actor->role,
                 'module' => 'Identity Management',
-                'action' => 'Linked Supabase identity',
+                'action' => 'Linked identity',
                 'record_affected_id' => (string) $link->id,
                 'record_affected_title' => "User {$user->email} → {$employee->staff_id}",
                 'previous_value' => null,
@@ -136,7 +136,7 @@ class IdentityCrosswalk
     {
         return IdentityLink::query()
             ->where('user_id', $user->id)
-            ->where('provider', 'supabase')
+            ->where('provider', 'local')
             ->where('status', IdentityLink::STATUS_VERIFIED)
             ->whereNull('revoked_at')
             ->first();
@@ -145,7 +145,7 @@ class IdentityCrosswalk
     public function verifiedLinkByProviderUserId(string $providerUserId): ?IdentityLink
     {
         return IdentityLink::query()
-            ->where('provider', 'supabase')
+            ->where('provider', 'local')
             ->where('provider_user_id', $providerUserId)
             ->where('status', IdentityLink::STATUS_VERIFIED)
             ->whereNull('revoked_at')
@@ -162,7 +162,7 @@ class IdentityCrosswalk
     public function scopeEmployeesByVerifiedIdentity(Builder $query): Builder
     {
         return $query->whereHas('identityLinks', function (Builder $q) {
-            $q->where('provider', 'supabase')
+            $q->where('provider', 'local')
                 ->where('status', IdentityLink::STATUS_VERIFIED)
                 ->whereNull('revoked_at');
         });

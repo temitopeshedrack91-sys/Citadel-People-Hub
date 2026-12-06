@@ -1,8 +1,9 @@
 /**
- * React Hook for Realtime Supabase Database Table Synchronization
- * 
- * Automatically subscribes a component to real-time events on any Supabase table
- * and performs strict cleanup on component unmount.
+ * React Hook for Realtime Table Synchronization
+ *
+ * Automatically subscribes a component to real-time events on any table
+ * via the Laravel SSE / BroadcastChannel transport and performs strict
+ * cleanup on component unmount.
  */
 
 import { useEffect, useRef } from 'react';

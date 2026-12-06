@@ -8,9 +8,8 @@ import {VitePWA} from 'vite-plugin-pwa';
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const apiBaseUrl = env.VITE_API_BASE_URL || process.env.VITE_API_BASE_URL;
-  const supabaseUrl = env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
-  if (command === 'build' && !apiBaseUrl?.trim() && !supabaseUrl?.trim()) {
-    throw new Error('VITE_API_BASE_URL or Supabase configuration must be set before building the production frontend.');
+  if (command === 'build' && !apiBaseUrl?.trim()) {
+    throw new Error('VITE_API_BASE_URL must be set before building the production frontend.');
   }
 
   return {
@@ -73,7 +72,6 @@ export default defineConfig(({ mode, command }) => {
             if (id.includes('node_modules')) {
               if (id.includes('lucide-react')) return 'vendor-lucide';
               if (id.includes('framer-motion') || id.includes('motion-dom')) return 'vendor-motion';
-              if (id.includes('@supabase') || id.includes('supabase-js')) return 'vendor-supabase';
               if (id.includes('xlsx')) return 'vendor-xlsx';
               return 'vendor';
             }
