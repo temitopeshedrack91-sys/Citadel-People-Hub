@@ -265,6 +265,29 @@ npm run lint && npx vitest run && npm run build
 
 ---
 
+## Developer & Intellectual Property
+
+Originally designed, developed and authored by:
+
+**Vincent Agber**
+
+Original GitHub Repository:
+https://github.com/vincentagber/Citadel-People-Hub
+
+Copyright © 2026 Vincent Agber.
+All Rights Reserved.
+
+This project is protected by its applicable
+software licence and intellectual property rights.
+
+For authorized modifications, commercial
+licensing, or redistribution permissions,
+contact the original developer.
+
+**Original Developer: Vincent Agber**
+
+---
+
 ## License
 
 MIT
