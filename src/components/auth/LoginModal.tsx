@@ -30,6 +30,8 @@ interface LoginModalProps {
   initialTab?: 'signin' | 'register' | 'personas';
 }
 
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || '';
+
 const DEMO_CREDENTIALS: {
   email: string;
   name: string;
@@ -48,7 +50,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'PCCM Super Admin',
     jobTitle: 'Chief People Officer',
     department: 'People & Culture',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-[#0B1F3A] text-white',
     permissions: [
       'Full cross-entity administration',
@@ -65,7 +67,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'Head of Technology',
     jobTitle: 'Head of Technology & Systems',
     department: 'Technology & Systems',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-[#174EA6] text-white',
     permissions: [
       'Biometric hardware & terminal telemetry',
@@ -81,7 +83,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'Business Head',
     jobTitle: 'President & General Overseer',
     department: 'Pastoral & Ministry Operations',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-slate-800 text-white',
     permissions: [
       'Group Executive Council oversight',
@@ -97,7 +99,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'Lead Product Designer',
     jobTitle: 'Lead Product Designer',
     department: 'Technology & Systems',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-slate-200 text-slate-800',
     permissions: [
       'Employee self-service portal',
@@ -113,7 +115,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'Senior Android Engineer',
     jobTitle: 'Senior Android Engineer',
     department: 'Technology & Systems',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-[#174EA6] text-white',
     permissions: [
       'Employee self-service portal',
@@ -129,7 +131,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'QA & Review Lead',
     jobTitle: 'QA & Review Lead',
     department: 'Technology & Systems',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-[#0B1F3A] text-white',
     permissions: [
       'Employee self-service portal',
@@ -145,7 +147,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'Backend Systems Lead',
     jobTitle: 'Backend & Offline Systems Lead',
     department: 'Technology & Systems',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-[#174EA6] text-white',
     permissions: [
       'Employee self-service portal',
@@ -161,7 +163,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'Data & Growth Analyst',
     jobTitle: 'Data & Growth Analyst',
     department: 'People & Culture',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-slate-100 text-slate-800 font-bold',
     permissions: [
       'Employee self-service portal',
@@ -177,7 +179,7 @@ const DEMO_CREDENTIALS: {
     roleLabel: 'Read-Only Viewer',
     jobTitle: 'Compliance Auditor (Viewer)',
     department: 'Audit & Governance',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
     color: 'bg-zinc-800 text-zinc-100 font-bold',
     permissions: [
       'Read-only directory & documents',
@@ -437,7 +439,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <div>
                     <div className="flex items-center justify-between mb-1">
                       <label className="block text-xs font-semibold text-slate-700">Password</label>
-                      {import.meta.env.DEV && localDemoAuthenticationEnabled && <span className="text-[11px] text-slate-400">Default: Password123!</span>}
+                      {import.meta.env.DEV && localDemoAuthenticationEnabled && <span className="text-[11px] text-slate-400">Demo password via VITE_DEMO_PASSWORD</span>}
                     </div>
                     <div className="relative">
                       <input
@@ -589,7 +591,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </p>
                 </div>
                 <span className="text-[10px] font-mono font-bold bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-full">
-                  Password: Password123!
+                  Demo password via VITE_DEMO_PASSWORD
                 </span>
               </div>
 

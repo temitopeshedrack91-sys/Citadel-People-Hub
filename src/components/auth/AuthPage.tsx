@@ -35,69 +35,71 @@ interface DemoAccount {
   password: string;
 }
 
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || '';
+
 const DEMO_ACCOUNTS: DemoAccount[] = (import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true') ? [
   {
     label: 'System Admin',
     name: 'Engr. Tunde Afolabi',
     email: 'sysadmin@citadel.ng',
     role: 'System Admin (Settings & Org)',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
   {
     label: 'HR Admin',
     name: 'Dr. Bukola Adeleke',
     email: 'dr.adeleke@citadel.ng',
     role: 'HR Admin (PCCM)',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
   {
     label: 'HR Staff',
     name: 'Mrs. Sussan Afuwape',
     email: 's.afuwape@thecitadelglobal.org',
     role: 'HR Staff (Stage 2)',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
   {
     label: 'Business Head',
     name: 'Pastor Tunde Bakare',
     email: 'pastor.bakare@citadel.ng',
     role: 'Business Head (CGCC)',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
   {
     label: 'Manager (ICT)',
     name: 'Engr. Femi Olatunji',
     email: 'femi.olatunji@citadel.ng',
     role: 'Manager (Stage 1)',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
   {
     label: 'Supervisor',
     name: 'Nadia Safitri',
     email: 'nadia@citadel.ng',
     role: 'Team Lead / Employee',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
   {
     label: 'Employee (ICT)',
     name: 'Bayu Wirawan',
     email: 'bayu@citadel.ng',
     role: 'Employee',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
   {
     label: 'Junior Staff',
     name: 'Jonathan Tan',
     email: 'jonathan@citadel.ng',
     role: 'Employee (2-Level)',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
   {
     label: 'Viewer',
     name: 'Grace Okafor',
     email: 'grace.okafor@citadel.ng',
     role: 'Read-Only Viewer',
-    password: 'Password123!',
+    password: DEMO_PASSWORD,
   },
 ] : [];
 
