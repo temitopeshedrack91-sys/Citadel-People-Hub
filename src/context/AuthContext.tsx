@@ -586,7 +586,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         safeUpdates.name !== undefined && safeUpdates.name !== currentPersona.user.name
       ) || (
         safeUpdates.email !== undefined && safeUpdates.email !== currentPersona.user.email
-      ) || safeUpdates.bio !== undefined || safeUpdates.avatarUrl !== undefined;
+      ) || safeUpdates.bio !== undefined || (
+        safeUpdates.avatarUrl !== undefined && currentPersona.user.role !== 'PCCM_SUPER_ADMIN'
+      );
       if (unsupportedFieldChanged) {
         throw new Error('Name, work email, bio, and profile photo changes require an approved HR account workflow.');
       }

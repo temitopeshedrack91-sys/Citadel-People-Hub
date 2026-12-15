@@ -142,7 +142,7 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({ isOpen, onCl
 
   if (!isOpen) return null;
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
@@ -154,15 +154,17 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({ isOpen, onCl
       return;
     }
 
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const dataUrl = String(reader.result || '');
-      if (isSafeImageUrl(dataUrl)) {
-        setAvatarPreview(dataUrl);
-        setSaveError(null);
-      }
-    };
-    reader.readAsDataURL(file);
+    try {
+      setIsSaving(true);
+      const employeeId = employeeRecord?.id || currentUser.employeeId || currentUser.id;
+      const { url } = await employeeRepository.uploadAvatar(employeeId, file);
+      setAvatarPreview(url);
+      setSaveError(null);
+    } catch (error: any) {
+      setSaveError(error?.message || 'Profile photo upload failed.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleSave = async (e: React.FormEvent) => {

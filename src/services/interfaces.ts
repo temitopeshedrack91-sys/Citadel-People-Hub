@@ -80,6 +80,7 @@ export interface IEmployeeRepository {
   create(employee: Omit<Employee, 'id'>): Promise<Employee>;
   update(id: string, updates: Partial<Employee>): Promise<Employee>;
   delete(id: string): Promise<boolean>;
+  uploadAvatar(employeeId: string, file: File): Promise<{ url: string }>;
 }
 
 export interface IOrganizationRepository {

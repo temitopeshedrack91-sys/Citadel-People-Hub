@@ -149,6 +149,16 @@ export class LaravelEmployeeRepository implements IEmployeeRepository {
     await requestLaravel(`/employees/${encodeURIComponent(id)}`, { method: 'DELETE' });
     return true;
   }
+
+  async uploadAvatar(employeeId: string, file: File): Promise<{ url: string }> {
+    const form = new FormData();
+    form.set('file', file);
+    const res = await requestLaravelData<{ url: string }>(
+      `/employees/${encodeURIComponent(employeeId)}/avatar`,
+      { method: 'POST', body: form }
+    );
+    return res;
+  }
 }
 
 export class LaravelOrganizationRepository implements IOrganizationRepository {

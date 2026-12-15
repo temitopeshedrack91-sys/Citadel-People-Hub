@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   Building2,
@@ -144,6 +144,8 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
   const [phone, setPhone] = useState('+234 800 ');
   const [address, setAddress] = useState('Citadel Campus, 30 Kudirat Abiola Way, Oregun, Ikeja, Lagos');
   const [profilePhoto, setProfilePhoto] = useState('');
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const pendingPhotoFile = useRef<File | null>(null);
 
   // Step 2: Employment Details
   const [staffId, setStaffId] = useState('CGCC-' + Math.floor(100 + Math.random() * 900));
@@ -331,7 +333,7 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
     return localEmployees.filter((emp) => !editingEmployee || String(emp.id) !== String(editingEmployee.id));
   }, [localEmployees, editingEmployee]);
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith('image/')) {
@@ -342,6 +344,7 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
       setValidationError('Profile photo must be smaller than 3 MB.');
       return;
     }
+
     const reader = new FileReader();
     reader.onloadend = () => {
       const result = String(reader.result || '');
@@ -351,6 +354,20 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
       }
     };
     reader.readAsDataURL(file);
+
+    try {
+      setPhotoUploading(true);
+      if (editingEmployee) {
+        const { url } = await employeeRepository.uploadAvatar(editingEmployee.id, file);
+        setProfilePhoto(url);
+      } else {
+        pendingPhotoFile.current = file;
+      }
+    } catch (error: any) {
+      setValidationError(error?.message || 'Profile photo upload failed.');
+    } finally {
+      setPhotoUploading(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -514,7 +531,21 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
         return;
       }
 
-      const created = await employeeRepository.create(masterPayload);
+      const createPayload = { ...masterPayload };
+      if (pendingPhotoFile.current) {
+        createPayload.profilePhoto = undefined;
+      }
+      const created = await employeeRepository.create(createPayload);
+
+      if (pendingPhotoFile.current) {
+        try {
+          const { url } = await employeeRepository.uploadAvatar(created.id, pendingPhotoFile.current);
+          await employeeRepository.update(created.id, { profilePhoto: url });
+        } catch {
+          // Avatar upload failure should not block employee creation
+        }
+        pendingPhotoFile.current = null;
+      }
 
       await auditRepository.logAction({
         userId: currentUser.id,
@@ -740,14 +771,19 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
                       type="file"
                       accept="image/png,image/jpeg,image/webp,image/gif"
                       onChange={handlePhotoUpload}
-                      className="text-xs text-slate-600 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-[#174EA6] file:text-white cursor-pointer"
+                      disabled={photoUploading}
+                      className="text-xs text-slate-600 file:mr-2 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-[#174EA6] file:text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     />
+                    {photoUploading && (
+                      <span className="text-xs text-[#174EA6] animate-pulse">Uploading photo…</span>
+                    )}
                     <input
                       type="url"
                       placeholder="Or paste https:// image URL"
                       value={profilePhoto.startsWith('data:') ? '' : profilePhoto}
                       onChange={(e) => setProfilePhoto(e.target.value)}
-                      className="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg focus:border-[#174EA6] outline-none bg-white text-xs"
+                      disabled={photoUploading}
+                      className="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg focus:border-[#174EA6] outline-none bg-white text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>

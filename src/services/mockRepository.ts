@@ -385,6 +385,24 @@ export class MockEmployeeRepository implements IEmployeeRepository {
     saveStorage('employees', employees);
     return employees.length < initialLen;
   }
+
+  async uploadAvatar(employeeId: string, file: File): Promise<{ url: string }> {
+    await sleep();
+    employees = loadStorage('employees', employees);
+    const emp = employees.find((e) => String(e.id) === String(employeeId));
+    if (!emp) throw new Error('Employee not found');
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Failed to read image file.'));
+      reader.readAsDataURL(file);
+    });
+    const updated: Employee = { ...emp, profilePhoto: dataUrl };
+    const index = employees.findIndex((e) => String(e.id) === String(employeeId));
+    employees[index] = updated;
+    saveStorage('employees', employees);
+    return { url: dataUrl };
+  }
 }
 
 export class MockOrganizationRepository implements IOrganizationRepository {
