@@ -38,6 +38,7 @@ use App\Http\Controllers\Api\JobTitleController;
 use App\Http\Controllers\Api\LeaveController;
 use App\Http\Controllers\Api\LeaveWebhookController;
 use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\PayrollEngineController;
 use App\Http\Controllers\Api\OffboardingController;
 use App\Http\Controllers\Api\OrganizationController;
 use App\Http\Controllers\Api\OvertimeController;
@@ -159,6 +160,20 @@ Route::prefix('v1')->group(function () {
             Route::delete('/penalty-rules/{rule}', [PayrollController::class, 'destroyPenaltyRule'])->middleware('throttle:mutations');
             Route::get('/proration-records', [PayrollController::class, 'prorationRecords']);
             Route::post('/proration-records', [PayrollController::class, 'storeProrationRecord'])->middleware('throttle:mutations');
+
+            // Config-Driven Payroll Engine Endpoints (Gross-to-Net, Multi-Step Approval, Immutability & Audit)
+            Route::prefix('engine')->group(function () {
+                Route::get('/tax-rules', [PayrollEngineController::class, 'taxRules']);
+                Route::post('/calculate-preview', [PayrollEngineController::class, 'calculatePreview']);
+                Route::post('/runs', [PayrollEngineController::class, 'createRun'])->middleware('throttle:payroll');
+                Route::get('/runs/{runId}', [PayrollEngineController::class, 'showRun']);
+                Route::post('/runs/{runId}/submit', [PayrollEngineController::class, 'submitRun'])->middleware('throttle:mutations');
+                Route::post('/runs/{runId}/approve', [PayrollEngineController::class, 'approveRun'])->middleware('throttle:mutations');
+                Route::post('/runs/{runId}/reject', [PayrollEngineController::class, 'rejectRun'])->middleware('throttle:mutations');
+                Route::post('/runs/{runId}/finalize', [PayrollEngineController::class, 'finalizeRun'])->middleware('throttle:payroll');
+                Route::post('/runs/{runId}/adjustments', [PayrollEngineController::class, 'createAdjustmentRun'])->middleware('throttle:payroll');
+                Route::get('/runs/{runId}/audit-logs', [PayrollEngineController::class, 'auditLogs']);
+            });
         });
 
         // Projects & Tasks (Trellis)
