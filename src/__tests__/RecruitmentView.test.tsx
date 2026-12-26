@@ -173,5 +173,24 @@ describe('RecruitmentView & CreateRequisitionModal', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('API unavailable');
     expect(screen.queryByText('Senior Sound & Media Broadcast Engineer')).not.toBeInTheDocument();
   });
+
+  it('renders the 10-Stage Hiring Protocol tab with 41-day SLA budget, phase filtering, and Stage 8 breakdown without spreadsheet jargon', async () => {
+    render(<RecruitmentView />);
+
+    const protocolTab = await screen.findByRole('tab', { name: /10-Stage Hiring Protocol/i });
+    fireEvent.click(protocolTab);
+
+    expect(screen.getByText('41 Business Days')).toBeInTheDocument();
+    expect(screen.getByText('Recruitment Protocol Sequence')).toBeInTheDocument();
+    expect(screen.getByText('Stage 1 · Physical Technical')).toBeInTheDocument();
+    expect(screen.getByText('Stage 2 · Virtual Competency')).toBeInTheDocument();
+    expect(screen.queryByText(/Workbook Sheet 8/i)).not.toBeInTheDocument();
+
+    // Filter to Assessment phase (Steps 7 and 8 only)
+    fireEvent.click(screen.getByRole('button', { name: 'Assessment' }));
+    expect(screen.getByText('CV Screening')).toBeInTheDocument();
+    expect(screen.getByText('Two-Stage Interview Assessment')).toBeInTheDocument();
+    expect(screen.queryByText('Vacancy Identified')).not.toBeInTheDocument();
+  });
 });
 

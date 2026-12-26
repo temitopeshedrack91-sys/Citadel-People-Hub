@@ -30,10 +30,8 @@ import {
 import { RecruitmentRequisition, CitadelEntity, CitadelDepartment, Employee, Candidate, CandidateInterview, JobVacancy } from '../../types';
 import { talentRepository, organizationRepository, employeeRepository, recruitmentPipelineRepository } from '../../services';
 import { Badge } from '../common/Badge';
-import {
-  CITADEL_RECRUITMENT_STAGES,
-} from '../../data/mockData';
 import { CreateRequisitionModal } from '../recruitment/CreateRequisitionModal';
+import { HiringProtocolPanel } from '../recruitment/HiringProtocolPanel';
 
 export const RecruitmentView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'requisitions' | 'candidates' | 'sop_stages'>('requisitions');
@@ -353,43 +351,44 @@ export const RecruitmentView: React.FC = () => {
   }, [candidates]);
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <Briefcase className="w-5 h-5 text-[#174EA6]" />
-            <span>Recruitment</span>
-            <span className="text-slate-400 font-normal">·</span>
-            <span className="text-sm font-semibold text-slate-600">Talent Acquisition</span>
-          </h2>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Manpower requisitions, 10-stage SOP hiring pipeline, candidate assessments, and interview scheduling.
+    <div className="space-y-6 text-slate-900">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+              Recruitment
+            </h1>
+            <span className="text-slate-300 font-normal">/</span>
+            <span className="text-sm font-medium text-slate-500">Talent Acquisition</span>
+          </div>
+          <p className="text-xs sm:text-[13px] text-slate-500 mt-1 max-w-2xl">
+            Manpower requisitions, 10-stage hiring protocol, candidate assessments, and interview scheduling.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto shrink-0">
           <button
             type="button"
             onClick={() => setIsCreateVacancyOpen(true)}
-            className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+            className="h-9 px-3 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Briefcase className="w-4 h-4 text-[#174EA6]" />
+            <Briefcase className="w-3.5 h-3.5 text-slate-500" />
             <span>Post Vacancy</span>
           </button>
           <button
             type="button"
             onClick={() => setIsAddCandidateOpen(true)}
-            className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+            className="h-9 px-3 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <UserCheck className="w-4 h-4 text-[#174EA6]" />
+            <UserCheck className="w-3.5 h-3.5 text-slate-500" />
             <span>Add Candidate</span>
           </button>
           <button
             type="button"
             onClick={() => setIsCreateModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-[#D4AF37] text-slate-950 hover:bg-[#C59B27] text-xs font-bold flex items-center gap-1.5 shadow-xs border border-[#C59B27] transition cursor-pointer active:scale-95"
+            className="h-9 px-4 rounded-lg bg-[#174EA6] text-white hover:bg-[#0B1F3A] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
           >
-            <Plus className="w-4 h-4 text-slate-950 stroke-[2.5]" />
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
             <span>New Requisition</span>
           </button>
         </div>
@@ -439,42 +438,78 @@ export const RecruitmentView: React.FC = () => {
         </div>
       )}
 
-      {/* Sub Tabs */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 custom-scrollbar scroll-smooth" role="tablist">
+      {/* Architectural Underline Sub Tabs */}
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1" role="tablist">
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'requisitions'}
           onClick={() => setActiveTab('requisitions')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'requisitions'
-              ? 'bg-[#D4AF37] text-slate-950 shadow-xs'
-              : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+              ? 'text-[#174EA6]'
+              : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <Briefcase className="w-3.5 h-3.5" />
-          <span>Active Requisitions ({requisitions.length})</span>
+          <span>Active Requisitions</span>
+          <span
+            className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
+              activeTab === 'requisitions'
+                ? 'bg-[#EFF6FF] text-[#174EA6] font-semibold'
+                : 'bg-slate-100 text-slate-600 font-medium'
+            }`}
+          >
+            {requisitions.length}
+          </span>
+          {activeTab === 'requisitions' && (
+            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+          )}
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'candidates'}
           onClick={() => setActiveTab('candidates')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'candidates'
-              ? 'bg-[#D4AF37] text-slate-950 shadow-xs'
-              : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+              ? 'text-[#174EA6]'
+              : 'text-slate-500 hover:text-slate-900'
           }`}
         >
           <Users className="w-3.5 h-3.5" />
-          <span>Candidate Pipeline (ATS) ({candidates.length})</span>
+          <span>Candidate Pipeline</span>
+          <span
+            className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
+              activeTab === 'candidates'
+                ? 'bg-[#EFF6FF] text-[#174EA6] font-semibold'
+                : 'bg-slate-100 text-slate-600 font-medium'
+            }`}
+          >
+            {candidates.length}
+          </span>
+          {activeTab === 'candidates' && (
+            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+          )}
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'sop_stages'}
           onClick={() => setActiveTab('sop_stages')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer ${
+          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'sop_stages'
-              ? 'bg-[#D4AF37] text-slate-950 shadow-xs'
-              : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+              ? 'text-[#174EA6]'
+              : 'text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Layers className="w-3.5 h-3.5 text-[#D4AF37]" />
-          <span>Official 10-Stage SOP Framework (Sheet 8)</span>
+          <Layers className="w-3.5 h-3.5" />
+          <span>10-Stage Hiring Protocol</span>
+          {activeTab === 'sop_stages' && (
+            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+          )}
         </button>
       </div>
 
@@ -981,141 +1016,8 @@ export const RecruitmentView: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: 10-STAGE RECRUITMENT SOP FRAMEWORK */}
-      {activeTab === 'sop_stages' && (
-        <div className="space-y-5">
-          {/* Institutional Highlights Card */}
-          <div className="p-4 bg-[#FAF5EB] border border-[#E9D59A] rounded-xl flex items-start gap-3">
-            <Info className="w-5 h-5 text-[#B88A24] shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-xs font-black text-[#B88A24] uppercase tracking-wider">
-                Citadel Standard Operating Procedure for Recruitment (Workbook Sheet 8)
-              </h3>
-              <p className="text-xs text-[#B88A24] mt-1 leading-relaxed font-medium">
-                Recruitment across all Citadel entities follows a rigid 10-stage sequential protocol. Vacancies require formal Manpower Requisitions with approved headcount and salary band validation. Stage 8 requires a <span className="font-black text-[#B88A24] underline">Two-Stage Interview Assessment</span> comprising <span className="font-bold text-[#B88A24]">Stage 1: Physical Technical Interview</span> and <span className="font-bold text-[#B88A24]">Stage 2: Virtual Competency-Based Assessment</span>.
-              </p>
-            </div>
-          </div>
-
-          {/* Stepper Timeline Visualizer */}
-          <div className="bg-white rounded-xl border border-slate-300 p-5 shadow-xs">
-            <h3 className="text-xs font-black text-black uppercase tracking-wider mb-4">
-              10-Stage Pipeline Overview &amp; SLA Sequence
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {CITADEL_RECRUITMENT_STAGES.map((st) => (
-                <div
-                  key={st.step}
-                  className={`p-3 rounded-xl border flex flex-col justify-between ${
-                    st.step === 8
-                      ? 'bg-[#FAF5EB] border-[#E9D59A] ring-1 ring-amber-400'
-                      : 'bg-slate-50 border-slate-200'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="w-6 h-6 rounded-full bg-[#174EA6] text-[#D4AF37] font-black text-xs flex items-center justify-center">
-                        {st.step}
-                      </span>
-                      <span className="text-[10px] font-bold text-slate-600 font-mono">
-                        {st.slaDays}d SLA
-                      </span>
-                    </div>
-                    <h4 className="text-xs font-black text-black leading-snug">
-                      {st.stageName}
-                    </h4>
-                  </div>
-                  <div className="mt-2 pt-2 border-t border-slate-200 text-[10px] text-slate-700">
-                    <span className="font-bold block text-black truncate">{st.primaryActor}</span>
-                    <span className="text-[9px] text-slate-500 uppercase">{st.category}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Detailed Stage Table */}
-          <div className="bg-white rounded-2xl border border-slate-300 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  Full 10-Stage Recruitment Protocol Specification
-                </h3>
-                <p className="text-[11px] text-slate-600">Roles, responsibilities, SLA days, and stage deliverables</p>
-              </div>
-              <span className="text-xs font-bold px-2.5 py-1 bg-[#174EA6] text-[#D4AF37] rounded-md">
-                Sheet 8 Mandate
-              </span>
-            </div>
-
-            <div className="overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#174EA6] text-white uppercase tracking-wider text-xs font-bold">
-                  <tr>
-                    <th className="py-3.5 px-4 w-12 text-center">Step</th>
-                    <th className="py-3.5 px-4">Stage Name</th>
-                    <th className="py-3.5 px-4">Category</th>
-                    <th className="py-3.5 px-4">Primary Actor</th>
-                    <th className="py-3.5 px-4">Mandatory Gate Requirement</th>
-                    <th className="py-3.5 px-4">SLA</th>
-                    <th className="py-3.5 px-4">Interview Mode</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {CITADEL_RECRUITMENT_STAGES.map((st) => (
-                    <tr
-                      key={st.step}
-                      className={`hover:bg-slate-100 transition ${
-                        st.step === 8 ? 'bg-[#FAF5EB] font-semibold' : ''
-                      }`}
-                    >
-                      <td className="py-3.5 px-4 text-center font-black text-black">
-                        <span className="w-6 h-6 rounded-full bg-slate-200 text-black text-xs font-black inline-flex items-center justify-center">
-                          {st.step}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 font-black text-black">
-                        <span>{st.stageName}</span>
-                        <p className="text-[11px] text-slate-600 font-normal mt-0.5 leading-snug">
-                          {st.description}
-                        </p>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-black border border-slate-200 uppercase">
-                          {st.category}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 font-bold text-black">{st.primaryActor}</td>
-                      <td className="py-3.5 px-4 text-slate-800 text-[11px] font-medium leading-relaxed max-w-xs">
-                        {st.keyRequirement}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono font-bold text-black whitespace-nowrap">
-                        {st.slaDays} Days
-                      </td>
-                      <td className="py-3.5 px-4">
-                        {st.step === 8 ? (
-                          <div className="space-y-1">
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-900 border border-blue-300">
-                              <MapPin className="w-3 h-3" />
-                              Stage 1: Physical Technical
-                            </span>
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-[#DBEAFE] text-[#174EA6] border border-[#BFDBFE] block">
-                              <Video className="w-3 h-3" />
-                              Stage 2: Virtual Competency
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-[11px] text-slate-400 italic">None</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* TAB 3: 10-STAGE RECRUITMENT PROTOCOL */}
+      {activeTab === 'sop_stages' && <HiringProtocolPanel />}
 
       {/* MODAL 1: ADD CANDIDATE MODAL */}
       {isAddCandidateOpen && (

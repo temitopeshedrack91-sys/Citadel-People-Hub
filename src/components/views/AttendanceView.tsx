@@ -39,7 +39,7 @@ import {
 } from '../../utils/rbac';
 import { Badge } from '../common/Badge';
 import { CitadelLogo } from '../brand/CitadelLogo';
-import { CITADEL_ATTENDANCE_SCHEDULES } from '../../data/mockData';
+import { ShiftSchedulesPanel } from '../attendance/ShiftSchedulesPanel';
 import {
   attendanceImportService,
   AttendanceImportResult,
@@ -687,20 +687,19 @@ export const AttendanceView: React.FC = () => {
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg sm:text-2xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <Clock className="w-5 h-5 sm:w-6 sm:h-6 text-[#174EA6] shrink-0" />
-            <span>Attendance &amp; Biometric Imports</span>
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            Attendance &amp; Biometric Imports
           </h1>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
+          <p className="text-xs sm:text-[13px] text-slate-500 mt-1 max-w-2xl">
             Daily attendance summaries generated from biometric device exports, web clock-in, and shift
             schedules across all locations.
           </p>
         </div>
 
         {normalizeRole(currentRole) !== 'VIEWER' && (
-          <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
             {activeSelfSessionId ? (
               <button
                 type="button"
@@ -719,7 +718,7 @@ export const AttendanceView: React.FC = () => {
                     setClockBusy(false);
                   }
                 }}
-                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs disabled:opacity-60 cursor-pointer"
+                className="h-9 px-3.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-60 transition-colors cursor-pointer"
               >
                 {clockBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Clock className="w-3.5 h-3.5" />}
                 <span>Web Clock Out</span>
@@ -753,7 +752,7 @@ export const AttendanceView: React.FC = () => {
                     setClockBusy(false);
                   }
                 }}
-                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs disabled:opacity-60 cursor-pointer"
+                className="h-9 px-3.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-60 transition-colors cursor-pointer"
               >
                 {clockBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Clock className="w-3.5 h-3.5" />}
                 <span>Web Clock In</span>
@@ -763,62 +762,74 @@ export const AttendanceView: React.FC = () => {
         )}
       </div>
 
-      {/* View Tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3 overflow-x-auto no-scrollbar" role="tablist">
+      {/* View Tabs — crisp architectural underline navigation */}
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1" role="tablist">
         <button
           role="tab"
           aria-selected={activeTab === 'daily_summary'}
           onClick={() => setActiveTab('daily_summary')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 min-h-[40px] shrink-0 cursor-pointer ${
+          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'daily_summary'
-              ? 'bg-[#174EA6] text-white shadow-xs border border-[#174EA6]'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'text-[#174EA6]'
+              : 'text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Fingerprint className={`w-4 h-4 ${activeTab === 'daily_summary' ? 'text-white' : 'text-slate-500'}`} />
+          <Fingerprint className="w-3.5 h-3.5" />
           <span>Import &amp; Daily Summary</span>
+          {activeTab === 'daily_summary' && (
+            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+          )}
         </button>
 
         <button
           role="tab"
           aria-selected={activeTab === 'schedules'}
           onClick={() => setActiveTab('schedules')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 min-h-[40px] shrink-0 cursor-pointer ${
+          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'schedules'
-              ? 'bg-[#174EA6] text-white shadow-xs border border-[#174EA6]'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'text-[#174EA6]'
+              : 'text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Building className={`w-4 h-4 ${activeTab === 'schedules' ? 'text-white' : 'text-slate-500'}`} />
+          <Building className="w-3.5 h-3.5" />
           <span>Shift Schedules &amp; Policies</span>
+          {activeTab === 'schedules' && (
+            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+          )}
         </button>
 
         <button
           role="tab"
           aria-selected={activeTab === 'overtime'}
           onClick={() => setActiveTab('overtime')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 min-h-[40px] shrink-0 cursor-pointer ${
+          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'overtime'
-              ? 'bg-[#174EA6] text-white shadow-xs border border-[#174EA6]'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'text-[#174EA6]'
+              : 'text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Clock className={`w-4 h-4 ${activeTab === 'overtime' ? 'text-white' : 'text-slate-500'}`} />
+          <Clock className="w-3.5 h-3.5" />
           <span>Overtime ({overtimes.length})</span>
+          {activeTab === 'overtime' && (
+            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+          )}
         </button>
 
         <button
           role="tab"
           aria-selected={activeTab === 'timesheets'}
           onClick={() => setActiveTab('timesheets')}
-          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 min-h-[40px] shrink-0 cursor-pointer ${
+          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'timesheets'
-              ? 'bg-[#174EA6] text-white shadow-xs border border-[#174EA6]'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              ? 'text-[#174EA6]'
+              : 'text-slate-500 hover:text-slate-900'
           }`}
         >
-          <Clock className={`w-4 h-4 ${activeTab === 'timesheets' ? 'text-white' : 'text-slate-500'}`} />
+          <CalendarDays className="w-3.5 h-3.5" />
           <span>Weekly Timesheets</span>
+          {activeTab === 'timesheets' && (
+            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+          )}
         </button>
       </div>
 
@@ -1291,445 +1302,63 @@ export const AttendanceView: React.FC = () => {
           )}
         </div>
       ) : activeTab === 'schedules' ? (
-        /* Sheet 7: Shift Schedules & Grace Period Policies */
-        <div className="space-y-4">
-          {/* Live Work Shifts & HRM Defaults (Ported from SalePro) */}
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  Configured Work Shifts ({shifts.length})
-                </h3>
-                <p className="text-[11px] text-slate-600">
-                  Assign shifts to employees to control late check-in cutoffs and grace minutes. Default org shift: {hrmSetting.checkin} – {hrmSetting.checkout}.
-                </p>
-              </div>
-              {isHrOrAdmin && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-xs">
-                    <span className="text-slate-500 font-semibold">Default In/Out:</span>
-                    <input
-                      type="time"
-                      value={hrmSetting.checkin}
-                      onChange={(e) => setHrmSetting((prev) => ({ ...prev, checkin: e.target.value }))}
-                      className="border border-slate-200 rounded px-1.5 py-0.5 bg-white text-xs"
-                    />
-                    <input
-                      type="time"
-                      value={hrmSetting.checkout}
-                      onChange={(e) => setHrmSetting((prev) => ({ ...prev, checkout: e.target.value }))}
-                      className="border border-slate-200 rounded px-1.5 py-0.5 bg-white text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          const saved = await hrmSettingRepository.save(hrmSetting);
-                          setHrmSetting(saved);
-                          showToast(`Saved default attendance window (${saved.checkin}–${saved.checkout}).`);
-                        } catch (e: any) {
-                          showToast(e?.message || 'Unable to save HRM settings.');
-                        }
-                      }}
-                      className="px-2 py-1 rounded bg-slate-800 text-white text-[11px] font-semibold cursor-pointer"
-                    >
-                      Save Default
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="add-shift-btn"
-                    onClick={() => {
-                      setEditingShiftId(null);
-                      setShiftName('');
-                      setShiftStartInput(hrmSetting.checkin || '09:00');
-                      setShiftEndInput(hrmSetting.checkout || '17:00');
-                      setShiftGraceIn(10);
-                      setShiftGraceOut(0);
-                      setShiftModalOpen(true);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Shift</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {shifts.length > 0 && (
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold">
-                    <tr>
-                      <th className="py-2.5 px-3">Shift Name</th>
-                      <th className="py-2.5 px-3">Start – End</th>
-                      <th className="py-2.5 px-3">Hours</th>
-                      <th className="py-2.5 px-3">Grace In / Out</th>
-                      <th className="py-2.5 px-3">Assigned Staff</th>
-                      {isHrOrAdmin && <th className="py-2.5 px-3 text-right">Actions</th>}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {shifts.map((s) => (
-                      <tr key={s.id} className="hover:bg-slate-50">
-                        <td className="py-2.5 px-3 font-bold text-slate-900">{s.name}</td>
-                        <td className="py-2.5 px-3 font-mono">{s.startTime} – {s.endTime}</td>
-                        <td className="py-2.5 px-3 font-mono">{s.totalHours}h</td>
-                        <td className="py-2.5 px-3">{s.graceIn}m / {s.graceOut}m</td>
-                        <td className="py-2.5 px-3">{s.employeesCount ?? 0}</td>
-                        {isHrOrAdmin && (
-                          <td className="py-2.5 px-3 text-right space-x-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingShiftId(s.id);
-                                setShiftName(s.name);
-                                setShiftStartInput(s.startTime);
-                                setShiftEndInput(s.endTime);
-                                setShiftGraceIn(s.graceIn);
-                                setShiftGraceOut(s.graceOut);
-                                setShiftModalOpen(true);
-                              }}
-                              className="text-[#174EA6] font-semibold hover:underline cursor-pointer"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                try {
-                                  await shiftRepository.delete(s.id);
-                                  setShifts((prev) => prev.filter((item) => item.id !== s.id));
-                                  showToast(`Deactivated shift "${s.name}".`);
-                                } catch (e: any) {
-                                  showToast(e?.message || 'Unable to delete shift.');
-                                }
-                              }}
-                              className="text-rose-600 font-semibold hover:underline cursor-pointer"
-                            >
-                              Delete
-                            </button>
-                          </td>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* Institutional Grace Period Highlight Card */}
-          <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-3">
-            <Info className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" />
-            <div>
-              <h3 className="text-xs font-black text-amber-950 uppercase tracking-wider">
-                Citadel 10-Minute Punctuality Grace Period Policy (Sheet 7 Mandate)
-              </h3>
-              <p className="text-xs text-amber-900 mt-0.5 leading-relaxed font-medium">
-                All entities operate with an institutional <span className="font-black text-amber-950">10-minute grace period</span>. Employees clocking in after the threshold (e.g. 9:10 AM for regular shifts or 7:10 AM for Facilities) are flagged as <span className="font-bold text-amber-950">Late</span>. Biometric verification via ZKTeco SilkBio readers is mandatory upon entry and exit across all entities.
-              </p>
-            </div>
-          </div>
-
-          {/* Master Schedules Table */}
-          <div className="bg-white rounded-xl border border-slate-300 shadow-xs overflow-hidden">
-            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-              <div>
-                <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                  Institutional Reference Schedules Matrix
-                </h3>
-                <p className="text-[11px] text-slate-600">Standard operating shifts, early shifts, and special schedules from Workbook Sheet 7 (for custom shifts use Configured Work Shifts above)</p>
-              </div>
-              <span className="text-xs font-bold px-2.5 py-1 bg-[#0B1F3A] text-white border border-slate-700 rounded-lg">
-                5 Active Schedules
-              </span>
-            </div>
-
-            {/* Desktop: horizontal table */}
-            <div className="hidden lg:block overflow-x-auto custom-scrollbar">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#0B1F3A] text-white uppercase tracking-wider text-xs font-bold">
-                  <tr>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Entity / Operational Unit</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Shift Timings</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Hours / Day</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Biometric Capture</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Grace Window</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Late Threshold</th>
-                    <th className="py-3.5 px-4 whitespace-nowrap">Operational &amp; Event Rules</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {CITADEL_ATTENDANCE_SCHEDULES.map((sched) => (
-                    <tr key={sched.id} className="hover:bg-slate-50 transition">
-                      <td className="py-3.5 px-4 font-black text-black">
-                        <div className="flex items-center gap-2">
-                          <Building className="w-4 h-4 text-[#174EA6]" />
-                          <span>{sched.entityOrUnit}</span>
-                        </div>
-                        <span className="text-[10px] text-slate-500 font-semibold block ml-6">
-                          Category: {sched.category}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className={`font-black px-2 py-0.5 rounded text-xs ${
-                          sched.shiftStart === '7:00 AM'
-                            ? 'bg-amber-100 text-amber-900 border border-amber-300'
-                            : 'bg-slate-100 text-black'
-                        }`}>
-                          {sched.shiftStart} – {sched.shiftEnd}
-                        </span>
-                        {sched.shiftStart === '7:00 AM' && (
-                          <span className="text-[10px] text-amber-800 font-bold block mt-0.5">
-                            Early Operational Shift
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 font-bold text-black">
-                        {sched.hoursPerDay} Hours
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>YES (Mandatory)</span>
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 font-bold text-black">
-                        {sched.gracePeriodMinutes} Minutes
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span className="font-mono font-black text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                          After {sched.lateThreshold}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-800 text-[11px] leading-relaxed max-w-xs">
-                        {sched.specialRules}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile: stacked cards */}
-            <div className="lg:hidden divide-y divide-slate-200 space-y-2">
-              {CITADEL_ATTENDANCE_SCHEDULES.map((sched) => (
-                <div key={sched.id} className="p-3 space-y-2 hover:bg-slate-50/60 rounded-lg transition border border-transparent hover:border-slate-200">
-                  <div className="flex items-center gap-2 text-xs font-black text-black">
-                    <Building className="w-3.5 h-3.5 text-[#174EA6]" />
-                    <span>{sched.entityOrUnit}</span>
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-semibold">
-                    Category: {sched.category}
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5 text-xs">
-                    <div className="px-2 py-1 rounded bg-slate-50 border border-slate-200">
-                      <span className="block text-[10px] text-slate-500 font-semibold mb-0.5">
-                        Shift Timings
-                      </span>
-                      <span className={`font-black block ${
-                        sched.shiftStart === '7:00 AM'
-                          ? 'text-amber-900'
-                          : 'text-black'
-                      }`}>
-                        {sched.shiftStart} – {sched.shiftEnd}
-                      </span>
-                      {sched.shiftStart === '7:00 AM' && (
-                        <span className="text-[10px] text-amber-800 font-bold mt-0.5">
-                          Early Operational Shift
-                        </span>
-                      )}
-                    </div>
-                    <div className="px-2 py-1 rounded bg-slate-50 border border-slate-200 flex flex-col justify-between">
-                      <span className="block text-[10px] text-slate-500 font-semibold">
-                        Hours / Day
-                      </span>
-                      <span className="font-black text-black">
-                        {sched.hoursPerDay} Hours
-                      </span>
-                    </div>
-                    <div className="px-2 py-1 rounded bg-slate-50 border border-slate-200 flex flex-col justify-between">
-                      <span className="block text-[10px] text-slate-500 font-semibold">
-                        Biometric Capture
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-black text-emerald-800">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>YES (Mandatory)</span>
-                      </span>
-                    </div>
-                    <div className="px-2 py-1 rounded bg-slate-50 border border-slate-200 flex flex-col justify-between">
-                      <span className="block text-[10px] text-slate-500 font-semibold">
-                        Grace Window
-                      </span>
-                      <span className="font-black text-black">
-                        {sched.gracePeriodMinutes} Minutes
-                      </span>
-                    </div>
-                    <div className="px-2 py-1 rounded bg-slate-50 border border-slate-200">
-                      <span className="block text-[10px] text-slate-500 font-semibold">
-                        Late Threshold
-                      </span>
-                      <span className="font-mono font-black text-rose-700 block">
-                        After {sched.lateThreshold}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="px-2 py-1.5 rounded bg-slate-50 border border-slate-200">
-                    <span className="block text-[10px] text-slate-500 font-semibold mb-1">
-                      Operational &amp; Event Rules
-                    </span>
-                    <span className="text-[11px] text-slate-800 leading-relaxed">
-                      {sched.specialRules}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Interactive Sheet 8 Shift & Grace-Period Rule Evaluator */}
-            <div
-              data-testid="attendance-rule-evaluator"
-              className="mt-6 pt-5 border-t border-slate-200 space-y-4"
-            >
-              <div>
-                <h4 className="text-sm font-bold text-slate-900">
-                  Live Shift &amp; 10-Minute Grace-Period Calculator (Workbook Sheet 8)
-                </h4>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Evaluate clock-in/clock-out punches against each entity or unit schedule, biometric requirement, and CSOG event-day overrides.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Entity / Operational Unit</label>
-                  <select
-                    value={evalUnit}
-                    onChange={(e) => setEvalUnit(e.target.value)}
-                    data-testid="eval-unit-select"
-                    className="w-full p-2 rounded-lg border border-slate-200 bg-white font-medium text-slate-900"
-                  >
-                    <option value="CGCC">CGCC (9:00 AM – 4:00 PM)</option>
-                    <option value="Facilities">Facilities (7:00 AM – 4:00 PM)</option>
-                    <option value="Citadel Workstation">Citadel Workstation (9:00 AM – 4:00 PM)</option>
-                    <option value="Asabi Aladire">Asabi Aladire (9:00 AM – 4:00 PM)</option>
-                    <option value="Citadel School of Government">Citadel School of Government (Event-Day Eligible)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Clock-In Time</label>
-                  <input
-                    type="time"
-                    value={evalClockIn}
-                    onChange={(e) => setEvalClockIn(e.target.value)}
-                    data-testid="eval-clock-in"
-                    className="w-full p-2 rounded-lg border border-slate-200 bg-white font-mono text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Clock-Out Time</label>
-                  <input
-                    type="time"
-                    value={evalClockOut}
-                    onChange={(e) => setEvalClockOut(e.target.value)}
-                    data-testid="eval-clock-out"
-                    className="w-full p-2 rounded-lg border border-slate-200 bg-white font-mono text-slate-900"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Verification Source</label>
-                  <select
-                    value={evalSource}
-                    onChange={(e) => setEvalSource(e.target.value)}
-                    className="w-full p-2 rounded-lg border border-slate-200 bg-white font-medium text-slate-900"
-                  >
-                    <option value="Biometric_ZKTeco">Biometric Terminal (Compliant)</option>
-                    <option value="Web_SelfService">Web Self-Service (Flags Non-Biometric)</option>
-                  </select>
-                </div>
-              </div>
-
-              {evalUnit === 'Citadel School of Government' && (
-                <div className="flex flex-wrap items-center gap-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs">
-                  <label className="inline-flex items-center gap-2 font-semibold text-amber-950 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={evalEventDay}
-                      onChange={(e) => setEvalEventDay(e.target.checked)}
-                      data-testid="eval-csog-event-toggle"
-                    />
-                    <span>CSOG Special Event Day Schedule Override</span>
-                  </label>
-                  {evalEventDay && (
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="time"
-                        value={evalEventStart}
-                        onChange={(e) => setEvalEventStart(e.target.value)}
-                        className="px-2 py-1 rounded border border-amber-300 bg-white font-mono"
-                      />
-                      <span>to</span>
-                      <input
-                        type="time"
-                        value={evalEventEnd}
-                        onChange={(e) => setEvalEventEnd(e.target.value)}
-                        className="px-2 py-1 rounded border border-amber-300 bg-white font-mono"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div
-                data-testid="attendance-eval-result"
-                className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="flex flex-wrap items-center gap-4">
-                  <div>
-                    <span className="block text-[10px] uppercase font-bold text-slate-500">Status</span>
-                    <span
-                      className={`font-bold text-sm ${
-                        shiftEvaluation.status === 'Present'
-                          ? 'text-emerald-700'
-                          : shiftEvaluation.status === 'Late'
-                            ? 'text-rose-700'
-                            : 'text-amber-700'
-                      }`}
-                    >
-                      {shiftEvaluation.status}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase font-bold text-slate-500">Active Shift</span>
-                    <span className="font-mono font-bold text-slate-900">
-                      {shiftEvaluation.effectiveShiftStart} – {shiftEvaluation.effectiveShiftEnd}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase font-bold text-slate-500">Grace Cutoff (+10m)</span>
-                    <span className="font-mono font-bold text-slate-900">{shiftEvaluation.graceCutoffTime}</span>
-                  </div>
-                  <div>
-                    <span className="block text-[10px] uppercase font-bold text-slate-500">Late / Early / OT</span>
-                    <span className="font-mono font-semibold text-slate-800">
-                      {shiftEvaluation.lateMinutes}m late · {shiftEvaluation.earlyDepartureMinutes}m early · {shiftEvaluation.overtimeMinutes}m OT
-                    </span>
-                  </div>
-                </div>
-                <span
-                  className={`px-2.5 py-1 rounded-lg font-semibold ${
-                    shiftEvaluation.biometricCompliant
-                      ? 'bg-emerald-100 text-emerald-900'
-                      : 'bg-rose-100 text-rose-800'
-                  }`}
-                >
-                  {shiftEvaluation.biometricCompliant ? 'Biometric Verified' : 'Biometric Policy Warning'}
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ShiftSchedulesPanel
+          shifts={shifts}
+          hrmSetting={hrmSetting}
+          setHrmSetting={setHrmSetting}
+          isHrOrAdmin={isHrOrAdmin}
+          onSaveDefaultSetting={async () => {
+            try {
+              const saved = await hrmSettingRepository.save(hrmSetting);
+              setHrmSetting(saved);
+              showToast(`Saved default attendance window (${saved.checkin}–${saved.checkout}).`);
+            } catch (e: any) {
+              showToast(e?.message || 'Unable to save HRM settings.');
+            }
+          }}
+          onOpenAddShift={() => {
+            setEditingShiftId(null);
+            setShiftName('');
+            setShiftStartInput(hrmSetting.checkin || '09:00');
+            setShiftEndInput(hrmSetting.checkout || '17:00');
+            setShiftGraceIn(10);
+            setShiftGraceOut(0);
+            setShiftModalOpen(true);
+          }}
+          onOpenEditShift={(s) => {
+            setEditingShiftId(s.id);
+            setShiftName(s.name);
+            setShiftStartInput(s.startTime);
+            setShiftEndInput(s.endTime);
+            setShiftGraceIn(s.graceIn);
+            setShiftGraceOut(s.graceOut);
+            setShiftModalOpen(true);
+          }}
+          onDeleteShift={async (s) => {
+            try {
+              await shiftRepository.delete(s.id);
+              setShifts((prev) => prev.filter((item) => item.id !== s.id));
+              showToast(`Deactivated shift "${s.name}".`);
+            } catch (e: any) {
+              showToast(e?.message || 'Unable to delete shift.');
+            }
+          }}
+          evalUnit={evalUnit}
+          setEvalUnit={setEvalUnit}
+          evalClockIn={evalClockIn}
+          setEvalClockIn={setEvalClockIn}
+          evalClockOut={evalClockOut}
+          setEvalClockOut={setEvalClockOut}
+          evalSource={evalSource}
+          setEvalSource={setEvalSource}
+          evalEventDay={evalEventDay}
+          setEvalEventDay={setEvalEventDay}
+          evalEventStart={evalEventStart}
+          setEvalEventStart={setEvalEventStart}
+          evalEventEnd={evalEventEnd}
+          setEvalEventEnd={setEvalEventEnd}
+          shiftEvaluation={shiftEvaluation}
+        />
       ) : activeTab === 'overtime' ? (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">

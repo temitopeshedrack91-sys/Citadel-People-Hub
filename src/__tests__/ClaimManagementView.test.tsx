@@ -251,5 +251,60 @@ describe('ClaimManagementView Component (OrangeHRM Parity)', () => {
       expect(screen.getByTestId('claim-error-banner')).toHaveTextContent(/Network error loading claims/i);
     });
   });
+
+  it('sums decimal string amounts returned by MySQL/Laravel accurately instead of concatenating strings', async () => {
+    vi.mocked(claimRepository.getClaims).mockResolvedValueOnce([
+      { ...mockClaims[0], id: 101, status: 'PAID', total_amount: '145000.00', totalAmount: '145000.00' },
+      { ...mockClaims[1], id: 102, status: 'REJECTED', total_amount: '85000.00', totalAmount: '85000.00' },
+      { ...mockClaims[0], id: 103, status: 'PAID', total_amount: '280000.00', totalAmount: '280000.00' },
+    ] as any);
+
+    render(<ClaimManagementView />);
+
+    await waitFor(() => {
+      expect(screen.getByText('₦510,000.00')).toBeInTheDocument();
+    });
+    expect(screen.getByText('₦425,000.00')).toBeInTheDocument();
+    expect(screen.queryByText(/0145000/)).not.toBeInTheDocument();
+
+    // Switch to Events & Expense Categories tab and confirm clean catalog renders
+    fireEvent.click(screen.getByRole('button', { name: /Events & Expense Categories/i }));
+    expect(screen.getByText('Claim Events & Purposes')).toBeInTheDocument();
+    expect(screen.getByText('Standard Expense Types')).toBeInTheDocument();
+    expect(screen.getByText('CONF-ABJ')).toBeInTheDocument();
+    expect(screen.getByText('EXP-TRV')).toBeInTheDocument();
+  });
+
+  it('populates Claim Event & Expense Type dropdowns with codes and supports inline creation when empty', async () => {
+    vi.mocked(claimRepository.getClaimEvents).mockResolvedValueOnce([]);
+    vi.mocked(claimRepository.getExpenseTypes).mockResolvedValueOnce([]);
+    vi.mocked(claimRepository.createClaimEvent).mockResolvedValueOnce({
+      id: 99,
+      name: 'Annual Summit',
+      code: 'CLM-SUM',
+      status: 'Active',
+      is_active: true,
+    } as any);
+
+    render(<ClaimManagementView />);
+    await waitFor(() => {
+      expect(screen.getByText('Claims & Expense Reimbursements')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Submit Claim/i }));
+    expect(screen.getByText(/No active claim events found/i)).toBeInTheDocument();
+
+    // Create a new event inline from inside Submit Claim modal and verify it auto-selects
+    fireEvent.click(screen.getByRole('button', { name: /\+ New Event/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Media Production Field Shoot/i), {
+      target: { value: 'Annual Summit' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Save Event/i }));
+
+    await waitFor(() => {
+      const select = screen.getByLabelText(/Claim Event \/ Purpose/i) as HTMLSelectElement;
+      expect(select.value).toBe('99');
+    });
+  });
 });
 

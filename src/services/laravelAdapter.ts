@@ -1682,7 +1682,7 @@ export class LaravelReportRepository implements IReportRepository {
 
 export class LaravelClaimRepository implements IClaimRepository {
   async getClaimEvents(activeOnly = true): Promise<ClaimEvent[]> {
-    const q = activeOnly ? '?activeOnly=true' : '';
+    const q = `?activeOnly=${activeOnly ? 'true' : 'false'}`;
     return requestLaravelData(`/claims/events${q}`);
   }
 
@@ -1694,7 +1694,7 @@ export class LaravelClaimRepository implements IClaimRepository {
   }
 
   async getExpenseTypes(activeOnly = true): Promise<ExpenseType[]> {
-    const q = activeOnly ? '?activeOnly=true' : '';
+    const q = `?activeOnly=${activeOnly ? 'true' : 'false'}`;
     return requestLaravelData(`/claims/expense-types${q}`);
   }
 
