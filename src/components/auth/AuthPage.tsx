@@ -1,31 +1,36 @@
 /**
  * AuthPage Component
- * Dedicated professional Login & Registration page matching Kelvora reference:
- * - Segmented control: Sign In / Create Workspace (Register)
- * - Continue with Google Workspace
- * - Corporate Email & Password inputs with eye toggle & forgot password
- * - "Remember this device for 30 days" checkbox
- * - Primary Action button: "Sign In to Workspace →"
- * - Collapsible "Demo Credentials (1-Click Fill)" accordion card with 6 instant fill profiles
+ * Complete institutional authentication surface for Citadel People Hub:
+ * - Sign In with corporate email, password, show/hide toggle, and 30-day Remember Device
+ * - Register new workspace account with full legal name, password policy check, and confirmation
+ * - 2-Step Forgot Password -> 6-Digit Verification Code -> Set New Password (with URL deep-link support)
+ * - Optional dev-only 1-click demo credential fill when explicitly enabled
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Mail,
   Lock,
   Eye,
   EyeOff,
   ArrowRight,
+  ArrowLeft,
   Fingerprint,
   ChevronDown,
   ChevronUp,
   CheckCircle2,
   AlertCircle,
   User,
+  KeyRound,
+  Check,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth, PRESET_PERSONAS } from '../../context/AuthContext';
 import { CitadelLogo } from '../brand/CitadelLogo';
 import { canUseLocalPersonaAuthentication } from '../../utils/authMode';
+import { getRememberedEmail } from '../../services/laravelClient';
+
+type AuthMode = 'signin' | 'register' | 'forgot' | 'reset';
 
 interface DemoAccount {
   label: string;
@@ -37,164 +42,226 @@ interface DemoAccount {
 
 const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || '';
 
-const DEMO_ACCOUNTS: DemoAccount[] = (import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true') ? [
-  {
-    label: 'System Admin',
-    name: 'Engr. Tunde Afolabi',
-    email: 'sysadmin@citadel.ng',
-    role: 'System Admin (Settings & Org)',
-    password: DEMO_PASSWORD,
-  },
-  {
-    label: 'HR Admin',
-    name: 'Dr. Bukola Adeleke',
-    email: 'dr.adeleke@citadel.ng',
-    role: 'HR Admin (PCCM)',
-    password: DEMO_PASSWORD,
-  },
-  {
-    label: 'HR Staff',
-    name: 'Mrs. Sussan Afuwape',
-    email: 's.afuwape@thecitadelglobal.org',
-    role: 'HR Staff (Stage 2)',
-    password: DEMO_PASSWORD,
-  },
-  {
-    label: 'Business Head',
-    name: 'Pastor Tunde Bakare',
-    email: 'pastor.bakare@citadel.ng',
-    role: 'Business Head (CGCC)',
-    password: DEMO_PASSWORD,
-  },
-  {
-    label: 'Manager (ICT)',
-    name: 'Engr. Femi Olatunji',
-    email: 'femi.olatunji@citadel.ng',
-    role: 'Manager (Stage 1)',
-    password: DEMO_PASSWORD,
-  },
-  {
-    label: 'Supervisor',
-    name: 'Nadia Safitri',
-    email: 'nadia@citadel.ng',
-    role: 'Team Lead / Employee',
-    password: DEMO_PASSWORD,
-  },
-  {
-    label: 'Employee (ICT)',
-    name: 'Bayu Wirawan',
-    email: 'bayu@citadel.ng',
-    role: 'Employee',
-    password: DEMO_PASSWORD,
-  },
-  {
-    label: 'Junior Staff',
-    name: 'Jonathan Tan',
-    email: 'jonathan@citadel.ng',
-    role: 'Employee (2-Level)',
-    password: DEMO_PASSWORD,
-  },
-  {
-    label: 'Viewer',
-    name: 'Grace Okafor',
-    email: 'grace.okafor@citadel.ng',
-    role: 'Read-Only Viewer',
-    password: DEMO_PASSWORD,
-  },
-] : [];
+const DEMO_ACCOUNTS: DemoAccount[] =
+  import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true'
+    ? [
+        {
+          label: 'System Admin',
+          name: 'Engr. Tunde Afolabi',
+          email: 'sysadmin@citadel.ng',
+          role: 'System Admin (Settings & Org)',
+          password: DEMO_PASSWORD,
+        },
+        {
+          label: 'HR Admin',
+          name: 'Dr. Bukola Adeleke',
+          email: 'dr.adeleke@citadel.ng',
+          role: 'HR Admin (PCCM)',
+          password: DEMO_PASSWORD,
+        },
+        {
+          label: 'HR Staff',
+          name: 'Mrs. Sussan Afuwape',
+          email: 's.afuwape@thecitadelglobal.org',
+          role: 'HR Staff (Stage 2)',
+          password: DEMO_PASSWORD,
+        },
+        {
+          label: 'Business Head',
+          name: 'Pastor Tunde Bakare',
+          email: 'pastor.bakare@citadel.ng',
+          role: 'Business Head (CGCC)',
+          password: DEMO_PASSWORD,
+        },
+        {
+          label: 'Manager (ICT)',
+          name: 'Engr. Femi Olatunji',
+          email: 'femi.olatunji@citadel.ng',
+          role: 'Manager (Stage 1)',
+          password: DEMO_PASSWORD,
+        },
+        {
+          label: 'Supervisor',
+          name: 'Nadia Safitri',
+          email: 'nadia@citadel.ng',
+          role: 'Team Lead / Employee',
+          password: DEMO_PASSWORD,
+        },
+        {
+          label: 'Employee (ICT)',
+          name: 'Bayu Wirawan',
+          email: 'bayu@citadel.ng',
+          role: 'Employee',
+          password: DEMO_PASSWORD,
+        },
+        {
+          label: 'Junior Staff',
+          name: 'Jonathan Tan',
+          email: 'jonathan@citadel.ng',
+          role: 'Employee (2-Level)',
+          password: DEMO_PASSWORD,
+        },
+        {
+          label: 'Viewer',
+          name: 'Grace Okafor',
+          email: 'grace.okafor@citadel.ng',
+          role: 'Read-Only Viewer',
+          password: DEMO_PASSWORD,
+        },
+      ]
+    : [];
 
-const KELVORA_ALIASES: Record<string, string> = (import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true') ? {
-  'admin@kelvora.com': 'dr.adeleke@citadel.ng',
-  'requester@kelvora.com': 'femi.olatunji@citadel.ng',
-  'approver@kelvora.com': 'pastor.bakare@citadel.ng',
-  'procurement@kelvora.com': 'nadia@citadel.ng',
-  'finance@kelvora.com': 'bayu@citadel.ng',
-  'executive@kelvora.com': 'jonathan@citadel.ng',
-} : {};
+const KELVORA_ALIASES: Record<string, string> =
+  import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true'
+    ? {
+        'admin@kelvora.com': 'dr.adeleke@citadel.ng',
+        'requester@kelvora.com': 'femi.olatunji@citadel.ng',
+        'approver@kelvora.com': 'pastor.bakare@citadel.ng',
+        'procurement@kelvora.com': 'nadia@citadel.ng',
+        'finance@kelvora.com': 'bayu@citadel.ng',
+        'executive@kelvora.com': 'jonathan@citadel.ng',
+      }
+    : {};
+
+function evaluatePasswordRules(pw: string) {
+  return {
+    minLength: pw.length >= 8,
+    hasLetter: /[A-Za-z]/.test(pw),
+    hasNumber: /\d/.test(pw),
+  };
+}
 
 export const AuthPage: React.FC = () => {
-  const { login, register, switchPersona, backendEnabled } = useAuth();
+  const {
+    login,
+    register,
+    requestPasswordReset,
+    resetPassword,
+    switchPersona,
+    backendEnabled,
+  } = useAuth();
+
   const localDemoAuthenticationEnabled = canUseLocalPersonaAuthentication(
     import.meta.env.DEV,
     backendEnabled,
     import.meta.env.VITE_ENABLE_LOCAL_DEMO_AUTH === 'true'
   );
-
   const showDevSeededAccounts = DEMO_ACCOUNTS.length > 0;
 
-  const [activeTab, setActiveTab] = useState<'signin' | 'register'>('signin');
-  const [email, setEmail] = useState(
-    import.meta.env.DEV && localDemoAuthenticationEnabled ? DEMO_ACCOUNTS[1]?.email || '' : ''
-  );
+  const [activeMode, setActiveMode] = useState<AuthMode>('signin');
+  const [email, setEmail] = useState(() => {
+    const remembered = getRememberedEmail();
+    if (remembered) return remembered;
+    return import.meta.env.DEV && localDemoAuthenticationEnabled
+      ? DEMO_ACCOUNTS[1]?.email || ''
+      : '';
+  });
   const [password, setPassword] = useState(
-    import.meta.env.DEV && localDemoAuthenticationEnabled ? DEMO_ACCOUNTS[1]?.password || '' : ''
+    import.meta.env.DEV && localDemoAuthenticationEnabled
+      ? DEMO_ACCOUNTS[1]?.password || ''
+      : ''
   );
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
 
   // Registration fields
   const [fullName, setFullName] = useState('');
 
+  // Forgot / Reset Password state
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [devResetCodeHint, setDevResetCodeHint] = useState<string | null>(null);
+
   // UI state
   const [isDemoAccordionOpen, setIsDemoAccordionOpen] = useState(showDevSeededAccounts);
   const [selectedDemoEmail, setSelectedDemoEmail] = useState<string>(
-    import.meta.env.DEV && localDemoAuthenticationEnabled ? DEMO_ACCOUNTS[1]?.email || '' : ''
+    import.meta.env.DEV && localDemoAuthenticationEnabled
+      ? DEMO_ACCOUNTS[1]?.email || ''
+      : ''
   );
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Support password reset deep links: /?mode=reset&email=...&code=...
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlMode = params.get('mode');
+      const urlEmail = params.get('email');
+      const urlCode = params.get('code') || params.get('token');
+      if (urlMode === 'reset' || urlCode) {
+        setActiveMode('reset');
+        if (urlEmail) setEmail(urlEmail);
+        if (urlCode) setResetCode(urlCode);
+      } else if (urlMode === 'register') {
+        setActiveMode('register');
+      } else if (urlMode === 'forgot') {
+        setActiveMode('forgot');
+      }
+    } catch {}
+  }, []);
+
+  const switchMode = (nextMode: AuthMode, keepSuccess = false) => {
+    setActiveMode(nextMode);
+    setErrorMessage('');
+    if (!keepSuccess) setSuccessMessage('');
+    if (nextMode !== 'reset') {
+      setDevResetCodeHint(null);
+    }
+  };
 
   // 1-Click Demo Credentials Fill
   const handleSelectDemo = (account: DemoAccount) => {
     setEmail(account.email);
     setPassword(account.password);
     setSelectedDemoEmail(account.email);
-    setActiveTab('signin');
+    setActiveMode('signin');
     setErrorMessage('');
     setSuccessMessage(`Loaded ${account.label} credentials: ${account.name}`);
-    setTimeout(() => setSuccessMessage(''), 3000);
   };
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
     setSuccessMessage('');
-    setIsSubmitting(true);
 
     const cleanEmail = email.trim().toLowerCase();
-    const effectiveEmail = localDemoAuthenticationEnabled ? KELVORA_ALIASES[cleanEmail] || cleanEmail : cleanEmail;
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMessage('Please enter a valid corporate email address.');
+      return;
+    }
+    if (!password) {
+      setErrorMessage('Please enter your password.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    const effectiveEmail = localDemoAuthenticationEnabled
+      ? KELVORA_ALIASES[cleanEmail] || cleanEmail
+      : cleanEmail;
 
     try {
-      const presetMatch = localDemoAuthenticationEnabled ? PRESET_PERSONAS.find(
-        (p) =>
-          p.user.email.toLowerCase() === effectiveEmail ||
-          p.user.email.toLowerCase() === cleanEmail ||
-          (effectiveEmail.includes('adeleke') && p.user.email.includes('adeleke'))
-      ) : undefined;
-      const demoMatch = localDemoAuthenticationEnabled ? DEMO_ACCOUNTS.find(
-        (d) => d.email.toLowerCase() === effectiveEmail || d.email.toLowerCase() === cleanEmail
-      ) : undefined;
-
-      if (presetMatch && switchPersona(presetMatch.user.id)) {
-        return;
-      } else if (demoMatch) {
-        await login(demoMatch.email, password);
-      } else {
-        await login(cleanEmail, password);
-      }
+      await login(effectiveEmail, password, { remember: rememberDevice });
     } catch (err: any) {
       console.warn('Sign-in error:', err);
-      // Fallback for offline or mock credentials
-      const matched = localDemoAuthenticationEnabled ? PRESET_PERSONAS.find(
-        (p) =>
-          p.user.email.toLowerCase() === effectiveEmail ||
-          (effectiveEmail.includes('adeleke') && p.user.email.includes('adeleke'))
-      ) : undefined;
-      if (matched && switchPersona(matched.user.id)) {
+      const matched = localDemoAuthenticationEnabled
+        ? PRESET_PERSONAS.find(
+            (p) =>
+              p.user.email.toLowerCase() === effectiveEmail ||
+              (effectiveEmail.includes('adeleke') && p.user.email.includes('adeleke'))
+          )
+        : undefined;
+      if (matched && !password && switchPersona(matched.user.id)) {
         return;
-      } else {
-        setErrorMessage(err?.message || 'Invalid corporate email or password. Please try again.');
       }
+      setErrorMessage(
+        err?.message || 'Invalid corporate email or password. Please try again.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -205,21 +272,129 @@ export const AuthPage: React.FC = () => {
     setErrorMessage('');
     setSuccessMessage('');
 
-    if (!fullName.trim()) {
-      setErrorMessage('Please enter your full corporate name.');
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const rules = evaluatePasswordRules(password);
+
+    if (cleanName.length < 2) {
+      setErrorMessage('Please enter your full legal name (at least 2 characters).');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMessage('Please enter a valid corporate email address.');
+      return;
+    }
+    if (!rules.minLength || !rules.hasLetter || !rules.hasNumber) {
+      setErrorMessage(
+        'Password must be at least 8 characters and include at least one letter and one number.'
+      );
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMessage('Password confirmation does not match.');
       return;
     }
 
     setIsSubmitting(true);
-
     try {
-      const result = await register(email, password, fullName.trim());
-      setSuccessMessage(result.requiresEmailConfirmation
-        ? 'Account created. Confirm your work email before signing in.'
-        : 'Account registered successfully!');
+      const result = await register(cleanEmail, password, cleanName, {
+        remember: rememberDevice,
+        passwordConfirmation: confirmPassword,
+      });
+      setSuccessMessage(
+        result.message ||
+          (result.requiresEmailConfirmation
+            ? 'Account created. Confirm your work email before signing in.'
+            : 'Workspace account created successfully!')
+      );
     } catch (err: any) {
       console.warn('Registration error:', err);
-      setErrorMessage(err?.message || 'Unable to complete registration. Please check your details.');
+      setErrorMessage(
+        err?.message || 'Unable to complete registration. Please check your details.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleRequestReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+    setSuccessMessage('');
+    setDevResetCodeHint(null);
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMessage('Please enter a valid work email address.');
+      return;
+    }
+    if (!requestPasswordReset) {
+      setErrorMessage('Password reset is unavailable in this environment.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await requestPasswordReset(cleanEmail);
+      setDevResetCodeHint(res.devResetCode || null);
+      setSuccessMessage(res.message);
+      setActiveMode('reset');
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to initiate password reset. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleConfirmReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+    setSuccessMessage('');
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanCode = resetCode.trim();
+    const rules = evaluatePasswordRules(newPassword);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMessage('Please enter your work email address.');
+      return;
+    }
+    if (cleanCode.length < 6) {
+      setErrorMessage('Please enter the 6-digit verification code sent to your email.');
+      return;
+    }
+    if (!rules.minLength || !rules.hasLetter || !rules.hasNumber) {
+      setErrorMessage(
+        'New password must be at least 8 characters and include at least one letter and one number.'
+      );
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMessage('New password confirmation does not match.');
+      return;
+    }
+    if (!resetPassword) {
+      setErrorMessage('Password reset is unavailable in this environment.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await resetPassword({
+        email: cleanEmail,
+        token: cleanCode,
+        password: newPassword,
+        passwordConfirmation: confirmNewPassword,
+      });
+      setPassword('');
+      setResetCode('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setDevResetCodeHint(null);
+      setSuccessMessage(res.message);
+      setActiveMode('signin');
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to reset password. Verify your code and try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -227,7 +402,9 @@ export const AuthPage: React.FC = () => {
 
   const handleGoogleSignIn = () => {
     if (!import.meta.env.DEV || !localDemoAuthenticationEnabled || DEMO_ACCOUNTS.length === 0) {
-      setErrorMessage('Google sign-in is not configured for this deployment. Use your work email and password.');
+      setErrorMessage(
+        'Google sign-in is not configured for this deployment. Use your work email and password.'
+      );
       return;
     }
 
@@ -237,8 +414,35 @@ export const AuthPage: React.FC = () => {
     setSelectedDemoEmail(demoLead.email);
     setSuccessMessage('Google Workspace token verified for Citadel Community domain.');
     setTimeout(() => {
-      login(demoLead.email, demoLead.password).catch(() => switchPersona('emp-1'));
-    }, 600);
+      login(demoLead.email, demoLead.password, { remember: rememberDevice }).catch(() =>
+        switchPersona('emp-1')
+      );
+    }, 400);
+  };
+
+  const activePasswordRules = evaluatePasswordRules(
+    activeMode === 'reset' ? newPassword : password
+  );
+
+  const headingCopy: Record<AuthMode, { title: string; subtitle: string }> = {
+    signin: {
+      title: 'Sign in to Citadel',
+      subtitle: 'Enter your corporate email to access your workforce account.',
+    },
+    register: {
+      title: 'Create Workspace',
+      subtitle: 'Register your corporate email to activate your Citadel employee account.',
+    },
+    forgot: {
+      title: 'Reset your password',
+      subtitle:
+        'Enter your registered work email and we will issue a 6-digit verification code valid for 60 minutes.',
+    },
+    reset: {
+      title: 'Set a new password',
+      subtitle:
+        'Enter the 6-digit code sent to your work email and choose a strong new password.',
+    },
   };
 
   return (
@@ -263,10 +467,10 @@ export const AuthPage: React.FC = () => {
         {/* Center Editorial Copy */}
         <div className="relative z-10 space-y-8 max-w-md">
           <div className="space-y-4">
-            <p className="text-xs font-semibold tracking-wide text-slate-300">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-blue-200/90">
               People, Culture &amp; Change Management
             </p>
-            <h2 className="font-display text-3xl xl:text-4xl font-bold tracking-tight text-white leading-[1.15]">
+            <h2 className="font-editorial text-3xl xl:text-[40px] font-normal tracking-[-0.02em] text-white leading-[1.12]">
               Workforce stewardship, built for every Citadel entity.
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
@@ -297,7 +501,7 @@ export const AuthPage: React.FC = () => {
         </div>
       </aside>
 
-      {/* Right Sign-In Column */}
+      {/* Right Authentication Column */}
       <div className="lg:col-span-7 relative overflow-hidden bg-[#F5F7FA] flex flex-col justify-center items-center px-4 py-8 sm:p-8 lg:p-12">
         {/* Subtle Network Constellation Grid Background */}
         <svg
@@ -307,7 +511,7 @@ export const AuthPage: React.FC = () => {
           preserveAspectRatio="xMidYMid slice"
           fill="none"
         >
-          <g stroke="#94A3B8" strokeOpacity="0.26" strokeWidth="1">
+          <g stroke="#94A3B8" strokeOpacity="0.22" strokeWidth="1">
             <line x1="60" y1="90" x2="240" y2="170" />
             <line x1="240" y1="170" x2="430" y2="95" />
             <line x1="430" y1="95" x2="650" y2="185" />
@@ -334,49 +538,9 @@ export const AuthPage: React.FC = () => {
             <line x1="735" y1="625" x2="865" y2="830" />
             <line x1="455" y1="795" x2="865" y2="830" />
           </g>
-          <g>
-            {[
-              [60, 90, false],
-              [240, 170, true],
-              [430, 95, false],
-              [650, 185, true],
-              [880, 110, false],
-              [960, 270, false],
-              [175, 365, true],
-              [40, 495, false],
-              [365, 435, false],
-              [575, 395, false],
-              [845, 355, true],
-              [915, 560, false],
-              [735, 625, true],
-              [210, 655, true],
-              [105, 835, false],
-              [455, 795, false],
-              [865, 830, true],
-            ].map(([cx, cy, ringed], idx) => (
-              <g key={idx}>
-                {ringed && (
-                  <circle
-                    cx={Number(cx)}
-                    cy={Number(cy)}
-                    r={10}
-                    stroke="#94A3B8"
-                    strokeOpacity="0.24"
-                    strokeWidth="1"
-                  />
-                )}
-                <circle
-                  cx={Number(cx)}
-                  cy={Number(cy)}
-                  r={ringed ? 3.2 : 2.5}
-                  fill="#64748B"
-                  fillOpacity="0.34"
-                />
-              </g>
-            ))}
-          </g>
         </svg>
-        <div className="relative z-10 w-full max-w-[440px] space-y-5">
+
+        <div className="relative z-10 w-full max-w-[448px] space-y-5">
           {/* Mobile Brand Header */}
           <div className="flex lg:hidden items-center gap-3 px-1">
             <img
@@ -395,21 +559,29 @@ export const AuthPage: React.FC = () => {
           </div>
 
           {/* Elevated Auth Surface Card */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-6 sm:p-8 space-y-6">
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] p-6 sm:p-8 space-y-5">
             {/* Heading */}
             <div className="space-y-1.5">
-              <h1 className="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-slate-900 leading-tight">
-                {activeTab === 'signin' ? 'Sign in to Citadel' : 'Create Workspace'}
+              {(activeMode === 'forgot' || activeMode === 'reset') && (
+                <button
+                  type="button"
+                  onClick={() => switchMode('signin')}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#174EA6] mb-1 transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Sign In</span>
+                </button>
+              )}
+              <h1 className="font-editorial text-[28px] sm:text-[32px] font-normal tracking-[-0.02em] text-slate-900 leading-tight">
+                {headingCopy[activeMode].title}
               </h1>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                {activeTab === 'signin'
-                  ? 'Enter your corporate email to access your workforce account.'
-                  : 'Enter your corporate details to set up your workforce account.'}
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                {headingCopy[activeMode].subtitle}
               </p>
             </div>
 
-            {/* Segmented Mode Control */}
-            {!localDemoAuthenticationEnabled ? (
+            {/* Segmented Mode Control (Sign In / Register) */}
+            {(activeMode === 'signin' || activeMode === 'register') && (
               <div
                 role="tablist"
                 aria-label="Authentication mode"
@@ -418,10 +590,10 @@ export const AuthPage: React.FC = () => {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeTab === 'signin'}
-                  onClick={() => setActiveTab('signin')}
+                  aria-selected={activeMode === 'signin'}
+                  onClick={() => switchMode('signin')}
                   className={`flex-1 py-2.5 rounded-lg transition-all duration-150 cursor-pointer whitespace-nowrap ${
-                    activeTab === 'signin'
+                    activeMode === 'signin'
                       ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
@@ -431,10 +603,10 @@ export const AuthPage: React.FC = () => {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeTab === 'register'}
-                  onClick={() => setActiveTab('register')}
+                  aria-selected={activeMode === 'register'}
+                  onClick={() => switchMode('register')}
                   className={`flex-1 py-2.5 rounded-lg transition-all duration-150 cursor-pointer whitespace-nowrap ${
-                    activeTab === 'register'
+                    activeMode === 'register'
                       ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
@@ -442,9 +614,9 @@ export const AuthPage: React.FC = () => {
                   Register
                 </button>
               </div>
-            ) : null}
+            )}
 
-            {localDemoAuthenticationEnabled && (
+            {localDemoAuthenticationEnabled && activeMode === 'signin' && (
               <>
                 <button
                   type="button"
@@ -472,145 +644,481 @@ export const AuthPage: React.FC = () => {
 
             {/* Alerts */}
             {errorMessage && (
-              <div role="alert" className="p-3.5 bg-[#F5F7FA] border border-[#111827]/25 text-[#111827] text-xs font-medium rounded-xl flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 shrink-0 text-[#111827] mt-0.5" />
+              <div
+                role="alert"
+                className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium rounded-xl flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
                 <span>{errorMessage}</span>
               </div>
             )}
 
             {successMessage && (
-              <div role="status" className="p-3.5 bg-[#EFF6FF] border border-[#BFDBFE] text-[#174EA6] text-xs font-medium rounded-xl flex items-start gap-2.5">
+              <div
+                role="status"
+                className="p-3.5 bg-[#EFF6FF] border border-[#BFDBFE] text-[#0B1F3A] text-xs font-medium rounded-xl flex items-start gap-2.5"
+              >
                 <CheckCircle2 className="w-4 h-4 shrink-0 text-[#174EA6] mt-0.5" />
                 <span>{successMessage}</span>
               </div>
             )}
 
-            {/* Auth Form */}
-            <form onSubmit={activeTab === 'signin' ? handleSignIn : handleRegister} className="space-y-4">
-              {activeTab === 'register' && !backendEnabled && (
+            {/* Dev/Log-Mailer Reset Code Banner (Only shown when server explicitly returns dev_reset_code) */}
+            {activeMode === 'reset' && devResetCodeHint && (
+              <div
+                data-testid="dev-reset-code-banner"
+                className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+                    Verification Code (Dev / Log Mailer)
+                  </span>
+                  <span className="font-mono font-bold text-sm text-[#0B1F3A] tracking-[0.2em]">
+                    {devResetCodeHint}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResetCode(devResetCodeHint)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                >
+                  Fill Code
+                </button>
+              </div>
+            )}
+
+            {/* ============================================================ */}
+            {/* FORM 1 & 2: SIGN IN OR REGISTER                              */}
+            {/* ============================================================ */}
+            {(activeMode === 'signin' || activeMode === 'register') && (
+              <form
+                onSubmit={activeMode === 'signin' ? handleSignIn : handleRegister}
+                noValidate
+                className="space-y-4"
+              >
+                {activeMode === 'register' && (
+                  <div>
+                    <label
+                      htmlFor="auth-full-name"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Full Legal Name
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                      <input
+                        id="auth-full-name"
+                        type="text"
+                        autoComplete="name"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="e.g. Dr. Bukola Adeleke"
+                        className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Email Address */}
                 <div>
-                  <label htmlFor="auth-full-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Full Legal Name
+                  <label
+                    htmlFor="auth-email"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Work Email Address
                   </label>
                   <div className="relative">
-                    <User className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                     <input
-                      id="auth-full-name"
-                      type="text"
+                      id="auth-email"
+                      type="email"
+                      autoComplete="email"
                       required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g. Dr. Bukola Adeleke"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@citadel.ng"
                       className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
                     />
                   </div>
                 </div>
-              )}
 
-              {/* Email Address */}
-              <div>
-                <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Work Email Address
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  <input
-                    id="auth-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@citadel.ng"
-                    className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
-                  />
-                </div>
-              </div>
+                {/* Password */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="auth-password"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Password
+                    </label>
+                    {activeMode === 'signin' && (
+                      <button
+                        type="button"
+                        onClick={() => switchMode('forgot')}
+                        className="text-xs font-semibold text-[#174EA6] hover:text-[#0B1F3A] hover:underline cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
 
-              {activeTab === 'register' && (
-                <p className="rounded-xl bg-slate-50 px-3.5 py-3 text-xs text-slate-600 leading-relaxed">
-                  New accounts receive employee access. An administrator assigns organization, department, and elevated permissions after verification.
-                </p>
-              )}
-
-              {/* Password */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-700">
-                    Password
-                  </label>
-                  {activeTab === 'signin' && (
+                  <div className="relative">
+                    <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      id="auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={
+                        activeMode === 'signin' ? 'current-password' : 'new-password'
+                      }
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={
+                        activeMode === 'signin'
+                          ? 'Enter your password'
+                          : 'Create a strong password'
+                      }
+                      className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                    />
                     <button
                       type="button"
-                      onClick={() => {
-                        setSuccessMessage('Password reset link dispatched to your registered work email.');
-                        setTimeout(() => setSuccessMessage(''), 4000);
-                      }}
-                      className="text-xs font-semibold text-[#174EA6] hover:text-[#0B1F3A] hover:underline cursor-pointer"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
                     >
-                      Forgot password?
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
                     </button>
+                  </div>
+
+                  {activeMode === 'register' && (
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                      {[
+                        { ok: activePasswordRules.minLength, label: '8+ characters' },
+                        { ok: activePasswordRules.hasLetter, label: '1 letter' },
+                        { ok: activePasswordRules.hasNumber, label: '1 number' },
+                      ].map((rule) => (
+                        <span
+                          key={rule.label}
+                          className={`inline-flex items-center gap-1 font-medium ${
+                            rule.ok ? 'text-[#174EA6]' : 'text-slate-400'
+                          }`}
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>{rule.label}</span>
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </div>
 
-                <div className="relative">
-                  <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                {/* Confirm Password (Register) */}
+                {activeMode === 'register' && (
+                  <>
+                    <div>
+                      <label
+                        htmlFor="auth-confirm-password"
+                        className="block text-xs font-semibold text-slate-700 mb-1.5"
+                      >
+                        Confirm Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                        <input
+                          id="auth-confirm-password"
+                          type={showConfirmPassword ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          required
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="Re-enter your password"
+                          className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                          aria-label={
+                            showConfirmPassword
+                              ? 'Hide confirm password'
+                              : 'Show confirm password'
+                          }
+                        >
+                          {showConfirmPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="rounded-xl bg-slate-50 border border-slate-200/70 px-3.5 py-2.5 text-[11px] text-slate-600 leading-relaxed flex items-start gap-2">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#174EA6] shrink-0 mt-0.5" />
+                      <span>
+                        New accounts receive employee access and link automatically if your work email matches an existing Citadel staff record.
+                      </span>
+                    </p>
+                  </>
+                )}
+
+                {/* Remember this device checkbox */}
+                <div className="flex items-start gap-2.5 pt-0.5">
                   <input
-                    id="auth-password"
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter your password"
-                    className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                    type="checkbox"
+                    id="rememberDevice"
+                    checked={rememberDevice}
+                    onChange={(e) => setRememberDevice(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 rounded text-[#174EA6] accent-[#174EA6] border-slate-300 focus:ring-[#174EA6] cursor-pointer"
                   />
+                  <label
+                    htmlFor="rememberDevice"
+                    className="text-xs text-slate-600 select-none cursor-pointer leading-snug"
+                  >
+                    <span className="font-semibold text-slate-700 block">
+                      Remember this device for 30 days
+                    </span>
+                    <span className="text-[11px] text-slate-400 block">
+                      {rememberDevice
+                        ? 'Keeps your session active across browser restarts for 30 days.'
+                        : 'Session ends automatically when you close this browser window.'}
+                    </span>
+                  </label>
+                </div>
+
+                {/* Primary Action Button */}
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full bg-[#174EA6] hover:bg-[#0B1F3A] active:scale-[0.99] text-white font-semibold py-3 px-4 min-h-[44px] rounded-xl transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-60"
+                >
+                  <span>
+                    {isSubmitting
+                      ? activeMode === 'signin'
+                        ? 'Signing in...'
+                        : 'Creating account...'
+                      : activeMode === 'signin'
+                        ? 'Sign In to Workspace'
+                        : 'Create Workspace Account'}
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-white" />
+                </button>
+              </form>
+            )}
+
+            {/* ============================================================ */}
+            {/* FORM 3: FORGOT PASSWORD — STEP 1 (REQUEST 6-DIGIT CODE)      */}
+            {/* ============================================================ */}
+            {activeMode === 'forgot' && (
+              <form onSubmit={handleRequestReset} noValidate className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="forgot-email"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Work Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      id="forgot-email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@citadel.ng"
+                      className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full bg-[#174EA6] hover:bg-[#0B1F3A] active:scale-[0.99] text-white font-semibold py-3 px-4 min-h-[44px] rounded-xl transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-60"
+                >
+                  <span>{isSubmitting ? 'Sending Code...' : 'Send Reset Code'}</span>
+                  <ArrowRight className="w-4 h-4 text-white" />
+                </button>
+
+                <div className="pt-1 text-center">
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-                    title={showPassword ? 'Hide password' : 'Show password'}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => switchMode('reset')}
+                    className="text-xs font-semibold text-[#174EA6] hover:text-[#0B1F3A] hover:underline cursor-pointer"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    Already have a reset code? Enter code
                   </button>
                 </div>
-              </div>
+              </form>
+            )}
 
-              {/* Remember this device checkbox */}
-              <div className="flex items-center gap-2.5 pt-1">
-                <input
-                  type="checkbox"
-                  id="rememberDevice"
-                  checked={rememberDevice}
-                  onChange={(e) => setRememberDevice(e.target.checked)}
-                  className="w-4 h-4 rounded text-[#174EA6] accent-[#174EA6] border-slate-300 focus:ring-[#174EA6] cursor-pointer"
-                />
-                <label
-                  htmlFor="rememberDevice"
-                  className="text-xs text-slate-600 font-medium select-none cursor-pointer"
+            {/* ============================================================ */}
+            {/* FORM 4: RESET PASSWORD — STEP 2 (VERIFY CODE + NEW PASSWORD) */}
+            {/* ============================================================ */}
+            {activeMode === 'reset' && (
+              <form onSubmit={handleConfirmReset} noValidate className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="reset-email"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Work Email Address
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      id="reset-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@citadel.ng"
+                      className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="reset-code"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      6-Digit Verification Code
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => switchMode('forgot')}
+                      className="text-[11px] font-semibold text-[#174EA6] hover:text-[#0B1F3A] hover:underline cursor-pointer"
+                    >
+                      Resend code
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      id="reset-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      required
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value)}
+                      placeholder="e.g. 482910"
+                      className="w-full pl-10 pr-4 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm font-mono tracking-[0.18em] text-slate-900 placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reset-new-password"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      id="reset-new-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Enter your new password"
+                      className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                    {[
+                      { ok: activePasswordRules.minLength, label: '8+ characters' },
+                      { ok: activePasswordRules.hasLetter, label: '1 letter' },
+                      { ok: activePasswordRules.hasNumber, label: '1 number' },
+                    ].map((rule) => (
+                      <span
+                        key={rule.label}
+                        className={`inline-flex items-center gap-1 font-medium ${
+                          rule.ok ? 'text-[#174EA6]' : 'text-slate-400'
+                        }`}
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>{rule.label}</span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reset-confirm-password"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <input
+                      id="reset-confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      placeholder="Re-enter your new password"
+                      className="w-full pl-10 pr-11 py-2.5 min-h-[44px] bg-white border border-slate-200 hover:border-slate-300 focus:border-[#174EA6] rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/15 transition"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                      aria-label={
+                        showConfirmPassword
+                          ? 'Hide confirm password'
+                          : 'Show confirm password'
+                      }
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full bg-[#174EA6] hover:bg-[#0B1F3A] active:scale-[0.99] text-white font-semibold py-3 px-4 min-h-[44px] rounded-xl transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-60"
                 >
-                  Remember this device for 30 days
-                </label>
-              </div>
-
-              {/* Primary Action Button */}
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full bg-[#174EA6] hover:bg-[#0B1F3A] active:scale-[0.99] text-white font-semibold py-3 px-4 min-h-[44px] rounded-xl transition flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-60"
-              >
-                <span>
-                  {isSubmitting
-                    ? 'Authenticating...'
-                    : activeTab === 'signin'
-                    ? 'Sign In to Workspace'
-                    : 'Create Workspace Account'}
-                </span>
-                <ArrowRight className="w-4 h-4 text-white" />
-              </button>
-            </form>
+                  <span>{isSubmitting ? 'Updating Password...' : 'Update Password'}</span>
+                  <ArrowRight className="w-4 h-4 text-white" />
+                </button>
+              </form>
+            )}
           </div>
 
-          {showDevSeededAccounts && (
+          {showDevSeededAccounts && activeMode === 'signin' && (
             <div className="border border-slate-200/90 rounded-2xl bg-white p-4 space-y-3">
               <button
                 type="button"

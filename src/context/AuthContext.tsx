@@ -31,10 +31,133 @@
 
 import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
 import { User, UserRole, RolePermissions } from '../types';
-import { getLaravelAccessToken, isLaravelApiConfigured, requestLaravel, requestLaravelData, setLaravelAccessToken } from '../services/laravelClient';
+import {
+  getLaravelAccessToken,
+  isLaravelApiConfigured,
+  requestLaravel,
+  requestLaravelData,
+  setLaravelAccessToken,
+  setRememberedEmail,
+} from '../services/laravelClient';
 import { realtimeSync } from '../services/realtimeSync';
 import { getRolePermissions, isManagerUser } from '../utils/rbac';
 import { canUseLocalPersonaAuthentication, shouldUseLaravelBackend } from '../utils/authMode';
+
+const LOCAL_ACCOUNTS_KEY = 'citadel_local_accounts_v1';
+const LOCAL_RESET_CODES_KEY = 'citadel_local_reset_codes_v1';
+const LOCAL_SESSION_EXPIRES_KEY = 'citadel_local_session_expires_at';
+const LOCAL_ACTIVE_ACCOUNT_KEY = 'citadel_local_active_account';
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
+const RESET_TTL_MS = 60 * 60 * 1000;
+
+interface LocalRegisteredAccount {
+  id: string;
+  staffId: string;
+  name: string;
+  email: string;
+  password: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+interface LocalResetRecord {
+  email: string;
+  code: string;
+  expiresAt: number;
+}
+
+function readLocalAccounts(): LocalRegisteredAccount[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LOCAL_ACCOUNTS_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalAccounts(accounts: LocalRegisteredAccount[]): void {
+  try {
+    localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(accounts));
+  } catch {}
+}
+
+function readLocalResetCodes(): Record<string, LocalResetRecord> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LOCAL_RESET_CODES_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalResetCodes(codes: Record<string, LocalResetRecord>): void {
+  try {
+    localStorage.setItem(LOCAL_RESET_CODES_KEY, JSON.stringify(codes));
+  } catch {}
+}
+
+function validatePasswordPolicy(password: string, confirmation?: string): void {
+  if (password.length < 8) {
+    throw new Error('Password must be at least 8 characters long.');
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    throw new Error('Password must include at least one letter and one number.');
+  }
+  if (confirmation !== undefined && password !== confirmation) {
+    throw new Error('Password confirmation does not match.');
+  }
+}
+
+function persistLocalSessionFlag(remember: boolean, email?: string): void {
+  const expiresAt = new Date(
+    Date.now() + (remember ? THIRTY_DAYS_MS : TWELVE_HOURS_MS)
+  ).toISOString();
+  try {
+    localStorage.removeItem('citadel_logged_out');
+    localStorage.removeItem('citadel_authenticated');
+    localStorage.removeItem(LOCAL_SESSION_EXPIRES_KEY);
+    localStorage.removeItem(LOCAL_ACTIVE_ACCOUNT_KEY);
+    sessionStorage.removeItem('citadel_authenticated');
+    sessionStorage.removeItem(LOCAL_SESSION_EXPIRES_KEY);
+    sessionStorage.removeItem(LOCAL_ACTIVE_ACCOUNT_KEY);
+
+    const target = remember ? localStorage : sessionStorage;
+    target.setItem('citadel_authenticated', 'true');
+    target.setItem(LOCAL_SESSION_EXPIRES_KEY, expiresAt);
+    if (email) {
+      target.setItem(LOCAL_ACTIVE_ACCOUNT_KEY, email.toLowerCase());
+    }
+    setRememberedEmail(remember && email ? email : null);
+  } catch {}
+}
+
+function readActiveLocalSession(): { authenticated: boolean; activeEmail: string | null } {
+  try {
+    if (localStorage.getItem('citadel_logged_out') === 'true') {
+      return { authenticated: false, activeEmail: null };
+    }
+    for (const storage of [sessionStorage, localStorage]) {
+      if (storage.getItem('citadel_authenticated') === 'true') {
+        const expRaw = storage.getItem(LOCAL_SESSION_EXPIRES_KEY);
+        if (expRaw) {
+          const expMs = Date.parse(expRaw);
+          if (Number.isFinite(expMs) && Date.now() >= expMs) {
+            storage.removeItem('citadel_authenticated');
+            storage.removeItem(LOCAL_SESSION_EXPIRES_KEY);
+            storage.removeItem(LOCAL_ACTIVE_ACCOUNT_KEY);
+            continue;
+          }
+        }
+        return {
+          authenticated: true,
+          activeEmail: storage.getItem(LOCAL_ACTIVE_ACCOUNT_KEY),
+        };
+      }
+    }
+  } catch {}
+  return { authenticated: false, activeEmail: null };
+}
 
 export interface PersonaOption {
   user: User;
@@ -363,6 +486,27 @@ function sanitizeProfileUpdates(value: unknown): Partial<Pick<User, 'name' | 'em
   ) as Partial<Pick<User, 'name' | 'email' | 'phone' | 'location' | 'bio' | 'avatarUrl'>>;
 }
 
+export interface AuthSessionOptions {
+  remember?: boolean;
+}
+
+export interface RegisterOptions extends AuthSessionOptions {
+  passwordConfirmation?: string;
+}
+
+export interface PasswordResetRequestResult {
+  message: string;
+  expiresInMinutes: number;
+  devResetCode?: string;
+}
+
+export interface PasswordResetConfirmPayload {
+  email: string;
+  token: string;
+  password: string;
+  passwordConfirmation: string;
+}
+
 /**
  * Contract exposing current session identity, permissions, and authentication operations.
  */
@@ -375,8 +519,15 @@ interface AuthContextType {
   switchPersona: (roleOrId: UserRole | string) => boolean;
   backendEnabled: boolean;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name?: string) => Promise<{ requiresEmailConfirmation: boolean }>;
+  login: (email: string, password: string, options?: AuthSessionOptions) => Promise<void>;
+  register: (
+    email: string,
+    password: string,
+    name?: string,
+    options?: RegisterOptions
+  ) => Promise<{ requiresEmailConfirmation: boolean; message?: string }>;
+  requestPasswordReset?: (email: string) => Promise<PasswordResetRequestResult>;
+  resetPassword?: (payload: PasswordResetConfirmPayload) => Promise<{ message: string }>;
   logout: () => Promise<void>;
   permissions: RolePermissions;
   canViewSensitiveData: boolean;
@@ -405,6 +556,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const defaultPersona = localPersonaAuthenticationEnabled ? PRESET_PERSONAS[0] || DEFAULT_PERSONA : DEFAULT_PERSONA;
   const [currentPersona, setCurrentPersona] = useState<PersonaOption>(() => {
+    const session = readActiveLocalSession();
+    if (!backendEnabled && session.authenticated && session.activeEmail) {
+      const localMatch = readLocalAccounts().find(
+        (acc) => acc.email.toLowerCase() === session.activeEmail?.toLowerCase()
+      );
+      if (localMatch) {
+        return createLaravelPersona({
+          id: localMatch.id,
+          userId: localMatch.id,
+          employeeId: null,
+          staffId: localMatch.staffId,
+          name: localMatch.name,
+          email: localMatch.email,
+          role: localMatch.role,
+          entityId: 'entity-cgcc',
+          entityName: 'Citadel Global Community Church (CGCC)',
+          departmentId: null,
+          departmentName: 'General Staff',
+          jobTitle: 'Staff Member',
+        });
+      }
+      const presetMatch = PRESET_PERSONAS.find(
+        (p) => p.user.email.toLowerCase() === session.activeEmail?.toLowerCase()
+      );
+      if (presetMatch) return presetMatch;
+    }
+
     const basePersona = localPersonaAuthenticationEnabled ? PRESET_PERSONAS[0] || DEFAULT_PERSONA : DEFAULT_PERSONA;
     try {
       const stored = sanitizeProfileUpdates(JSON.parse(localStorage.getItem('citadel_profile_updates') || '{}'));
@@ -419,21 +597,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
   const [selectedEntityFilter, setSelectedEntityFilter] = useState<string>('all');
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    if (!localPersonaAuthenticationEnabled) {
+    if (backendEnabled) {
       return false;
     }
-    try {
-      if (localStorage.getItem('citadel_logged_out') === 'true') {
-        return false;
-      }
-      const stored = localStorage.getItem('citadel_authenticated');
-      if (stored === 'true') {
-        return true;
-      }
-      if (stored === 'false') {
-        return false;
-      }
-    } catch {}
+    const session = readActiveLocalSession();
+    if (session.authenticated) {
+      return true;
+    }
     return false;
   });
 
@@ -456,7 +626,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setSelectedEntityFilter(user.entityId || 'all');
           setIsAuthenticated(true);
           try {
-            localStorage.setItem('citadel_authenticated', 'true');
             localStorage.removeItem('citadel_logged_out');
           } catch {}
         })
@@ -467,19 +636,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setIsAuthenticated(false);
           try {
             localStorage.removeItem('citadel_authenticated');
+            sessionStorage.removeItem('citadel_authenticated');
           } catch {}
         });
 
       return () => { isMounted = false; };
     }
 
-    if (!localPersonaAuthenticationEnabled) {
-      setIsAuthenticated(false);
-      return () => { isMounted = false; };
-    }
-
-    const storedAuth = localStorage.getItem('citadel_authenticated');
-    if (storedAuth === 'true') {
+    const localSession = readActiveLocalSession();
+    if (localSession.authenticated) {
       setIsAuthenticated(true);
     }
 
@@ -526,48 +691,320 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const register = async (
     email: string,
     password: string,
-    name?: string
-  ): Promise<{ requiresEmailConfirmation: boolean }> => {
+    name?: string,
+    options?: RegisterOptions
+  ): Promise<{ requiresEmailConfirmation: boolean; message?: string }> => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = (name || '').trim();
+    const remember = options?.remember ?? true;
+    const passwordConfirmation = options?.passwordConfirmation ?? password;
+
+    if (cleanName.length < 2) {
+      throw new Error('Please enter your full legal name (at least 2 characters).');
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid corporate email address.');
+    }
+    validatePasswordPolicy(password, passwordConfirmation);
+
     if (backendEnabled) {
-      throw new Error('New accounts must be provisioned by an administrator while the Laravel API is active.');
+      const response = await requestLaravel<{
+        message?: string;
+        token: string;
+        expires_at?: string;
+        remember?: boolean;
+        user: Parameters<typeof createLaravelPersona>[0];
+      }>('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: cleanName,
+          email: cleanEmail,
+          password,
+          password_confirmation: passwordConfirmation,
+          remember,
+          device_name: 'Citadel People Hub Web',
+        }),
+      });
+
+      setLaravelAccessToken(response.token, {
+        remember,
+        expiresAt: response.expires_at ?? null,
+      });
+      setRememberedEmail(remember ? cleanEmail : null);
+      setCurrentPersona(createLaravelPersona(response.user));
+      setSelectedEntityFilter(response.user.entityId || 'all');
+      try {
+        localStorage.removeItem('citadel_logged_out');
+      } catch {}
+      setIsAuthenticated(true);
+      return {
+        requiresEmailConfirmation: false,
+        message: response.message || 'Workspace account created successfully.',
+      };
     }
 
-    throw new Error('Account registration requires the Laravel API.');
+    // Offline / local workspace registration fallback
+    const existingAccounts = readLocalAccounts();
+    const existsInLocal = existingAccounts.some((acc) => acc.email.toLowerCase() === cleanEmail);
+    const existsInPresets = PRESET_PERSONAS.some((p) => p.user.email.toLowerCase() === cleanEmail);
+    if (existsInLocal || existsInPresets) {
+      throw new Error('An account with this work email already exists. Please sign in or reset your password.');
+    }
+
+    const newAccount: LocalRegisteredAccount = {
+      id: `emp-local-${Date.now()}`,
+      staffId: `CGCC-${String(100 + existingAccounts.length + 1).padStart(3, '0')}`,
+      name: cleanName,
+      email: cleanEmail,
+      password,
+      role: 'EMPLOYEE',
+      createdAt: new Date().toISOString(),
+    };
+    writeLocalAccounts([newAccount, ...existingAccounts]);
+
+    setCurrentPersona(
+      createLaravelPersona({
+        id: newAccount.id,
+        userId: newAccount.id,
+        employeeId: null,
+        staffId: newAccount.staffId,
+        name: newAccount.name,
+        email: newAccount.email,
+        role: 'EMPLOYEE',
+        entityId: 'entity-cgcc',
+        entityName: 'Citadel Global Community Church (CGCC)',
+        departmentId: null,
+        departmentName: 'General Staff',
+        jobTitle: 'Staff Member',
+      })
+    );
+    setSelectedEntityFilter('entity-cgcc');
+    persistLocalSessionFlag(remember, cleanEmail);
+    setIsAuthenticated(true);
+    return {
+      requiresEmailConfirmation: false,
+      message: 'Workspace account created successfully.',
+    };
   };
 
-  const login = async (email: string, password: string) => {
+  const login = async (
+    email: string,
+    password: string,
+    options?: AuthSessionOptions
+  ) => {
     const cleanEmail = email.trim().toLowerCase();
+    const remember = options?.remember ?? true;
+
+    if (!cleanEmail || !password) {
+      throw new Error('Please enter both your work email address and password.');
+    }
+
     if (backendEnabled) {
       const response = await requestLaravel<{
         token: string;
+        expires_at?: string;
+        remember?: boolean;
         user: Parameters<typeof createLaravelPersona>[0];
       }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: cleanEmail, password, device_name: 'Citadel People Hub Web' }),
+        body: JSON.stringify({
+          email: cleanEmail,
+          password,
+          remember,
+          device_name: 'Citadel People Hub Web',
+        }),
       });
 
       if (!SUPPORTED_ROLES.includes(response.user.role)) {
         throw new Error('Your account has an unsupported role. Contact the system administrator.');
       }
 
-      setLaravelAccessToken(response.token);
+      setLaravelAccessToken(response.token, {
+        remember,
+        expiresAt: response.expires_at ?? null,
+      });
+      setRememberedEmail(remember ? cleanEmail : null);
       setCurrentPersona(createLaravelPersona(response.user));
       setSelectedEntityFilter(response.user.entityId || 'all');
       try {
         localStorage.removeItem('citadel_logged_out');
-        localStorage.setItem('citadel_authenticated', 'true');
       } catch {}
       setIsAuthenticated(true);
       return;
     }
 
-    throw new Error('Sign-in requires the Laravel API.');
+    // Check locally registered accounts first (works even after password reset)
+    const localAccount = readLocalAccounts().find(
+      (acc) => acc.email.toLowerCase() === cleanEmail
+    );
+    if (localAccount) {
+      if (localAccount.password !== password) {
+        throw new Error('Invalid corporate email or password. Please try again.');
+      }
+      setCurrentPersona(
+        createLaravelPersona({
+          id: localAccount.id,
+          userId: localAccount.id,
+          employeeId: null,
+          staffId: localAccount.staffId,
+          name: localAccount.name,
+          email: localAccount.email,
+          role: localAccount.role,
+          entityId: 'entity-cgcc',
+          entityName: 'Citadel Global Community Church (CGCC)',
+          departmentId: null,
+          departmentName: 'General Staff',
+          jobTitle: 'Staff Member',
+        })
+      );
+      setSelectedEntityFilter('entity-cgcc');
+      persistLocalSessionFlag(remember, cleanEmail);
+      setIsAuthenticated(true);
+      return;
+    }
+
+    // Local dev persona sign-in when explicitly enabled
+    if (localPersonaAuthenticationEnabled) {
+      const preset = PRESET_PERSONAS.find(
+        (p) => p.user.email.toLowerCase() === cleanEmail
+      );
+      if (preset) {
+        setCurrentPersona(preset);
+        setSelectedEntityFilter(preset.user.role === 'PCCM_SUPER_ADMIN' ? 'all' : preset.user.entityId || 'all');
+        persistLocalSessionFlag(remember, cleanEmail);
+        setIsAuthenticated(true);
+        return;
+      }
+    }
+
+    throw new Error('Invalid corporate email or password. Please try again.');
+  };
+
+  const requestPasswordReset = async (email: string): Promise<PasswordResetRequestResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid work email address.');
+    }
+
+    if (backendEnabled) {
+      const response = await requestLaravel<{
+        message: string;
+        expires_in_minutes?: number;
+        dev_reset_code?: string;
+      }>('/auth/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      return {
+        message: response.message,
+        expiresInMinutes: response.expires_in_minutes ?? 60,
+        devResetCode: response.dev_reset_code,
+      };
+    }
+
+    // Local / offline password reset code generation
+    const localMatch = readLocalAccounts().find((acc) => acc.email.toLowerCase() === cleanEmail);
+    const presetMatch = localPersonaAuthenticationEnabled
+      ? PRESET_PERSONAS.find((p) => p.user.email.toLowerCase() === cleanEmail)
+      : undefined;
+
+    let devResetCode: string | undefined;
+    if (localMatch || presetMatch) {
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      const allCodes = readLocalResetCodes();
+      allCodes[cleanEmail] = {
+        email: cleanEmail,
+        code,
+        expiresAt: Date.now() + RESET_TTL_MS,
+      };
+      writeLocalResetCodes(allCodes);
+      devResetCode = code;
+    }
+
+    return {
+      message: 'If an active account exists for this work email, a 6-digit password reset code has been sent.',
+      expiresInMinutes: 60,
+      devResetCode,
+    };
+  };
+
+  const resetPassword = async (
+    payload: PasswordResetConfirmPayload
+  ): Promise<{ message: string }> => {
+    const cleanEmail = payload.email.trim().toLowerCase();
+    const cleanToken = payload.token.trim();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid work email address.');
+    }
+    if (cleanToken.length < 6) {
+      throw new Error('Please enter the 6-digit verification code sent to your email.');
+    }
+    validatePasswordPolicy(payload.password, payload.passwordConfirmation);
+
+    if (backendEnabled) {
+      const response = await requestLaravel<{ message: string }>('/auth/reset-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: cleanEmail,
+          token: cleanToken,
+          password: payload.password,
+          password_confirmation: payload.passwordConfirmation,
+        }),
+      });
+      return { message: response.message };
+    }
+
+    // Offline / local verification and password update
+    const allCodes = readLocalResetCodes();
+    const record = allCodes[cleanEmail];
+    if (!record || record.code !== cleanToken || Date.now() > record.expiresAt) {
+      throw new Error('This password reset code is invalid or has expired. Please request a new code.');
+    }
+
+    const accounts = readLocalAccounts();
+    const idx = accounts.findIndex((acc) => acc.email.toLowerCase() === cleanEmail);
+    if (idx >= 0) {
+      accounts[idx] = { ...accounts[idx], password: payload.password };
+      writeLocalAccounts(accounts);
+    } else if (localPersonaAuthenticationEnabled) {
+      const preset = PRESET_PERSONAS.find((p) => p.user.email.toLowerCase() === cleanEmail);
+      if (!preset) {
+        throw new Error('This password reset code is invalid or has expired. Please request a new code.');
+      }
+      writeLocalAccounts([
+        {
+          id: preset.user.id,
+          staffId: preset.user.staffId || 'CGCC-001',
+          name: preset.user.name,
+          email: cleanEmail,
+          password: payload.password,
+          role: preset.user.role,
+          createdAt: new Date().toISOString(),
+        },
+        ...accounts,
+      ]);
+    } else {
+      throw new Error('This password reset code is invalid or has expired. Please request a new code.');
+    }
+
+    delete allCodes[cleanEmail];
+    writeLocalResetCodes(allCodes);
+
+    return {
+      message: 'Your password has been updated. You can now sign in with your new password.',
+    };
   };
 
   const logout = async () => {
     try {
       localStorage.setItem('citadel_logged_out', 'true');
       localStorage.removeItem('citadel_authenticated');
+      localStorage.removeItem(LOCAL_SESSION_EXPIRES_KEY);
+      localStorage.removeItem(LOCAL_ACTIVE_ACCOUNT_KEY);
+      sessionStorage.removeItem('citadel_authenticated');
+      sessionStorage.removeItem(LOCAL_SESSION_EXPIRES_KEY);
+      sessionStorage.removeItem(LOCAL_ACTIVE_ACCOUNT_KEY);
     } catch {}
     if (backendEnabled) {
       try {
@@ -651,6 +1088,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isAuthenticated,
     login,
     register,
+    requestPasswordReset,
+    resetPassword,
     logout,
     selectedEntityFilter,
     setSelectedEntityFilter,

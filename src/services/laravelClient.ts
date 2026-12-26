@@ -30,10 +30,54 @@
  */
 
 const TOKEN_KEY = 'citadel_laravel_token';
+const TOKEN_EXPIRES_KEY = 'citadel_laravel_token_expires_at';
+const TOKEN_REMEMBER_KEY = 'citadel_laravel_token_remember';
+const REMEMBERED_EMAIL_KEY = 'citadel_remembered_email';
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
 
-let accessToken: string | null = typeof window !== 'undefined'
-  ? localStorage.getItem(TOKEN_KEY)
-  : null;
+export interface TokenPersistenceOptions {
+  remember?: boolean;
+  expiresAt?: string | null;
+}
+
+function clearStoredTokenFrom(storage: Storage): void {
+  try {
+    storage.removeItem(TOKEN_KEY);
+    storage.removeItem(TOKEN_EXPIRES_KEY);
+    storage.removeItem(TOKEN_REMEMBER_KEY);
+  } catch {}
+}
+
+function readValidTokenFrom(storage: Storage): { token: string; expiresAt: string | null; remember: boolean } | null {
+  try {
+    const rawToken = storage.getItem(TOKEN_KEY);
+    if (!rawToken) return null;
+    const rawExpires = storage.getItem(TOKEN_EXPIRES_KEY);
+    if (rawExpires) {
+      const expiresMs = Date.parse(rawExpires);
+      if (Number.isFinite(expiresMs) && Date.now() >= expiresMs) {
+        clearStoredTokenFrom(storage);
+        return null;
+      }
+    }
+    const remember = storage.getItem(TOKEN_REMEMBER_KEY) === 'true';
+    return { token: rawToken, expiresAt: rawExpires, remember };
+  } catch {
+    return null;
+  }
+}
+
+function readStoredToken(): { token: string; expiresAt: string | null; remember: boolean } | null {
+  if (typeof window === 'undefined') return null;
+  return (
+    readValidTokenFrom(window.sessionStorage) ||
+    readValidTokenFrom(window.localStorage)
+  );
+}
+
+let accessToken: string | null = readStoredToken()?.token ?? null;
+let accessTokenExpiresAt: string | null = readStoredToken()?.expiresAt ?? null;
 
 /**
  * Standardized API error thrown on non-2xx HTTP responses from Laravel.
@@ -123,22 +167,93 @@ function notifyRealtimeMutation(path: string, method?: string): void {
 }
 
 /**
- * Returns the active Sanctum bearer token from memory or local storage.
+ * Returns the active Sanctum bearer token from memory or valid browser storage.
+ * Automatically revokes and clears any token whose 30-day or 12-hour TTL has elapsed.
  */
-export const getLaravelAccessToken = (): string | null => accessToken;
+export const getLaravelAccessToken = (): string | null => {
+  if (accessToken && accessTokenExpiresAt) {
+    const expiresMs = Date.parse(accessTokenExpiresAt);
+    if (Number.isFinite(expiresMs) && Date.now() >= expiresMs) {
+      setLaravelAccessToken(null);
+      return null;
+    }
+  }
+  if (accessToken) {
+    return accessToken;
+  }
+  const stored = readStoredToken();
+  if (stored) {
+    accessToken = stored.token;
+    accessTokenExpiresAt = stored.expiresAt;
+    return stored.token;
+  }
+  return null;
+};
 
 /**
- * Sets or clears the active Sanctum bearer token and syncs to localStorage.
- *
- * @param token Sanctum plain-text bearer token or null to clear authentication.
+ * Returns metadata describing the current persisted token session.
  */
-export const setLaravelAccessToken = (token: string | null): void => {
-  accessToken = token;
-  if (typeof window !== 'undefined') {
-    if (token) {
-      localStorage.setItem(TOKEN_KEY, token);
+export const getTokenSessionMeta = (): { remember: boolean; expiresAt: string | null } => {
+  const stored = readStoredToken();
+  return {
+    remember: stored?.remember ?? false,
+    expiresAt: stored?.expiresAt ?? accessTokenExpiresAt,
+  };
+};
+
+/**
+ * Reads or updates the remembered corporate email for returning sign-ins.
+ */
+export const getRememberedEmail = (): string => {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(REMEMBERED_EMAIL_KEY) || '';
+  } catch {
+    return '';
+  }
+};
+
+export const setRememberedEmail = (email: string | null): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    if (email && email.trim()) {
+      window.localStorage.setItem(REMEMBERED_EMAIL_KEY, email.trim().toLowerCase());
     } else {
-      localStorage.removeItem(TOKEN_KEY);
+      window.localStorage.removeItem(REMEMBERED_EMAIL_KEY);
+    }
+  } catch {}
+};
+
+/**
+ * Sets or clears the active Sanctum bearer token.
+ * - `remember: true` persists across browser restarts in localStorage for 30 days.
+ * - `remember: false` persists only for the active browser tab/window in sessionStorage (12h max).
+ */
+export const setLaravelAccessToken = (
+  token: string | null,
+  options?: TokenPersistenceOptions
+): void => {
+  const remember = options?.remember ?? true;
+  const resolvedExpiresAt = token
+    ? options?.expiresAt ||
+      new Date(Date.now() + (remember ? THIRTY_DAYS_MS : TWELVE_HOURS_MS)).toISOString()
+    : null;
+
+  accessToken = token;
+  accessTokenExpiresAt = resolvedExpiresAt;
+
+  if (typeof window !== 'undefined') {
+    clearStoredTokenFrom(window.localStorage);
+    clearStoredTokenFrom(window.sessionStorage);
+    if (token) {
+      const targetStorage = remember ? window.localStorage : window.sessionStorage;
+      try {
+        targetStorage.setItem(TOKEN_KEY, token);
+        if (resolvedExpiresAt) {
+          targetStorage.setItem(TOKEN_EXPIRES_KEY, resolvedExpiresAt);
+        }
+        targetStorage.setItem(TOKEN_REMEMBER_KEY, remember ? 'true' : 'false');
+      } catch {}
     }
     window.dispatchEvent(new Event('citadel:auth-changed'));
   }
@@ -169,9 +284,10 @@ export const requestLaravel = async <T>(
     throw new Error('VITE_API_BASE_URL is not configured.');
   }
 
+  const activeToken = getLaravelAccessToken();
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
-  if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+  if (activeToken) headers.set('Authorization', `Bearer ${activeToken}`);
   if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
@@ -186,7 +302,7 @@ export const requestLaravel = async <T>(
         headers,
       });
 
-      if (response.status === 401 && accessToken) {
+      if (response.status === 401 && activeToken) {
         setLaravelAccessToken(null);
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new Event('citadel:unauthorized'));

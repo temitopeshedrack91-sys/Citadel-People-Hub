@@ -60,6 +60,9 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     Route::get('/health', fn () => response()->json(['status' => 'ok', 'service' => config('app.name')]));
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login');
+    Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:login');
+    Route::post('/auth/forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:login');
+    Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:login');
     // Stream endpoint authenticates via Bearer header or single-use X-Realtime-Ticket header.
     Route::get('/realtime/stream', [RealtimeController::class, 'stream'])->middleware('throttle:realtime');
 

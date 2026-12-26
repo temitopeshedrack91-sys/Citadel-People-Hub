@@ -5,38 +5,40 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\IdentityLink;
+use App\Models\User;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
- * Handles authentication, user profile management, and session lifecycle.
+ * Handles authentication, self-registration, password recovery, user profile
+ * management, and Sanctum personal access token lifecycle.
  *
- * Public endpoints authenticate users and issue Laravel Sanctum personal
- * access tokens. Authenticated endpoints provide the current user profile,
- * allow self-service contact updates, and revoke active sessions.
+ * Token lifetimes:
+ * - Remember this device (`remember = true`): 30 days
+ * - Standard session (`remember = false`): 12 hours
  */
 class AuthController extends Controller
 {
+    private const REMEMBER_DAYS = 30;
+
+    private const SESSION_HOURS = 12;
+
+    private const RESET_CODE_TTL_MINUTES = 60;
+
     /**
      * Authenticate user credentials and issue a personal access token.
      *
      * POST /api/v1/auth/login
-     * Throttled to 5 attempts per minute per IP address.
-     *
-     * Request body:
-     * - email: Valid RFC email address (required, max 254 characters).
-     * - password: Raw password string (required, max 4096 characters).
-     * - device_name: Optional device label for token identification (default: 'citadel-people-hub').
-     *
-     * Response:
-     * - token: Plain-text Sanctum bearer token string.
-     * - user: Canonical user payload with entity, department, and linked employee data.
      *
      * @throws ValidationException When credentials are invalid or user is inactive.
      */
@@ -46,11 +48,12 @@ class AuthController extends Controller
             'email' => ['required', 'email:rfc', 'max:254'],
             'password' => ['required', 'string', 'max:4096'],
             'device_name' => ['sometimes', 'string', 'max:100'],
+            'remember' => ['sometimes', 'boolean'],
         ]);
 
         $provider = Auth::guard('web')->getProvider();
         $user = $provider->retrieveByCredentials([
-            'email' => strtolower($credentials['email']),
+            'email' => strtolower(trim($credentials['email'])),
             'is_active' => true,
         ]);
 
@@ -65,11 +68,287 @@ class AuthController extends Controller
             throw ValidationException::withMessages(['email' => ['The provided credentials are invalid.']]);
         }
 
-        $token = $user->createToken($credentials['device_name'] ?? 'citadel-people-hub')->plainTextToken;
+        $remember = (bool) ($credentials['remember'] ?? false);
+        $expiresAt = $this->resolveTokenExpiry($remember);
+        $deviceName = trim((string) ($credentials['device_name'] ?? 'citadel-people-hub')) ?: 'citadel-people-hub';
+        $token = $user->createToken($deviceName, ['*'], $expiresAt)->plainTextToken;
 
         return response()->json([
             'token' => $token,
+            'expires_at' => $expiresAt->toIso8601String(),
+            'remember' => $remember,
             'user' => $this->userData($user),
+        ]);
+    }
+
+    /**
+     * Self-register a new workspace account with lowest-privilege EMPLOYEE role.
+     *
+     * If an existing Citadel Employee dossier matches the work email, the new
+     * account is linked automatically to that employee record.
+     *
+     * POST /api/v1/auth/register
+     *
+     * @throws ValidationException When email is already registered or password policy fails.
+     */
+    public function register(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'min:2', 'max:120'],
+            'email' => ['required', 'email:rfc', 'max:254'],
+            'password' => [
+                'required',
+                'string',
+                'min:8',
+                'max:4096',
+                'confirmed',
+                'regex:/[A-Za-z]/',
+                'regex:/\d/',
+            ],
+            'device_name' => ['sometimes', 'string', 'max:100'],
+            'remember' => ['sometimes', 'boolean'],
+        ], [
+            'password.min' => 'Password must be at least 8 characters long.',
+            'password.confirmed' => 'Password confirmation does not match.',
+            'password.regex' => 'Password must include at least one letter and one number.',
+        ]);
+
+        $email = strtolower(trim($data['email']));
+        $alreadyExists = User::query()
+            ->whereRaw('LOWER(email) = ?', [$email])
+            ->exists();
+
+        if ($alreadyExists) {
+            throw ValidationException::withMessages([
+                'email' => ['An account with this work email already exists. Please sign in or reset your password.'],
+            ]);
+        }
+
+        $remember = (bool) ($data['remember'] ?? true);
+        $expiresAt = $this->resolveTokenExpiry($remember);
+        $deviceName = trim((string) ($data['device_name'] ?? 'citadel-people-hub')) ?: 'citadel-people-hub';
+
+        [$user, $token] = DB::transaction(function () use ($request, $data, $email, $deviceName, $expiresAt): array {
+            $matchedEmployee = Employee::query()
+                ->whereRaw('LOWER(email) = ?', [$email])
+                ->first();
+
+            $user = User::create([
+                'name' => trim($data['name']),
+                'email' => $email,
+                'password' => Hash::make($data['password']),
+                'role' => 'EMPLOYEE',
+                'staff_id' => $matchedEmployee?->staff_id,
+                'entity_id' => $matchedEmployee?->entity_id,
+                'department_id' => $matchedEmployee?->department_id,
+                'job_title' => $matchedEmployee?->job_title ?? 'Staff Member',
+                'is_active' => true,
+            ]);
+
+            if ($matchedEmployee !== null) {
+                IdentityLink::query()->firstOrCreate(
+                    [
+                        'user_id' => $user->id,
+                        'provider' => 'local',
+                    ],
+                    [
+                        'employee_id' => $matchedEmployee->id,
+                        'provider_user_id' => (string) $user->id,
+                        'status' => IdentityLink::STATUS_VERIFIED,
+                        'verification_method' => 'corporate_email_match',
+                        'verification_evidence' => $email,
+                        'verified_at' => now(),
+                        'last_verified_at' => now(),
+                    ]
+                );
+            }
+
+            AuditLogger::record(
+                $request,
+                'Authentication',
+                'Registered workspace account',
+                (string) $user->id,
+                $user->email,
+                null,
+                $matchedEmployee ? "EMPLOYEE (linked to {$matchedEmployee->staff_id})" : 'EMPLOYEE'
+            );
+
+            $token = $user->createToken($deviceName, ['*'], $expiresAt)->plainTextToken;
+
+            return [$user, $token];
+        });
+
+        return response()->json([
+            'message' => 'Workspace account created successfully.',
+            'token' => $token,
+            'expires_at' => $expiresAt->toIso8601String(),
+            'remember' => $remember,
+            'user' => $this->userData($user),
+        ], 201);
+    }
+
+    /**
+     * Issue a single-use 6-digit password reset code valid for 60 minutes.
+     *
+     * Returns an identical confirmation message whether or not the email exists
+     * to prevent account enumeration.
+     *
+     * POST /api/v1/auth/forgot-password
+     */
+    public function forgotPassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email:rfc', 'max:254'],
+        ]);
+
+        $email = strtolower(trim($data['email']));
+        $user = User::query()
+            ->whereRaw('LOWER(email) = ?', [$email])
+            ->where('is_active', true)
+            ->first();
+
+        $devResetCode = null;
+        $mailSent = false;
+
+        if ($user !== null) {
+            $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+
+            DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => strtolower($user->email)],
+                [
+                    'token' => Hash::make($code),
+                    'created_at' => now(),
+                ]
+            );
+
+            $appUrl = rtrim((string) config('app.frontend_url', config('app.url')), '/');
+            $resetLink = $appUrl.'/?mode=reset&email='.urlencode($user->email).'&code='.$code;
+            $mailBody = "Hello {$user->name},\n\n"
+                ."We received a request to reset your Citadel People Hub password.\n\n"
+                ."Your 6-digit verification code is: {$code}\n"
+                .'This code expires in '.self::RESET_CODE_TTL_MINUTES." minutes.\n\n"
+                ."You can also open this link directly:\n{$resetLink}\n\n"
+                ."If you did not request a password reset, you can safely ignore this email.\n\n"
+                ."— Citadel People Hub Security\n";
+
+            try {
+                Mail::raw($mailBody, function ($message) use ($user) {
+                    $message->to($user->email)
+                        ->subject('Citadel People Hub — Password Reset Code');
+                });
+                $mailSent = true;
+            } catch (\Throwable $e) {
+                Log::warning('Password reset email dispatch failed; token remains stored.', [
+                    'email' => $user->email,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            AuditLogger::record(
+                $request,
+                'Authentication',
+                'Requested password reset code',
+                (string) $user->id,
+                $user->email,
+                null,
+                $mailSent ? 'Dispatched via mail' : 'Generated (mail transport unavailable)'
+            );
+
+            $isNonDeliveryMailer = in_array((string) config('mail.default'), ['log', 'array'], true);
+            if (app()->environment(['local', 'testing']) || $isNonDeliveryMailer) {
+                $devResetCode = $code;
+            }
+        }
+
+        $payload = [
+            'message' => 'If an active account exists for this work email, a 6-digit password reset code has been sent.',
+            'expires_in_minutes' => self::RESET_CODE_TTL_MINUTES,
+        ];
+
+        if ($devResetCode !== null) {
+            $payload['dev_reset_code'] = $devResetCode;
+        }
+
+        return response()->json($payload);
+    }
+
+    /**
+     * Verify a password reset code, update the user's password, and revoke
+     * all existing Sanctum tokens for that account.
+     *
+     * POST /api/v1/auth/reset-password
+     *
+     * @throws ValidationException When reset code is invalid or expired.
+     */
+    public function resetPassword(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email:rfc', 'max:254'],
+            'token' => ['required', 'string', 'min:6', 'max:128'],
+            'password' => [
+                'required',
+                'string',
+                'min:8',
+                'max:4096',
+                'confirmed',
+                'regex:/[A-Za-z]/',
+                'regex:/\d/',
+            ],
+        ], [
+            'password.min' => 'New password must be at least 8 characters long.',
+            'password.confirmed' => 'Password confirmation does not match.',
+            'password.regex' => 'New password must include at least one letter and one number.',
+        ]);
+
+        $email = strtolower(trim($data['email']));
+        $code = trim($data['token']);
+
+        $user = User::query()
+            ->whereRaw('LOWER(email) = ?', [$email])
+            ->where('is_active', true)
+            ->first();
+
+        $record = DB::table('password_reset_tokens')
+            ->whereRaw('LOWER(email) = ?', [$email])
+            ->first();
+
+        $isExpired = ! $record
+            || empty($record->created_at)
+            || Carbon::parse($record->created_at)->addMinutes(self::RESET_CODE_TTL_MINUTES)->isPast();
+
+        if (! $user || ! $record || $isExpired || ! Hash::check($code, (string) $record->token)) {
+            throw ValidationException::withMessages([
+                'token' => ['This password reset code is invalid or has expired. Please request a new code.'],
+            ]);
+        }
+
+        DB::transaction(function () use ($request, $user, $data, $email): void {
+            $user->forceFill([
+                'password' => Hash::make($data['password']),
+                'remember_token' => Str::random(60),
+            ])->save();
+
+            // Invalidate all existing sessions across devices after a password reset.
+            $user->tokens()->delete();
+
+            DB::table('password_reset_tokens')
+                ->whereRaw('LOWER(email) = ?', [$email])
+                ->delete();
+
+            AuditLogger::record(
+                $request,
+                'Authentication',
+                'Completed password reset',
+                (string) $user->id,
+                $user->email,
+                null,
+                'Password updated and active sessions revoked',
+                'Warning'
+            );
+        });
+
+        return response()->json([
+            'message' => 'Your password has been updated. You can now sign in with your new password.',
         ]);
     }
 
@@ -77,10 +356,6 @@ class AuthController extends Controller
      * Return the authenticated user profile and organizational context.
      *
      * GET /api/v1/auth/user
-     * Headers: Authorization: Bearer <token>
-     *
-     * Response:
-     * - user: User attributes, roles, entity code, and linked employee record.
      */
     public function me(Request $request): JsonResponse
     {
@@ -91,14 +366,6 @@ class AuthController extends Controller
      * Update self-service contact information for the linked employee record.
      *
      * PATCH /api/v1/auth/profile
-     *
-     * Request body:
-     * - phone: Optional phone string (max 40 chars, nullable).
-     * - location: Optional physical address/campus string (max 2000 chars, nullable).
-     * At least one of phone or location must be provided.
-     *
-     * Response:
-     * - data: Updated phone and location strings.
      */
     public function updateProfile(Request $request): JsonResponse
     {
@@ -142,6 +409,13 @@ class AuthController extends Controller
         $request->user()->currentAccessToken()?->delete();
 
         return response()->json(['message' => 'Signed out.']);
+    }
+
+    private function resolveTokenExpiry(bool $remember): Carbon
+    {
+        return $remember
+            ? now()->addDays(self::REMEMBER_DAYS)
+            : now()->addHours(self::SESSION_HOURS);
     }
 
     /**
