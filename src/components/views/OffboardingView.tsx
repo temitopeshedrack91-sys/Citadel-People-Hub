@@ -1,27 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  ArrowRight,
   CheckCircle2,
-  CircleDashed,
-  FileText,
   ShieldCheck,
-  UserRoundX,
   Plus,
   Calendar,
   Clock,
-  User,
-  Building,
   Check,
   X,
   AlertCircle,
   FileCheck2,
-  HelpCircle,
-  ExternalLink,
   Laptop,
   CreditCard,
   Key,
+  ChevronDown,
+  UserRoundX,
 } from 'lucide-react';
-import { Badge } from '../common/Badge';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { Employee, ExitRequest } from '../../types';
@@ -29,6 +22,108 @@ import { employeeRepository, offboardingRepository } from '../../services';
 import { isHrOrAdminUser } from '../../utils/rbac';
 
 export type { ExitRequest };
+
+function addDaysIso(baseIso: string, days: number): string {
+  const base = new Date(`${baseIso}T00:00:00`);
+  if (Number.isNaN(base.getTime())) return baseIso;
+  base.setDate(base.getDate() + days);
+  return base.toISOString().split('T')[0];
+}
+
+function diffDaysBetween(startIso: string, endIso: string): number {
+  const s = new Date(`${startIso}T00:00:00`);
+  const e = new Date(`${endIso}T00:00:00`);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 0;
+  return Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+function formatShortExitRef(id: string): string {
+  const compact = String(id || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase();
+  return compact ? `EXT-${compact}` : 'EXT-REF';
+}
+
+function exitStatusMeta(status: string): { label: string; dot: string; text: string; bg: string } {
+  switch (status) {
+    case 'OFFBOARDED':
+      return {
+        label: 'Offboarded',
+        dot: 'bg-emerald-500',
+        text: 'text-emerald-700',
+        bg: 'bg-emerald-50 border-emerald-200/80',
+      };
+    case 'INTERVIEW_SCHEDULED':
+      return {
+        label: 'Interview Scheduled',
+        dot: 'bg-[#174EA6]',
+        text: 'text-[#174EA6]',
+        bg: 'bg-[#EFF6FF] border-[#174EA6]/20',
+      };
+    case 'NOTICE_VERIFIED':
+      return {
+        label: 'Notice Verified',
+        dot: 'bg-[#174EA6]',
+        text: 'text-[#174EA6]',
+        bg: 'bg-[#EFF6FF] border-[#174EA6]/20',
+      };
+    case 'MANAGER_ENDORSED':
+      return {
+        label: 'Manager Endorsed',
+        dot: 'bg-amber-500',
+        text: 'text-amber-700',
+        bg: 'bg-amber-50 border-amber-200/80',
+      };
+    default:
+      return {
+        label: 'Submitted',
+        dot: 'bg-amber-500',
+        text: 'text-amber-700',
+        bg: 'bg-amber-50 border-amber-200/80',
+      };
+  }
+}
+
+const SOP_CHARTER_STEPS = [
+  {
+    step: '01',
+    title: 'Resignation Submission',
+    owner: 'Employee / HR',
+    sla: 'Day 0',
+    detail:
+      'Employee submits written notice with proposed effective date and designated reviewing Line Manager.',
+  },
+  {
+    step: '02',
+    title: 'Line Manager Endorsement',
+    owner: 'Direct Manager',
+    sla: '48 Hours',
+    detail:
+      'Manager conducts handover review, documents coverage commitments, and forwards endorsement to PCCM HR.',
+  },
+  {
+    step: '03',
+    title: 'Contract & Notice Verification',
+    owner: 'PCCM HR',
+    sla: 'Day 3',
+    detail:
+      'HR validates contractual notice compliance (30 days confirmed staff, 14 days probationers) and records buyout/waiver if applicable.',
+  },
+  {
+    step: '04',
+    title: 'Exit Interview & Feedback',
+    owner: 'PCCM HR',
+    sla: 'Prior to Exit',
+    detail:
+      'Formal exit interview scheduled (campus or MS Teams) and synced directly to the departing employee dashboard.',
+  },
+  {
+    step: '05',
+    title: 'Multi-Department Clearance & Finalization',
+    owner: 'IT · Facilities · Finance · HR',
+    sla: 'Last Working Day',
+    detail:
+      'Hardware return, M365 revocation, badge surrender, loan reconciliation, final payroll proration, and Service Certificate release.',
+  },
+];
 
 export const OffboardingView: React.FC = () => {
   const { currentUser, currentRole } = useAuth();
@@ -47,15 +142,17 @@ export const OffboardingView: React.FC = () => {
   const [selectedExitForInterview, setSelectedExitForInterview] = useState<ExitRequest | null>(null);
   const [selectedExitForClearance, setSelectedExitForClearance] = useState<ExitRequest | null>(null);
 
+  const todayIso = useMemo(() => new Date().toISOString().split('T')[0], []);
+
   // Resignation Form state
   const [resignationEmpId, setResignationEmpId] = useState('');
-  const [resignationNoticeDate, setResignationNoticeDate] = useState(new Date().toISOString().split('T')[0]);
-  const [resignationLastDay, setResignationLastDay] = useState('2026-12-31');
+  const [resignationNoticeDate, setResignationNoticeDate] = useState(todayIso);
+  const [resignationLastDay, setResignationLastDay] = useState(() => addDaysIso(todayIso, 30));
   const [resignationReason, setResignationReason] = useState('');
   const [resignationManagerId, setResignationManagerId] = useState('');
 
   // Exit Interview Form state
-  const [interviewDate, setInterviewDate] = useState('2026-12-15');
+  const [interviewDate, setInterviewDate] = useState(() => addDaysIso(todayIso, 5));
   const [interviewTime, setInterviewTime] = useState('10:00 AM');
   const [interviewMode, setInterviewMode] = useState<'In-Person' | 'MS Teams'>('In-Person');
   const [interviewerName, setInterviewerName] = useState('Sussan Afuwape (PCCM Manager)');
@@ -79,8 +176,9 @@ export const OffboardingView: React.FC = () => {
       );
       if (empList.length > 0 && !resignationEmpId) {
         const selfMatch =
-          empList.find((e) => String(e.id) === String(currentUser.id) || e.staffId === currentUser.staffId) ??
-          empList[0];
+          empList.find(
+            (e) => String(e.id) === String(currentUser.id) || e.staffId === currentUser.staffId
+          ) ?? empList[0];
         setResignationEmpId(selfMatch.id);
         if (selfMatch.managerId) {
           setResignationManagerId(String(selfMatch.managerId));
@@ -107,15 +205,28 @@ export const OffboardingView: React.FC = () => {
   });
 
   const showToast = (msg: string) => {
+    setActionError(null);
     setNotification(msg);
     setTimeout(() => setNotification(null), 4000);
   };
+
+  const calculatedNoticeDays = useMemo(
+    () => diffDaysBetween(resignationNoticeDate, resignationLastDay),
+    [resignationNoticeDate, resignationLastDay]
+  );
 
   // Submit Resignation
   const handleSubmitResignation = async (e: React.FormEvent) => {
     e.preventDefault();
     const emp = employees.find((item) => String(item.id) === String(resignationEmpId));
-    if (!emp) return;
+    if (!emp) {
+      setActionError('Please select an employee to initiate offboarding.');
+      return;
+    }
+    if (calculatedNoticeDays < 0) {
+      setActionError('Proposed last working day cannot precede the notice date.');
+      return;
+    }
 
     setSubmitting(true);
     setActionError(null);
@@ -124,13 +235,15 @@ export const OffboardingView: React.FC = () => {
         employeeId: emp.id,
         resignationDate: resignationNoticeDate,
         proposedLastDay: resignationLastDay,
-        reason: resignationReason,
+        reason: resignationReason.trim(),
         ...(resignationManagerId ? { managerId: resignationManagerId } : {}),
       });
       setExitRequests((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
       setIsSubmitModalOpen(false);
       setResignationReason('');
-      showToast(`Resignation submitted for ${created.employeeName} and routed to ${created.managerName}.`);
+      showToast(
+        `Resignation submitted for ${created.employeeName} and routed to ${created.managerName}.`
+      );
     } catch (err: any) {
       setActionError(err?.message || 'Failed to submit resignation.');
     } finally {
@@ -144,7 +257,8 @@ export const OffboardingView: React.FC = () => {
     setActionError(null);
     try {
       const updated = await offboardingRepository.endorseByManager(exit.id, {
-        comments: managerRemarks || 'Handover plan verified by manager and recommended to HR.',
+        comments:
+          managerRemarks.trim() || 'Handover plan verified by manager and recommended to HR.',
         version: exit.version,
       });
       setExitRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
@@ -160,6 +274,7 @@ export const OffboardingView: React.FC = () => {
 
   // HR Verifies Contract & Notice Period
   const handleHrVerifyNotice = async (exit: ExitRequest) => {
+    setSubmitting(true);
     setActionError(null);
     try {
       const updated = await offboardingRepository.verifyNotice(exit.id, {
@@ -167,9 +282,13 @@ export const OffboardingView: React.FC = () => {
         version: exit.version,
       });
       setExitRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-      showToast(`Contract and notice period verified for ${updated.employeeName}. Ready for exit interview scheduling.`);
+      showToast(
+        `Contract and notice period verified for ${updated.employeeName}. Ready for exit interview scheduling.`
+      );
     } catch (err: any) {
       setActionError(err?.message || 'Unable to verify notice compliance.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -186,12 +305,14 @@ export const OffboardingView: React.FC = () => {
         time: interviewTime,
         interviewer: interviewerName,
         mode: interviewMode,
-        feedback: interviewFeedbackNotes || undefined,
+        feedback: interviewFeedbackNotes.trim() || undefined,
         version: selectedExitForInterview.version,
       });
       setExitRequests((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       setSelectedExitForInterview(null);
-      showToast(`Exit interview scheduled for ${updated.employeeName} on ${interviewDate} at ${interviewTime}.`);
+      showToast(
+        `Exit interview scheduled for ${updated.employeeName} on ${interviewDate} at ${interviewTime}.`
+      );
     } catch (err: any) {
       setActionError(err?.message || 'Unable to schedule exit interview.');
     } finally {
@@ -200,7 +321,10 @@ export const OffboardingView: React.FC = () => {
   };
 
   // Update Department Clearance
-  const handleToggleClearance = async (exitId: string, departmentKey: keyof ExitRequest['clearances']) => {
+  const handleToggleClearance = async (
+    exitId: string,
+    departmentKey: keyof ExitRequest['clearances']
+  ) => {
     const target =
       exitRequests.find((r) => r.id === exitId) ??
       (selectedExitForClearance?.id === exitId ? selectedExitForClearance : undefined);
@@ -224,6 +348,7 @@ export const OffboardingView: React.FC = () => {
 
   // Finalize Offboarding
   const handleFinalizeExit = async (exit: ExitRequest) => {
+    setSubmitting(true);
     setActionError(null);
     try {
       const updated = await offboardingRepository.finalize(exit.id, { version: exit.version });
@@ -231,494 +356,593 @@ export const OffboardingView: React.FC = () => {
       showToast(`Offboarding finalized for ${updated.employeeName}.`);
     } catch (err: any) {
       setActionError(err?.message || 'Unable to finalize offboarding.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const pendingExitsCount = exitRequests.filter((r) => r.status !== 'OFFBOARDED').length;
-  const scheduledInterviewsCount = exitRequests.filter((r) => r.exitInterview).length;
+  const scheduledInterviewsCount = exitRequests.filter((r) => Boolean(r.exitInterview)).length;
+  const compliantCount = exitRequests.filter((r) => r.noticeCompliant).length;
   const fullyClearCount = exitRequests.filter((r) => r.status === 'OFFBOARDED').length;
 
   return (
-    <div className="space-y-6 animate-fade-in font-sans">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <UserRoundX className="w-5 h-5 text-[#174EA6]" />
-            <span>Offboarding &amp; Exit Management</span>
-          </h2>
-          <p className="text-xs text-slate-500 font-medium mt-0.5">
-            Resignation Submissions, Manager Endorsement, Contract &amp; Notice Verification, Exit Interviews &amp; Multi-Department Clearance.
+    <div className="space-y-6 animate-fade-in font-sans text-slate-900">
+      {/* Header Bar — single clear CTA (eliminated duplicate Initiate Exit button) */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            Offboarding &amp; Exit Management
+          </h1>
+          <p className="text-xs sm:text-[13px] text-slate-500 mt-1 max-w-2xl">
+            Resignation submissions, manager endorsement, notice verification, exit interviews, and multi-department asset clearance.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
-            <button
-              onClick={() => setActiveTab('requests')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
-                activeTab === 'requests' ? 'bg-[#D4AF37] text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Active Exits ({exitRequests.length})
-            </button>
-            <button
-              onClick={() => setActiveTab('clearance')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
-                activeTab === 'clearance' ? 'bg-[#D4AF37] text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Department Clearances
-            </button>
-            <button
-              onClick={() => setActiveTab('lifecycle')}
-              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition cursor-pointer ${
-                activeTab === 'lifecycle' ? 'bg-[#D4AF37] text-slate-950 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              SOP Policy Charter
-            </button>
-          </div>
-
-          <button
-            onClick={() => setIsSubmitModalOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Submit Resignation</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setActionError(null);
+            setIsSubmitModalOpen(true);
+          }}
+          className="h-9 px-4 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors self-start sm:self-auto shrink-0 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+          <span>Submit Resignation</span>
+        </button>
       </div>
 
       {notification && (
-        <div className="p-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#174EA6] text-xs font-medium flex items-center gap-2 animate-fade-in shadow-2xs">
-          <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
-          <span>{notification}</span>
+        <div
+          role="status"
+          className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between gap-2"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{notification}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotification(null)}
+            aria-label="Dismiss notification"
+            className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
-      {actionError && (
-        <div className="p-3.5 rounded-xl bg-[#F5F7FA] border border-[#111827]/25 text-[#111827] text-xs font-semibold flex items-center justify-between gap-2 animate-fade-in shadow-2xs">
+      {actionError && !isSubmitModalOpen && !selectedExitForReview && !selectedExitForInterview && (
+        <div
+          role="alert"
+          className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center justify-between gap-2"
+        >
           <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-[#111827] shrink-0" />
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
             <span>{actionError}</span>
           </div>
           <button
             type="button"
             onClick={() => setActionError(null)}
-            className="text-[#111827] hover:text-[#111827]"
+            aria-label="Dismiss error"
+            className="text-rose-500 hover:text-rose-800 cursor-pointer"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* KPI Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Active Exit Processes</div>
-          <div className="mt-2 text-2xl font-black text-slate-900">{pendingExitsCount}</div>
-          <Badge variant="warning" className="mt-3">
-            In Workflow
-          </Badge>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Exit Interviews Scheduled</div>
-          <div className="mt-2 text-2xl font-black text-[#174EA6]">{scheduledInterviewsCount}</div>
-          <Badge variant="info" className="mt-3">
-            Dashboard Synced
-          </Badge>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Notice Compliant (30 Days)</div>
-          <div className="mt-2 text-2xl font-black text-slate-900">
-            {exitRequests.filter((r) => r.noticeCompliant).length} / {exitRequests.length}
+      {/* Unified Exit Operations Summary Strip */}
+      <section
+        aria-label="Offboarding summary metrics"
+        className="bg-white rounded-xl border border-slate-200/90 overflow-hidden"
+      >
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-200/80">
+          <div className="p-4 sm:p-5">
+            <span className="text-[11px] font-medium text-slate-500 block">Active Exit Processes</span>
+            <div className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">{pendingExitsCount}</div>
+            <p className="text-xs text-slate-500 mt-0.5">In sequential workflow</p>
           </div>
-          <Badge variant="success" className="mt-3">
-            Contract Verified
-          </Badge>
-        </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="text-[10px] uppercase tracking-wider font-bold text-slate-500">Completed Clearances</div>
-          <div className="mt-2 text-2xl font-black text-slate-900">{fullyClearCount}</div>
-          <Badge variant="citadel" className="mt-3">
-            Certificates Issued
-          </Badge>
+          <div className="p-4 sm:p-5">
+            <span className="text-[11px] font-medium text-slate-500 block">Exit Interviews</span>
+            <div className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
+              {scheduledInterviewsCount}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">Synced to employee dashboard</p>
+          </div>
+
+          <div className="p-4 sm:p-5">
+            <span className="text-[11px] font-medium text-slate-500 block">Notice Compliance (30d)</span>
+            <div className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
+              {compliantCount} <span className="text-sm font-medium text-slate-400">/ {exitRequests.length}</span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">Contract period verified</p>
+          </div>
+
+          <div className="p-4 sm:p-5">
+            <span className="text-[11px] font-medium text-slate-500 block">Completed Clearances</span>
+            <div className="mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">{fullyClearCount}</div>
+            <p className="text-xs text-slate-500 mt-0.5">Service certificates issued</p>
+          </div>
         </div>
+      </section>
+
+      {/* Architectural Underline Navigation */}
+      <div className="border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1">
+        <nav className="flex items-center gap-1" role="tablist" aria-label="Offboarding sections">
+          {[
+            { id: 'requests' as const, label: 'Active Exits', count: exitRequests.length },
+            { id: 'clearance' as const, label: 'Department Clearances' },
+            { id: 'lifecycle' as const, label: 'SOP Policy Charter' },
+          ].map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+                  active ? 'text-[#174EA6]' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {typeof tab.count === 'number' && (
+                  <span
+                    className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
+                      active ? 'bg-[#EFF6FF] text-[#174EA6]' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+                {active && (
+                  <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {/* TAB 1: ACTIVE EXIT REQUESTS WORKFLOW */}
       {activeTab === 'requests' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#174EA6]" />
-                <span>CGCC 5-Stage Resignation &amp; Offboarding Workflow</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Sequential progression: Employee Resignation → Manager Endorsement → HR Notice Check → Exit Interview → Multi-Dept Clearance.
-              </p>
+          {loading && exitRequests.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-3">
+              <div className="h-6 w-48 bg-slate-100 rounded animate-pulse" />
+              <div className="h-24 bg-slate-100 rounded-lg animate-pulse" />
             </div>
-            <button
-              onClick={() => setIsSubmitModalOpen(true)}
-              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold text-xs hover:bg-slate-800 transition cursor-pointer flex items-center gap-1.5 shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Initiate Exit</span>
-            </button>
-          </div>
+          ) : exitRequests.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 px-6 py-12 text-center max-w-md mx-auto">
+              <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+                <UserRoundX className="w-5 h-5" />
+              </div>
+              <h3 className="text-sm font-semibold text-slate-900">No active exit processes</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Submit an employee resignation to start the 5-stage endorsement, notice verification, exit interview, and clearance workflow.
+              </p>
+              <button
+                type="button"
+                onClick={() => setIsSubmitModalOpen(true)}
+                className="mt-4 h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#174EA6]" />
+                <span>Submit Resignation</span>
+              </button>
+            </div>
+          ) : (
+            exitRequests.map((req) => {
+              const meta = exitStatusMeta(req.status);
+              const clearedCount = Object.values(req.clearances).filter(Boolean).length;
+              const daysUntilExit = diffDaysBetween(todayIso, req.proposedLastDay);
+              const stages = [
+                { num: 1, label: 'Resignation', done: true },
+                { num: 2, label: 'Manager Review', done: Boolean(req.managerEndorsed) },
+                { num: 3, label: 'Contract Check', done: Boolean(req.hrVerified) },
+                { num: 4, label: 'Exit Interview', done: Boolean(req.exitInterview) },
+                { num: 5, label: 'Final Clearance', done: req.status === 'OFFBOARDED' },
+              ];
+              const canManagerEndorse =
+                !req.managerEndorsed &&
+                (isHrOrAdmin ||
+                  String(currentUser.id) === String(req.managerId || '') ||
+                  employees.some(
+                    (e) =>
+                      String(e.id) === String(req.employeeId) &&
+                      String(e.managerId || '') === String(currentUser.id)
+                  ));
 
-          <div className="space-y-4">
-            {exitRequests.map((req) => (
-              <div key={req.id} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-4 hover:border-slate-300 transition">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <span className="font-bold text-slate-900 text-sm">{req.employeeName}</span>
-                      <span className="font-mono text-[10px] text-slate-500 px-2 py-0.5 rounded bg-slate-100 font-bold">
-                        {req.staffId} • {req.departmentName}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                          req.noticeCompliant
-                            ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                            : 'bg-[#FAF5EB] text-[#B88A24] border-[#E9D59A]'
-                        }`}
-                      >
-                        Notice: {req.noticePeriodDays} Days ({req.noticeCompliant ? 'Compliant' : 'Short Notice'})
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Assigned Manager: <strong className="text-slate-800 font-semibold">{req.managerName}</strong> • Stated Last Day:{' '}
-                      <strong className="text-[#174EA6] font-bold">{req.proposedLastDay}</strong>
-                    </p>
-                  </div>
+              return (
+                <article
+                  key={req.id}
+                  className="bg-white rounded-xl border border-slate-200/90 overflow-hidden"
+                >
+                  {/* Top Identity & Status Bar */}
+                  <div className="px-4 py-4 sm:px-6 border-b border-slate-100 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-[15px] font-semibold text-slate-900">
+                          {req.employeeName}
+                        </h3>
+                        <span className="font-mono text-[11px] text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-md">
+                          {req.staffId}
+                        </span>
+                        <span className="text-xs text-slate-500">{req.departmentName}</span>
+                      </div>
 
-                  <Badge
-                    variant={
-                      req.status === 'OFFBOARDED'
-                        ? 'success'
-                        : req.status === 'INTERVIEW_SCHEDULED'
-                        ? 'info'
-                        : req.status === 'NOTICE_VERIFIED'
-                        ? 'citadel'
-                        : 'warning'
-                    }
-                  >
-                    {req.status.replace(/_/g, ' ')}
-                  </Badge>
-                </div>
-
-                {/* Stated Reason & Manager Endorsement */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                    <span className="text-[10px] uppercase font-bold text-slate-500 block">Stated Reason for Resignation:</span>
-                    <p className="text-slate-700 mt-1 italic leading-relaxed">"{req.reason}"</p>
-                  </div>
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                    <span className="text-[10px] uppercase font-bold text-slate-500 block">Line Manager Endorsement &amp; Handover:</span>
-                    <p className="text-slate-700 mt-1 leading-relaxed">
-                      {req.managerComments || (req.managerEndorsed ? 'Manager endorsed handover plan.' : 'Awaiting line manager review.')}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Exit Interview Banner if Scheduled */}
-                {req.exitInterview && (
-                  <div className="p-3.5 rounded-xl bg-blue-50/80 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2">
-                      <Calendar className="w-4 h-4 text-blue-700 shrink-0" />
-                      <div>
-                        <span className="font-bold text-blue-950">Scheduled Exit Interview:</span>{' '}
-                        <span className="text-blue-900 font-medium">
-                          {req.exitInterview.date} at {req.exitInterview.time} ({req.exitInterview.mode}) with {req.exitInterview.interviewer}
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs text-slate-500">
+                        <span>
+                          Manager: <strong className="font-medium text-slate-800">{req.managerName}</strong>
+                        </span>
+                        <span className="tabular-nums">
+                          Last Working Day:{' '}
+                          <strong className="font-semibold text-slate-900">{req.proposedLastDay}</strong>
+                          {req.status !== 'OFFBOARDED' && (
+                            <span className="text-slate-400">
+                              {' '}
+                              ({daysUntilExit >= 0 ? `${daysUntilExit}d remaining` : `${Math.abs(daysUntilExit)}d past`})
+                            </span>
+                          )}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 font-medium tabular-nums ${
+                            req.noticeCompliant ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              req.noticeCompliant ? 'bg-emerald-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          Notice: {req.noticePeriodDays}d ({req.noticeCompliant ? 'Compliant' : 'Short Notice'})
                         </span>
                       </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-900 text-[10px] font-bold border border-blue-300 self-start sm:self-auto">
-                      Dashboard Synced
+
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border self-start shrink-0 ${meta.bg} ${meta.text}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${meta.dot}`} />
+                      <span>{meta.label}</span>
                     </span>
                   </div>
-                )}
 
-                {/* 5-Stage Stepper Progress Tracker */}
-                <div className="pt-2 border-t border-slate-100">
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[10px]">
-                    <div className="p-2 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#174EA6] font-bold flex items-center justify-between">
-                      <span>1. Resignation</span>
-                      <Check className="w-3.5 h-3.5 text-[#174EA6]" />
+                  {/* Body: Connected 5-Stage Progress Track + Notes */}
+                  <div className="p-4 sm:px-6 space-y-5">
+                    {/* Connected 5-Stage Journey Stepper */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {stages.map((st, idx) => {
+                        const isNextActive =
+                          !st.done && (idx === 0 || stages[idx - 1].done);
+                        return (
+                          <div key={st.num} className="space-y-1.5">
+                            <div
+                              className={`h-1.5 rounded-full transition-colors ${
+                                st.done
+                                  ? 'bg-[#174EA6]'
+                                  : isNextActive
+                                    ? 'bg-[#174EA6]/35'
+                                    : 'bg-slate-200'
+                              }`}
+                            />
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              {st.done ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[#174EA6] shrink-0" />
+                              ) : (
+                                <Clock
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isNextActive ? 'text-[#174EA6]' : 'text-slate-300'
+                                  }`}
+                                />
+                              )}
+                              <span
+                                className={`truncate ${
+                                  st.done
+                                    ? 'font-semibold text-slate-900'
+                                    : isNextActive
+                                      ? 'font-semibold text-[#174EA6]'
+                                      : 'text-slate-400'
+                                }`}
+                              >
+                                {st.num}. {st.label}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                    <div
-                      className={`p-2 rounded-lg border font-bold flex items-center justify-between ${
-                        req.managerEndorsed ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#174EA6]' : 'bg-slate-50 text-slate-500'
-                      }`}
-                    >
-                      <span>2. Manager Review</span>
-                      {req.managerEndorsed ? <Check className="w-3.5 h-3.5 text-[#174EA6]" /> : <Clock className="w-3.5 h-3.5 text-slate-400" />}
+
+                    {/* Reason & Handover Remarks */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3.5 rounded-lg bg-slate-50/80 border border-slate-200/70">
+                        <span className="text-[11px] font-medium text-slate-500 block">
+                          Stated Reason for Resignation
+                        </span>
+                        <p className="text-slate-800 mt-1 leading-relaxed">“{req.reason}”</p>
+                      </div>
+                      <div className="p-3.5 rounded-lg bg-slate-50/80 border border-slate-200/70">
+                        <span className="text-[11px] font-medium text-slate-500 block">
+                          Line Manager Endorsement &amp; Handover
+                        </span>
+                        <p className="text-slate-700 mt-1 leading-relaxed">
+                          {req.managerComments ||
+                            (req.managerEndorsed
+                              ? 'Manager endorsed handover plan.'
+                              : 'Awaiting line manager review.')}
+                        </p>
+                      </div>
                     </div>
-                    <div
-                      className={`p-2 rounded-lg border font-bold flex items-center justify-between ${
-                        req.hrVerified ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#174EA6]' : 'bg-slate-50 text-slate-500'
-                      }`}
-                    >
-                      <span>3. Contract Check</span>
-                      {req.hrVerified ? <Check className="w-3.5 h-3.5 text-[#174EA6]" /> : <Clock className="w-3.5 h-3.5 text-slate-400" />}
-                    </div>
-                    <div
-                      className={`p-2 rounded-lg border font-bold flex items-center justify-between ${
-                        req.exitInterview ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#174EA6]' : 'bg-slate-50 text-slate-500'
-                      }`}
-                    >
-                      <span>4. Exit Interview</span>
-                      {req.exitInterview ? <Check className="w-3.5 h-3.5 text-[#174EA6]" /> : <Clock className="w-3.5 h-3.5 text-slate-400" />}
-                    </div>
-                    <div
-                      className={`p-2 rounded-lg border font-bold flex items-center justify-between ${
-                        req.status === 'OFFBOARDED' ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#174EA6]' : 'bg-slate-50 text-slate-500'
-                      }`}
-                    >
-                      <span>5. Final Clearance</span>
-                      {req.status === 'OFFBOARDED' ? <Check className="w-3.5 h-3.5 text-[#174EA6]" /> : <Clock className="w-3.5 h-3.5 text-slate-400" />}
-                    </div>
+
+                    {/* Exit Interview Banner if Scheduled */}
+                    {req.exitInterview && (
+                      <div className="px-4 py-3 rounded-lg bg-[#EFF6FF]/60 border border-[#174EA6]/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <div className="flex items-start sm:items-center gap-2">
+                          <Calendar className="w-4 h-4 text-[#174EA6] shrink-0 mt-0.5 sm:mt-0" />
+                          <span className="text-slate-800">
+                            <strong className="font-semibold text-slate-900">Exit Interview:</strong>{' '}
+                            {req.exitInterview.date} at {req.exitInterview.time} ({req.exitInterview.mode}) with{' '}
+                            {req.exitInterview.interviewer}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-medium text-[#174EA6] shrink-0">
+                          Synced to dashboard
+                        </span>
+                      </div>
+                    )}
                   </div>
-                </div>
 
-                {/* Workflow Action Buttons */}
-                <div className="pt-2 flex items-center justify-between gap-2 flex-wrap text-xs">
-                  <span className="text-[11px] text-slate-400 font-mono">Exit ID: {req.id}</span>
+                  {/* Action Footer — clean short reference ID + contextual workflow actions */}
+                  <div className="px-4 py-3 sm:px-6 bg-slate-50/70 border-t border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                      <span className="font-mono font-medium text-slate-600" title={req.id}>
+                        {formatShortExitRef(req.id)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums">
+                        Clearance sign-offs: <strong className="text-slate-800">{clearedCount}/4</strong>
+                      </span>
+                    </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {/* Stage 1 action for direct Supervisor / HR */}
-                    {!req.managerEndorsed &&
-                      (isHrOrAdmin ||
-                        String(currentUser.id) === String(req.managerId || '') ||
-                        employees.some(
-                          (e) =>
-                            String(e.id) === String(req.employeeId) &&
-                            String(e.managerId || '') === String(currentUser.id)
-                        )) && (
-                      <button
-                        onClick={() => {
-                          setSelectedExitForReview(req);
-                          setManagerRemarks('Handover verified and recommended to HR.');
-                        }}
-                        className="px-3.5 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs transition"
-                      >
-                        <Check className="w-3.5 h-3.5 text-[#D4AF37]" />
-                        <span>Manager Forward to HR</span>
-                      </button>
-                    )}
-
-                    {/* Stage 2 action for HR: verify notice */}
-                    {req.managerEndorsed && !req.hrVerified && isHrOrAdmin && (
-                      <button
-                        onClick={() => void handleHrVerifyNotice(req)}
-                        className="px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs transition"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-                        <span>HR Verify Contract &amp; Notice</span>
-                      </button>
-                    )}
-
-                    {/* Stage 3 action for HR: schedule interview */}
-                    {req.hrVerified && !req.exitInterview && isHrOrAdmin && (
-                      <button
-                        onClick={() => {
-                          setSelectedExitForInterview(req);
-                          setInterviewFeedbackNotes('');
-                        }}
-                        className="px-3.5 py-1.5 rounded-lg bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs transition"
-                      >
-                        <Calendar className="w-3.5 h-3.5" />
-                        <span>Schedule Exit Interview</span>
-                      </button>
-                    )}
-
-                    {/* Stage 4 action: manage department clearances */}
-                    <button
-                      onClick={() => setSelectedExitForClearance(req)}
-                      className="px-3.5 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-800 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs transition"
-                    >
-                      <FileCheck2 className="w-3.5 h-3.5 text-[#174EA6]" />
-                      <span>Clearance Checklist ({Object.values(req.clearances).filter(Boolean).length}/4)</span>
-                    </button>
-
-                    {/* Stage 5 action for HR: finalize offboarding once interview and all clearances complete */}
-                    {req.hrVerified &&
-                      req.exitInterview &&
-                      Object.values(req.clearances).every(Boolean) &&
-                      req.status !== 'OFFBOARDED' &&
-                      isHrOrAdmin && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {canManagerEndorse && (
                         <button
-                          onClick={() => void handleFinalizeExit(req)}
-                          className="px-3.5 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#174EA6] text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-xs transition"
+                          type="button"
+                          onClick={() => {
+                            setActionError(null);
+                            setSelectedExitForReview(req);
+                            setManagerRemarks('Handover verified and recommended to HR.');
+                          }}
+                          className="h-8 px-3.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Finalize Offboarding</span>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Manager Forward to HR</span>
                         </button>
                       )}
+
+                      {req.managerEndorsed && !req.hrVerified && isHrOrAdmin && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => void handleHrVerifyNotice(req)}
+                          className="h-8 px-3.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>HR Verify Contract &amp; Notice</span>
+                        </button>
+                      )}
+
+                      {req.hrVerified && !req.exitInterview && isHrOrAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActionError(null);
+                            setSelectedExitForInterview(req);
+                            setInterviewFeedbackNotes('');
+                          }}
+                          className="h-8 px-3.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Calendar className="w-3.5 h-3.5" />
+                          <span>Schedule Exit Interview</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedExitForClearance(req)}
+                        className="h-8 px-3 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <FileCheck2 className="w-3.5 h-3.5 text-[#174EA6]" />
+                        <span>Clearance Checklist ({clearedCount}/4)</span>
+                      </button>
+
+                      {req.hrVerified &&
+                        req.exitInterview &&
+                        clearedCount === 4 &&
+                        req.status !== 'OFFBOARDED' &&
+                        isHrOrAdmin && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleFinalizeExit(req)}
+                            className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Finalize Offboarding</span>
+                          </button>
+                        )}
+                    </div>
                   </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: MULTI-DEPARTMENT CLEARANCE MATRIX (Single-DOM Responsive) */}
+      {activeTab === 'clearance' && (
+        <section className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
+          <div className="px-4 py-4 sm:px-6 border-b border-slate-200/80">
+            <h2 className="text-[15px] font-semibold text-slate-900 tracking-tight">
+              Inter-Departmental Asset &amp; Access Clearance
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Sign off hardware returns, credential deactivation, loan reconciliation, and service certificate issuance once Stages 1–4 are complete.
+            </p>
+          </div>
+
+          {exitRequests.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-500">
+              No offboarding clearance records available.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {exitRequests.map((r) => {
+                const stageReady = Boolean(
+                  r.managerEndorsed && r.hrVerified && r.exitInterview && r.status !== 'OFFBOARDED'
+                );
+                const isOwnExit = String(currentUser.id) === String(r.employeeId);
+                const canSignItOrFac =
+                  stageReady &&
+                  !isOwnExit &&
+                  (isHrOrAdmin ||
+                    currentRole === 'DEPARTMENT_HEAD' ||
+                    currentRole === 'BUSINESS_HEAD' ||
+                    currentRole === 'MANAGER');
+                const canSignFinOrHr = stageReady && !isOwnExit && isHrOrAdmin;
+
+                const deptItems: Array<{
+                  key: keyof ExitRequest['clearances'];
+                  label: string;
+                  doneLabel: string;
+                  canSign: boolean;
+                }> = [
+                  { key: 'it', label: 'IT Hardware & Email', doneLabel: 'Returned', canSign: canSignItOrFac },
+                  { key: 'facilities', label: 'Facilities & ID Card', doneLabel: 'Returned', canSign: canSignItOrFac },
+                  { key: 'finance', label: 'Finance & Loans', doneLabel: 'Settled', canSign: canSignFinOrHr },
+                  { key: 'hr', label: 'HR Service Letter', doneLabel: 'Issued', canSign: canSignFinOrHr },
+                ];
+
+                return (
+                  <div key={r.id} className="p-4 sm:px-6 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <span className="text-sm font-semibold text-slate-900">{r.employeeName}</span>
+                        <span className="text-xs text-slate-500 ml-2">
+                          {r.staffId} · {r.departmentName} · Last day{' '}
+                          <span className="font-mono font-medium text-slate-700">{r.proposedLastDay}</span>
+                        </span>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border self-start sm:self-auto ${
+                          r.status === 'OFFBOARDED'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border-amber-200'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            r.status === 'OFFBOARDED' ? 'bg-emerald-500' : 'bg-amber-500'
+                          }`}
+                        />
+                        {r.status === 'OFFBOARDED' ? 'Fully Cleared' : 'In Progress'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      {deptItems.map((dept) => {
+                        const cleared = Boolean(r.clearances[dept.key]);
+                        return (
+                          <button
+                            key={dept.key}
+                            type="button"
+                            disabled={!dept.canSign}
+                            title={
+                              !stageReady
+                                ? 'Complete Stages 1–4 before clearance sign-off'
+                                : !dept.canSign
+                                  ? 'Insufficient role permissions for this sign-off'
+                                  : `Toggle ${dept.label}`
+                            }
+                            onClick={() => void handleToggleClearance(r.id, dept.key)}
+                            className={`p-3 rounded-lg border text-left transition-colors flex items-center justify-between gap-2 ${
+                              dept.canSign ? 'cursor-pointer hover:border-[#174EA6]/40' : 'opacity-65 cursor-not-allowed'
+                            } ${
+                              cleared
+                                ? 'bg-[#EFF6FF]/60 border-[#174EA6]/30'
+                                : 'bg-slate-50/70 border-slate-200'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <span className="block text-xs font-medium text-slate-900 truncate">
+                                {dept.label}
+                              </span>
+                              <span
+                                className={`block text-[11px] mt-0.5 ${
+                                  cleared ? 'text-[#174EA6] font-semibold' : 'text-slate-500'
+                                }`}
+                              >
+                                {cleared ? dept.doneLabel : 'Pending'}
+                              </span>
+                            </div>
+                            {cleared ? (
+                              <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
+                            ) : (
+                              <Clock className="w-4 h-4 text-slate-300 shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* TAB 3: SOP POLICY CHARTER (Structured 5-Step Protocol) */}
+      {activeTab === 'lifecycle' && (
+        <section className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
+          <div className="px-4 py-4 sm:px-6 border-b border-slate-200/80">
+            <h2 className="text-[15px] font-semibold text-slate-900 tracking-tight">
+              Personnel Exit &amp; Offboarding Protocol
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Standard five-stage resignation, notice verification, interview, and inter-departmental clearance charter.
+            </p>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {SOP_CHARTER_STEPS.map((item) => (
+              <div
+                key={item.step}
+                className="px-4 py-4 sm:px-6 grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-4 items-start"
+              >
+                <div className="md:col-span-4 flex items-start gap-3">
+                  <span className="w-7 h-7 rounded-lg bg-slate-100 border border-slate-200/80 font-mono text-xs font-semibold text-slate-700 flex items-center justify-center shrink-0">
+                    {item.step}
+                  </span>
+                  <div>
+                    <h3 className="text-[13px] font-semibold text-slate-900">{item.title}</h3>
+                    <span className="text-[11px] text-slate-500 block mt-0.5">{item.owner}</span>
+                  </div>
+                </div>
+                <p className="md:col-span-6 text-xs text-slate-600 leading-relaxed pl-10 md:pl-0">
+                  {item.detail}
+                </p>
+                <div className="md:col-span-2 md:text-right pl-10 md:pl-0">
+                  <span className="font-mono text-[11px] font-medium text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md">
+                    {item.sla}
+                  </span>
                 </div>
               </div>
             ))}
           </div>
-        </div>
-      )}
-
-      {/* TAB 2: MULTI-DEPARTMENT CLEARANCE DASHBOARD */}
-      {activeTab === 'clearance' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <FileCheck2 className="w-4 h-4 text-[#174EA6]" />
-                <span>Inter-Departmental Asset &amp; Access Clearance Sign-Off</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Each unit signs off on hardware returns, credential deactivation, finance audits, and certificate issuance.
-              </p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto custom-scrollbar">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-slate-700 font-bold">
-                  <th className="p-3">Staff Member</th>
-                  <th className="p-3">Department</th>
-                  <th className="p-3">Last Working Day</th>
-                  <th className="p-3 text-center">IT Hardware &amp; Email</th>
-                  <th className="p-3 text-center">Facilities &amp; ID Card</th>
-                  <th className="p-3 text-center">Finance &amp; Loans</th>
-                  <th className="p-3 text-center">HR Service Letter</th>
-                  <th className="p-3 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-800 font-medium">
-                {exitRequests.map((r) => {
-                  const stageReady = Boolean(r.managerEndorsed && r.hrVerified && r.exitInterview && r.status !== 'OFFBOARDED');
-                  const isOwnExit = String(currentUser.id) === String(r.employeeId);
-                  const canSignItOrFac = stageReady && !isOwnExit && (isHrOrAdmin || currentRole === 'DEPARTMENT_HEAD' || currentRole === 'BUSINESS_HEAD' || currentRole === 'MANAGER');
-                  const canSignFinOrHr = stageReady && !isOwnExit && isHrOrAdmin;
-                  return (
-                  <tr key={r.id} className="hover:bg-slate-50/70 transition">
-                    <td className="p-3 font-bold text-slate-900">
-                      {r.employeeName}
-                      <span className="block text-[10px] text-slate-500 font-mono">{r.staffId}</span>
-                    </td>
-                    <td className="p-3">{r.departmentName}</td>
-                    <td className="p-3 font-mono font-bold text-[#174EA6]">{r.proposedLastDay}</td>
-                    <td className="p-3 text-center">
-                      <button
-                        type="button"
-                        disabled={!canSignItOrFac}
-                        title={!stageReady ? 'Complete Stages 1–4 before clearance sign-off' : !canSignItOrFac ? 'Insufficient role for IT clearance' : 'Toggle IT clearance'}
-                        onClick={() => handleToggleClearance(r.id, 'it')}
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
-                          canSignItOrFac ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                        } ${
-                          r.clearances.it
-                            ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                            : 'bg-[#F5F7FA] text-[#111827] border-[#111827]/25'
-                        }`}
-                      >
-                        {r.clearances.it ? '✓ Returned' : 'Pending'}
-                      </button>
-                    </td>
-                    <td className="p-3 text-center">
-                      <button
-                        type="button"
-                        disabled={!canSignItOrFac}
-                        title={!stageReady ? 'Complete Stages 1–4 before clearance sign-off' : !canSignItOrFac ? 'Insufficient role for Facilities clearance' : 'Toggle Facilities clearance'}
-                        onClick={() => handleToggleClearance(r.id, 'facilities')}
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
-                          canSignItOrFac ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                        } ${
-                          r.clearances.facilities
-                            ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                            : 'bg-[#F5F7FA] text-[#111827] border-[#111827]/25'
-                        }`}
-                      >
-                        {r.clearances.facilities ? '✓ Returned' : 'Pending'}
-                      </button>
-                    </td>
-                    <td className="p-3 text-center">
-                      <button
-                        type="button"
-                        disabled={!canSignFinOrHr}
-                        title={!stageReady ? 'Complete Stages 1–4 before clearance sign-off' : !canSignFinOrHr ? 'Only HR/Admin or Finance leads can sign Finance clearance' : 'Toggle Finance clearance'}
-                        onClick={() => handleToggleClearance(r.id, 'finance')}
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
-                          canSignFinOrHr ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                        } ${
-                          r.clearances.finance
-                            ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                            : 'bg-[#F5F7FA] text-[#111827] border-[#111827]/25'
-                        }`}
-                      >
-                        {r.clearances.finance ? '✓ Settled' : 'Pending'}
-                      </button>
-                    </td>
-                    <td className="p-3 text-center">
-                      <button
-                        type="button"
-                        disabled={!canSignFinOrHr}
-                        title={!stageReady ? 'Complete Stages 1–4 before clearance sign-off' : !canSignFinOrHr ? 'Only HR/Admin can sign HR clearance' : 'Toggle HR clearance'}
-                        onClick={() => handleToggleClearance(r.id, 'hr')}
-                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
-                          canSignFinOrHr ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                        } ${
-                          r.clearances.hr
-                            ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                            : 'bg-[#F5F7FA] text-[#111827] border-[#111827]/25'
-                        }`}
-                      >
-                        {r.clearances.hr ? '✓ Completed' : 'Pending'}
-                      </button>
-                    </td>
-                    <td className="p-3 text-right">
-                      <Badge variant={r.status === 'OFFBOARDED' ? 'success' : 'warning'}>
-                        {r.status === 'OFFBOARDED' ? 'Fully Cleared' : 'In Progress'}
-                      </Badge>
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: LIFECYCLE SOP POLICY CHARTER */}
-      {activeTab === 'lifecycle' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/80">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#174EA6]" />
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
-                Citadel Global Community Church — Personnel Lifecycle SOP Charter
-              </h3>
-            </div>
-          </div>
-
-          <div className="p-5 text-xs text-slate-700 leading-relaxed space-y-4">
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <h4 className="font-bold text-slate-900 text-sm mb-1">Standard Resignation &amp; Exit SOP</h4>
-              <p className="text-slate-600">
-                1. <strong>Submission:</strong> Employee files written notice with proposed effective date via Citadel People Hub and selects direct Line Manager.<br />
-                2. <strong>Manager Review:</strong> Direct Manager conducts initial discussion, reviews handover deliverables, and forwards with notes to PCCM within 48 hours.<br />
-                3. <strong>Contract &amp; Notice Verification:</strong> PCCM verifies contractual notice obligations (minimum 1 month for confirmed staff, 2 weeks for probationers).<br />
-                4. <strong>Exit Interview:</strong> PCCM schedules formal exit interview, visible directly on the employee's personal dashboard.<br />
-                5. <strong>Multi-Tier Clearance:</strong> IT revokes digital credentials, Facilities reclaims access badges/property, Finance certifies loan clearances, and HR issues Service Certificate.
-              </p>
-            </div>
-          </div>
-        </div>
+        </section>
       )}
 
       {/* MODAL 1: SUBMIT RESIGNATION */}
@@ -730,112 +954,149 @@ export const OffboardingView: React.FC = () => {
           onKeyDown={(e) => {
             if (e.key === 'Escape') setIsSubmitModalOpen(false);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
-            <div className="p-5 bg-[#174EA6] text-white flex items-center justify-between border-b border-[#BFDBFE]">
+          <div className="bg-white rounded-t-2xl sm:rounded-xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden max-h-[92vh] overflow-y-auto">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-bold text-white">Submit Employee Resignation</h3>
-                <p className="text-xs text-blue-100">Initiate formal exit notice and route to designated manager.</p>
+                <h3 className="text-base font-semibold text-slate-900">Submit Employee Resignation</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Initiate formal exit notice and route to designated reviewing manager.
+                </p>
               </div>
               <button
                 type="button"
                 aria-label="Close resignation modal"
                 onClick={() => setIsSubmitModalOpen(false)}
-                className="text-slate-300 hover:text-white p-1 rounded-lg hover:bg-white/10 transition cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSubmitResignation} className="p-5 space-y-4 text-xs">
+              {actionError && (
+                <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{actionError}</span>
+                </div>
+              )}
+
               <div>
-                <label className="block text-slate-800 font-bold mb-1">Select Employee *</label>
-                <select
-                  value={resignationEmpId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setResignationEmpId(nextId);
-                    const matched = employees.find((item) => String(item.id) === String(nextId));
-                    setResignationManagerId(matched?.managerId ? String(matched.managerId) : '');
-                  }}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 text-slate-900 font-bold bg-white"
-                >
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.fullName} ({emp.staffId}) • {emp.departmentName}
-                    </option>
-                  ))}
-                </select>
+                <label htmlFor="resignation-emp-select" className="block text-slate-700 font-medium mb-1.5">
+                  Employee *
+                </label>
+                <div className="relative">
+                  <select
+                    id="resignation-emp-select"
+                    value={resignationEmpId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setResignationEmpId(nextId);
+                      const matched = employees.find((item) => String(item.id) === String(nextId));
+                      setResignationManagerId(matched?.managerId ? String(matched.managerId) : '');
+                    }}
+                    className="w-full h-10 pl-3 pr-9 appearance-none rounded-lg border border-slate-200 text-slate-900 font-medium bg-white focus:border-[#174EA6] outline-none cursor-pointer"
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.fullName} ({emp.staffId}) · {emp.departmentName}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-800 font-bold mb-1">Date of Notice *</label>
+                  <label className="block text-slate-700 font-medium mb-1.5">Date of Notice *</label>
                   <input
                     type="date"
                     required
                     value={resignationNoticeDate}
                     onChange={(e) => setResignationNoticeDate(e.target.value)}
-                    className="w-full p-2.5 rounded-xl border border-slate-200 font-semibold"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 font-mono text-slate-900"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-800 font-bold mb-1">Proposed Last Working Day *</label>
+                  <label className="block text-slate-700 font-medium mb-1.5">Proposed Last Day *</label>
                   <input
                     type="date"
                     required
                     value={resignationLastDay}
                     onChange={(e) => setResignationLastDay(e.target.value)}
-                    className="w-full p-2.5 rounded-xl border border-slate-200 font-semibold"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 font-mono text-slate-900"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-slate-800 font-bold mb-1">Designated Reviewing Manager</label>
-                <select
-                  value={resignationManagerId}
-                  onChange={(e) => setResignationManagerId(e.target.value)}
-                  className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-semibold text-slate-900"
+              {/* Live Notice Period Telemetry */}
+              <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between text-xs">
+                <span className="text-slate-600">Calculated Notice Window</span>
+                <span
+                  className={`font-semibold tabular-nums ${
+                    calculatedNoticeDays >= 30
+                      ? 'text-emerald-700'
+                      : calculatedNoticeDays >= 0
+                        ? 'text-amber-700'
+                        : 'text-rose-700'
+                  }`}
                 >
-                  <option value="">Employee Direct Supervisor / PCCM HR</option>
-                  {employees
-                    .filter((emp) => String(emp.id) !== String(resignationEmpId))
-                    .map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.fullName} ({emp.jobTitle || emp.departmentName})
-                      </option>
-                    ))}
-                </select>
+                  {calculatedNoticeDays >= 0
+                    ? `${calculatedNoticeDays} days · ${calculatedNoticeDays >= 30 ? 'Policy Compliant' : 'Short Notice (< 30d)'}`
+                    : 'Invalid date range'}
+                </span>
               </div>
 
               <div>
-                <label className="block text-slate-800 font-bold mb-1">Stated Reason for Resignation *</label>
+                <label className="block text-slate-700 font-medium mb-1.5">Designated Reviewing Manager</label>
+                <div className="relative">
+                  <select
+                    value={resignationManagerId}
+                    onChange={(e) => setResignationManagerId(e.target.value)}
+                    className="w-full h-10 pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white font-medium text-slate-900 focus:border-[#174EA6] outline-none cursor-pointer"
+                  >
+                    <option value="">Employee Direct Supervisor / PCCM HR</option>
+                    {employees
+                      .filter((emp) => String(emp.id) !== String(resignationEmpId))
+                      .map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.fullName} ({emp.jobTitle || emp.departmentName})
+                        </option>
+                      ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-medium mb-1.5">Stated Reason for Resignation *</label>
                 <textarea
                   rows={3}
                   required
                   value={resignationReason}
                   onChange={(e) => setResignationReason(e.target.value)}
                   placeholder="Outline reasons for leaving and handover commitments..."
-                  className="w-full p-2.5 rounded-xl border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-[#174EA6]"
+                  className="w-full p-2.5 rounded-lg border border-slate-200 text-slate-900 focus:border-[#174EA6] outline-none"
                 />
               </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-200/80">
                 <button
                   type="button"
                   onClick={() => setIsSubmitModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-700 hover:bg-slate-50 font-bold"
+                  className="h-9 px-4 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl transition shadow-xs flex items-center gap-1.5"
+                  disabled={submitting}
+                  className="h-9 px-4 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg transition-colors disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Check className="w-4 h-4 text-[#D4AF37]" />
-                  <span>Submit &amp; Route to Manager</span>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{submitting ? 'Submitting...' : 'Submit & Route to Manager'}</span>
                 </button>
               </div>
             </form>
@@ -845,53 +1106,67 @@ export const OffboardingView: React.FC = () => {
 
       {/* MODAL 2: MANAGER REVIEW & FORWARD TO HR */}
       {selectedExitForReview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="p-5 bg-[#174EA6] text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-t-2xl sm:rounded-xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-start justify-between">
               <div>
-                <h3 className="text-base font-bold text-white">Line Manager Review</h3>
-                <p className="text-xs text-blue-100">Staff: {selectedExitForReview.employeeName}</p>
+                <h3 className="text-base font-semibold text-slate-900">Line Manager Endorsement</h3>
+                <p className="text-xs text-slate-500 mt-0.5">{selectedExitForReview.employeeName}</p>
               </div>
-              <button onClick={() => setSelectedExitForReview(null)} className="text-slate-300 hover:text-white p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setSelectedExitForReview(null)}
+                aria-label="Close modal"
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-5 space-y-4 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                <span className="text-[11px] font-bold text-slate-500 uppercase">Resignation Notice:</span>
-                <p className="text-slate-800 font-semibold">{selectedExitForReview.reason}</p>
-                <span className="text-[10px] text-[#174EA6] font-bold block">
+              {actionError && (
+                <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800">
+                  {actionError}
+                </div>
+              )}
+
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-1">
+                <span className="text-[11px] font-medium text-slate-500 block">Resignation Notice</span>
+                <p className="text-slate-800 font-medium">{selectedExitForReview.reason}</p>
+                <span className="text-[11px] text-[#174EA6] font-semibold block pt-1">
                   Proposed Last Day: {selectedExitForReview.proposedLastDay}
                 </span>
               </div>
 
               <div>
-                <label className="block text-slate-800 font-bold mb-1">Manager Handover Remarks &amp; Recommendations *</label>
+                <label className="block text-slate-700 font-medium mb-1.5">
+                  Manager Handover Remarks &amp; Recommendations *
+                </label>
                 <textarea
                   rows={3}
                   value={managerRemarks}
                   onChange={(e) => setManagerRemarks(e.target.value)}
                   placeholder="Note status of ongoing tasks, handover colleague, and team coverage plan..."
-                  className="w-full p-2.5 rounded-xl border border-slate-200 text-slate-800 font-medium focus:outline-none focus:border-[#174EA6]"
+                  className="w-full p-2.5 rounded-lg border border-slate-200 text-slate-900 focus:border-[#174EA6] outline-none"
                 />
               </div>
 
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-200/80">
                 <button
                   type="button"
                   onClick={() => setSelectedExitForReview(null)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-700 hover:bg-slate-50 font-bold"
+                  className="h-9 px-4 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleManagerEndorse(selectedExitForReview)}
-                  className="px-5 py-2 bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 font-bold rounded-xl transition shadow-xs flex items-center gap-1.5"
+                  disabled={submitting}
+                  onClick={() => void handleManagerEndorse(selectedExitForReview)}
+                  className="h-9 px-4 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg transition-colors disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <CheckCircle2 className="w-4 h-4 text-slate-950" />
-                  <span>Forward Resignation to HR</span>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{submitting ? 'Forwarding...' : 'Forward Resignation to HR'}</span>
                 </button>
               </div>
             </div>
@@ -908,104 +1183,109 @@ export const OffboardingView: React.FC = () => {
           onKeyDown={(e) => {
             if (e.key === 'Escape') setSelectedExitForInterview(null);
           }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="p-5 bg-[#174EA6] text-white flex items-center justify-between border-b border-[#BFDBFE]">
+          <div className="bg-white rounded-t-2xl sm:rounded-xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-start justify-between">
               <div>
-                <h3 className="text-base font-bold text-white">Schedule Exit Interview</h3>
-                <p className="text-xs text-blue-100">
-                  Staff: {selectedExitForInterview.employeeName} ({selectedExitForInterview.staffId})
+                <h3 className="text-base font-semibold text-slate-900">Schedule Exit Interview</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedExitForInterview.employeeName} ({selectedExitForInterview.staffId})
                 </p>
               </div>
               <button
                 type="button"
                 aria-label="Close interview modal"
                 onClick={() => setSelectedExitForInterview(null)}
-                className="text-slate-300 hover:text-white p-1 rounded-lg hover:bg-white/10 transition cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleScheduleInterview} className="p-5 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              {actionError && (
+                <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800">
+                  {actionError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-800 font-bold mb-1">Interview Date *</label>
+                  <label className="block text-slate-700 font-medium mb-1.5">Interview Date *</label>
                   <input
                     type="date"
                     required
                     value={interviewDate}
                     onChange={(e) => setInterviewDate(e.target.value)}
-                    className="w-full p-2.5 rounded-xl border border-slate-200 font-semibold"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-800 font-bold mb-1">Interview Time *</label>
+                  <label className="block text-slate-700 font-medium mb-1.5">Interview Time *</label>
                   <input
                     type="text"
                     required
                     value={interviewTime}
                     onChange={(e) => setInterviewTime(e.target.value)}
                     placeholder="e.g. 11:00 AM"
-                    className="w-full p-2.5 rounded-xl border border-slate-200 font-semibold"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 font-mono"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-800 font-bold mb-1">Interview Mode</label>
-                  <select
-                    value={interviewMode}
-                    onChange={(e) => setInterviewMode(e.target.value as any)}
-                    className="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-semibold"
-                  >
-                    <option value="In-Person">In-Person (Citadel Campus)</option>
-                    <option value="MS Teams">MS Teams (Video)</option>
-                  </select>
+                  <label className="block text-slate-700 font-medium mb-1.5">Interview Mode</label>
+                  <div className="relative">
+                    <select
+                      value={interviewMode}
+                      onChange={(e) => setInterviewMode(e.target.value as 'In-Person' | 'MS Teams')}
+                      className="w-full h-10 pl-3 pr-9 appearance-none rounded-lg border border-slate-200 bg-white font-medium cursor-pointer"
+                    >
+                      <option value="In-Person">In-Person (Citadel Campus)</option>
+                      <option value="MS Teams">MS Teams (Video)</option>
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-slate-800 font-bold mb-1">Interviewer (PCCM / HR)</label>
+                  <label className="block text-slate-700 font-medium mb-1.5">Interviewer (PCCM / HR)</label>
                   <input
                     type="text"
                     required
                     value={interviewerName}
                     onChange={(e) => setInterviewerName(e.target.value)}
-                    className="w-full p-2.5 rounded-xl border border-slate-200 font-semibold"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 font-medium"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-slate-800 font-bold mb-1">Interview Agenda / Focus Notes</label>
+                <label className="block text-slate-700 font-medium mb-1.5">Interview Agenda / Notes</label>
                 <textarea
                   rows={2}
                   value={interviewFeedbackNotes}
                   onChange={(e) => setInterviewFeedbackNotes(e.target.value)}
                   placeholder="Key areas for feedback: team culture, leadership, systems, growth..."
-                  className="w-full p-2.5 rounded-xl border border-slate-200 text-slate-800 font-medium focus:outline-none focus:border-[#174EA6]"
+                  className="w-full p-2.5 rounded-lg border border-slate-200 text-slate-900 focus:border-[#174EA6] outline-none"
                 />
               </div>
 
-              <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-900 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
-                <span>Interview invitation will be displayed on the employee's personal dashboard immediately.</span>
-              </div>
-
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
+              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-200/80">
                 <button
                   type="button"
                   onClick={() => setSelectedExitForInterview(null)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-700 hover:bg-slate-50 font-bold"
+                  className="h-9 px-4 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 font-bold rounded-xl transition shadow-xs"
+                  disabled={submitting}
+                  className="h-9 px-4 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
                 >
-                  Confirm &amp; Schedule
+                  {submitting ? 'Scheduling...' : 'Confirm & Schedule'}
                 </button>
               </div>
             </form>
@@ -1015,147 +1295,124 @@ export const OffboardingView: React.FC = () => {
 
       {/* MODAL 4: DEPARTMENT CLEARANCE SIGN-OFF */}
       {selectedExitForClearance && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
-            <div className="p-5 bg-[#174EA6] text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-t-2xl sm:rounded-xl border border-slate-200 shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-start justify-between">
               <div>
-                <h3 className="text-base font-bold text-white">Department Clearance Sign-off</h3>
-                <p className="text-xs text-blue-100">{selectedExitForClearance.employeeName} ({selectedExitForClearance.staffId})</p>
+                <h3 className="text-base font-semibold text-slate-900">Department Clearance Sign-Off</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedExitForClearance.employeeName} ({selectedExitForClearance.staffId})
+                </p>
               </div>
-              <button onClick={() => setSelectedExitForClearance(null)} className="text-slate-300 hover:text-white p-1 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setSelectedExitForClearance(null)}
+                aria-label="Close modal"
+                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
+            <div className="p-5 space-y-4 text-xs">
               {(() => {
                 const stageReady = Boolean(
                   selectedExitForClearance.managerEndorsed &&
-                  selectedExitForClearance.hrVerified &&
-                  selectedExitForClearance.exitInterview &&
-                  selectedExitForClearance.status !== 'OFFBOARDED'
+                    selectedExitForClearance.hrVerified &&
+                    selectedExitForClearance.exitInterview &&
+                    selectedExitForClearance.status !== 'OFFBOARDED'
                 );
                 const isOwnExit = String(currentUser.id) === String(selectedExitForClearance.employeeId);
-                const canSignItOrFac = stageReady && !isOwnExit && (isHrOrAdmin || currentRole === 'DEPARTMENT_HEAD' || currentRole === 'BUSINESS_HEAD' || currentRole === 'MANAGER');
+                const canSignItOrFac =
+                  stageReady &&
+                  !isOwnExit &&
+                  (isHrOrAdmin ||
+                    currentRole === 'DEPARTMENT_HEAD' ||
+                    currentRole === 'BUSINESS_HEAD' ||
+                    currentRole === 'MANAGER');
                 const canSignFinOrHr = stageReady && !isOwnExit && isHrOrAdmin;
 
+                const rows = [
+                  {
+                    key: 'it' as const,
+                    icon: Laptop,
+                    title: 'IT Systems & Hardware',
+                    subtitle: 'Laptop, accessories, Microsoft 365 deactivation',
+                    canSign: canSignItOrFac,
+                  },
+                  {
+                    key: 'facilities' as const,
+                    icon: Key,
+                    title: 'Facilities & Security',
+                    subtitle: 'ID badge surrender, campus keys, parking tag',
+                    canSign: canSignItOrFac,
+                  },
+                  {
+                    key: 'finance' as const,
+                    icon: CreditCard,
+                    title: 'Finance & Accounts',
+                    subtitle: 'Staff loan reconciliation, final payroll proration',
+                    canSign: canSignFinOrHr,
+                  },
+                  {
+                    key: 'hr' as const,
+                    icon: FileCheck2,
+                    title: 'People, Culture & Change',
+                    subtitle: 'Exit interview complete, Certificate of Service',
+                    canSign: canSignFinOrHr,
+                  },
+                ];
+
                 return (
-              <div className="space-y-3">
-                {!stageReady && (
-                  <div className="p-3 rounded-xl bg-[#FAF5EB] border border-[#E9D59A] text-[#B88A24] text-[11px] font-semibold">
-                    {selectedExitForClearance.status === 'OFFBOARDED'
-                      ? 'This offboarding record is finalized and read-only.'
-                      : 'Stages 1–4 (Resignation, Manager Endorsement, HR Notice Verification, Exit Interview) must complete before departmental clearances can be signed off.'}
+                  <div className="space-y-2.5">
+                    {!stageReady && (
+                      <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+                        {selectedExitForClearance.status === 'OFFBOARDED'
+                          ? 'This offboarding record is finalized and read-only.'
+                          : 'Complete Stages 1–4 (Resignation, Manager Endorsement, HR Notice Verification, Exit Interview) before recording departmental clearances.'}
+                      </div>
+                    )}
+                    {rows.map((row) => {
+                      const Icon = row.icon;
+                      const cleared = Boolean(selectedExitForClearance.clearances[row.key]);
+                      return (
+                        <div
+                          key={row.key}
+                          className="p-3.5 rounded-lg border border-slate-200 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <Icon className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                              <span className="font-semibold text-slate-900 block">{row.title}</span>
+                              <span className="text-[11px] text-slate-500 block">{row.subtitle}</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!row.canSign}
+                            onClick={() => void handleToggleClearance(selectedExitForClearance.id, row.key)}
+                            className={`h-8 px-3 rounded-lg text-xs font-semibold border transition-colors shrink-0 ${
+                              row.canSign ? 'cursor-pointer' : 'opacity-55 cursor-not-allowed'
+                            } ${
+                              cleared
+                                ? 'bg-[#EFF6FF] text-[#174EA6] border-[#174EA6]/30'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {cleared ? 'Cleared' : 'Sign Off'}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
-                )}
-                {/* IT */}
-                <div className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <Laptop className="w-4 h-4 text-slate-700" />
-                    <div>
-                      <span className="font-bold text-slate-900 block">IT Systems &amp; Hardware</span>
-                      <span className="text-[11px] text-slate-500">Laptop, accessories, Microsoft 365 deactivation</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!canSignItOrFac}
-                    onClick={() => handleToggleClearance(selectedExitForClearance.id, 'it')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
-                      canSignItOrFac ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                    } ${
-                      selectedExitForClearance.clearances.it
-                        ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                        : 'bg-slate-100 text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    {selectedExitForClearance.clearances.it ? '✓ Cleared' : 'Sign Off'}
-                  </button>
-                </div>
-
-                {/* Facilities */}
-                <div className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <Key className="w-4 h-4 text-slate-700" />
-                    <div>
-                      <span className="font-bold text-slate-900 block">Facilities &amp; Security</span>
-                      <span className="text-[11px] text-slate-500">ID badge surrender, campus keys, parking tag</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!canSignItOrFac}
-                    onClick={() => handleToggleClearance(selectedExitForClearance.id, 'facilities')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
-                      canSignItOrFac ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                    } ${
-                      selectedExitForClearance.clearances.facilities
-                        ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                        : 'bg-slate-100 text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    {selectedExitForClearance.clearances.facilities ? '✓ Cleared' : 'Sign Off'}
-                  </button>
-                </div>
-
-                {/* Finance */}
-                <div className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <CreditCard className="w-4 h-4 text-slate-700" />
-                    <div>
-                      <span className="font-bold text-slate-900 block">Finance &amp; Accounts</span>
-                      <span className="text-[11px] text-slate-500">Staff loan reconciliation, final payroll proration</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!canSignFinOrHr}
-                    onClick={() => handleToggleClearance(selectedExitForClearance.id, 'finance')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
-                      canSignFinOrHr ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                    } ${
-                      selectedExitForClearance.clearances.finance
-                        ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                        : 'bg-slate-100 text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    {selectedExitForClearance.clearances.finance ? '✓ Cleared' : 'Sign Off'}
-                  </button>
-                </div>
-
-                {/* HR */}
-                <div className="p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <FileCheck2 className="w-4 h-4 text-slate-700" />
-                    <div>
-                      <span className="font-bold text-slate-900 block">People, Culture &amp; Change</span>
-                      <span className="text-[11px] text-slate-500">Exit interview complete, Certificate of Service</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!canSignFinOrHr}
-                    onClick={() => handleToggleClearance(selectedExitForClearance.id, 'hr')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
-                      canSignFinOrHr ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'
-                    } ${
-                      selectedExitForClearance.clearances.hr
-                        ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
-                        : 'bg-slate-100 text-slate-700 border-slate-300'
-                    }`}
-                  >
-                    {selectedExitForClearance.clearances.hr ? '✓ Cleared' : 'Sign Off'}
-                  </button>
-                </div>
-              </div>
                 );
               })()}
 
-              <div className="pt-3 flex items-center justify-end border-t border-slate-100">
+              <div className="pt-3 flex items-center justify-end border-t border-slate-200/80">
                 <button
                   type="button"
                   onClick={() => setSelectedExitForClearance(null)}
-                  className="px-5 py-2 bg-slate-900 text-white font-bold rounded-xl hover:bg-slate-800 transition"
+                  className="h-9 px-5 bg-slate-900 text-white font-semibold rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   Done
                 </button>

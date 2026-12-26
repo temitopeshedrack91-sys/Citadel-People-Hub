@@ -473,4 +473,82 @@ class PayrollApiTest extends TestCase
             'payment_reference' => 'NIP-CITADEL-20261130-9981',
         ]);
     }
+
+    public function test_hr_can_edit_and_delete_draft_payroll_run_but_not_finalized_run(): void
+    {
+        $template = SalaryTemplate::create([
+            'name' => 'Draft Run Test Structure',
+            'code' => 'DRT-01',
+            'pay_frequency' => 'monthly',
+            'basic_salary' => 400000.00,
+            'house_rent' => 100000.00,
+            'provident_fund_percent' => 8.00,
+            'tax_percent' => 10.00,
+        ]);
+
+        EmployeeSalaryTemplate::create([
+            'employee_id' => $this->employee2->id,
+            'salary_template_id' => $template->id,
+            'pay_frequency' => 'monthly',
+            'basic_salary' => 400000.00,
+            'house_rent' => 100000.00,
+            'gross_salary' => 500000.00,
+            'provident_fund_percent' => 8.00,
+            'tax_percent' => 10.00,
+            'effective_from' => '2026-01-01',
+        ]);
+
+        $draftRunId = $this->actingAs($this->hrUser)
+            ->postJson('/api/v1/payroll/runs', [
+                'pay_frequency' => 'monthly',
+                'period_start' => '2026-12-01',
+                'period_end' => '2026-12-31',
+                'period_label' => 'December 2026 Initial Draft',
+                'employee_id' => $this->employee2->id,
+            ])
+            ->assertCreated()
+            ->json('data.id');
+
+        // Edit draft pay run succeeds
+        $this->actingAs($this->hrUser)
+            ->patchJson("/api/v1/payroll/runs/{$draftRunId}", [
+                'period_label' => 'December 2026 Revised Draft',
+                'pay_date' => '2026-12-28',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.period_label', 'December 2026 Revised Draft');
+
+        // Delete draft pay run succeeds
+        $this->actingAs($this->hrUser)
+            ->deleteJson("/api/v1/payroll/runs/{$draftRunId}")
+            ->assertOk();
+
+        $this->assertDatabaseMissing('payroll_runs', ['id' => $draftRunId]);
+
+        // Create and finalize another run, then confirm edit & delete are rejected with 422
+        $lockedRunId = $this->actingAs($this->hrUser)
+            ->postJson('/api/v1/payroll/runs', [
+                'pay_frequency' => 'monthly',
+                'period_start' => '2026-10-01',
+                'period_end' => '2026-10-31',
+                'period_label' => 'October 2026 Locked Run',
+                'employee_id' => $this->employee2->id,
+            ])
+            ->assertCreated()
+            ->json('data.id');
+
+        $this->actingAs($this->hrUser)
+            ->postJson("/api/v1/payroll/runs/{$lockedRunId}/finalize")
+            ->assertOk();
+
+        $this->actingAs($this->hrUser)
+            ->patchJson("/api/v1/payroll/runs/{$lockedRunId}", [
+                'period_label' => 'Tampered Run',
+            ])
+            ->assertStatus(422);
+
+        $this->actingAs($this->hrUser)
+            ->deleteJson("/api/v1/payroll/runs/{$lockedRunId}")
+            ->assertStatus(422);
+    }
 }

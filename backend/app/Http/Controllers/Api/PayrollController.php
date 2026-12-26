@@ -390,6 +390,87 @@ class PayrollController extends Controller
     }
 
     /**
+     * Update metadata on a draft payroll run (finalized/paid runs are immutable).
+     *
+     * PATCH /api/v1/payroll/runs/{run}
+     */
+    public function updateRun(Request $request, PayrollRun $run): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        if ($run->status !== 'draft') {
+            return response()->json([
+                'message' => 'Only draft payroll runs can be edited. Finalized runs are immutable.',
+                'error' => 'Validation Error',
+                'errors' => ['status' => ['Only draft payroll runs can be edited.']],
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'period_label' => ['sometimes', 'nullable', 'string', 'max:160'],
+            'title' => ['sometimes', 'nullable', 'string', 'max:160'],
+            'period_start' => ['sometimes', 'date'],
+            'period_end' => ['sometimes', 'date'],
+            'pay_date' => ['sometimes', 'nullable', 'date'],
+        ]);
+
+        $start = $validated['period_start'] ?? (string) $run->period_start;
+        $end = $validated['period_end'] ?? (string) $run->period_end;
+        if ($end < $start) {
+            return response()->json([
+                'message' => 'Period end date must be on or after the period start date.',
+                'error' => 'Validation Error',
+                'errors' => ['period_end' => ['Period end date must be on or after the period start date.']],
+            ], 422);
+        }
+
+        $label = $validated['period_label'] ?? $validated['title'] ?? $run->period_label;
+        $previousLabel = $run->period_label;
+
+        $run->update([
+            'period_label' => $label,
+            'period_start' => $start,
+            'period_end' => $end,
+            'pay_date' => array_key_exists('pay_date', $validated) ? $validated['pay_date'] : $run->pay_date,
+        ]);
+
+        AuditLogger::record($request, 'Payroll', 'Updated draft payroll run', (string) $run->id, "Run {$run->run_number}", $previousLabel, $run->period_label);
+        RealtimeEventService::publish('payroll_runs', 'UPDATE', $run->id, ['status' => $run->status], (int) $request->user()->id);
+
+        return response()->json(['data' => $run->fresh(), 'message' => 'Draft payroll run updated.']);
+    }
+
+    /**
+     * Delete a draft payroll run and its draft items (finalized/paid runs cannot be deleted).
+     *
+     * DELETE /api/v1/payroll/runs/{run}
+     */
+    public function destroyRun(Request $request, PayrollRun $run): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        if ($run->status !== 'draft') {
+            return response()->json([
+                'message' => 'Only draft payroll runs can be deleted. Finalized runs are immutable.',
+                'error' => 'Validation Error',
+                'errors' => ['status' => ['Only draft payroll runs can be deleted.']],
+            ], 422);
+        }
+
+        $runId = $run->id;
+        $runNumber = $run->run_number;
+        $label = $run->period_label;
+
+        $run->items()->delete();
+        $run->delete();
+
+        AuditLogger::record($request, 'Payroll', 'Deleted draft payroll run', (string) $runId, "{$runNumber} ({$label})", 'draft', 'deleted');
+        RealtimeEventService::publish('payroll_runs', 'DELETE', $runId, ['deleted' => true], (int) $request->user()->id);
+
+        return response()->json(['message' => "Draft payroll run {$runNumber} deleted."]);
+    }
+
+    /**
      * Finalize and approve a draft payroll run, committing loan repayments and PF balances.
      *
      * POST /api/v1/payroll/runs/{run}/finalize

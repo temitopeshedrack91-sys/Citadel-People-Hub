@@ -1016,6 +1016,34 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     return mapPayrollRun(res);
   }
 
+  async updatePayrollRun(
+    id: string,
+    data: {
+      title?: string;
+      period_label?: string;
+      period_start?: string;
+      period_end?: string;
+      pay_date?: string;
+      notes?: string;
+    }
+  ): Promise<PayrollRun> {
+    const payload = {
+      ...data,
+      period_label: data.period_label || data.title,
+    };
+    const res = await requestLaravelData(`/payroll/runs/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    return mapPayrollRun(res);
+  }
+
+  async deletePayrollRun(id: string): Promise<void> {
+    await requestLaravel(`/payroll/runs/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
   async getPayslips(filter?: { employee_id?: string; payroll_run_id?: string }): Promise<PayrollItem[]> {
     const params = new URLSearchParams();
     if (filter?.employee_id) params.set('employee_id', filter.employee_id);

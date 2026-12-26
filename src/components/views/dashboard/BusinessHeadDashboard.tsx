@@ -388,8 +388,8 @@ export const BusinessHeadDashboard: React.FC<BusinessHeadDashboardProps> = ({
         </div>
 
         {actionFeedback && (
-          <div role="status" className="mt-4 p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <div role="status" className="mt-4 p-2.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#0B1F3A] text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
             <span>{actionFeedback}</span>
           </div>
         )}
@@ -550,7 +550,7 @@ export const BusinessHeadDashboard: React.FC<BusinessHeadDashboardProps> = ({
           </div>
         ) : (
           <div className="p-8 text-center space-y-2">
-            <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto" />
+            <CheckCircle2 className="w-10 h-10 text-[#174EA6] mx-auto" />
             <h3 className="text-sm font-bold text-slate-900">All Entity Requests Reviewed</h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
               There are no open leave applications awaiting your review in {currentUser.entityName}.
@@ -688,7 +688,7 @@ export const BusinessHeadDashboard: React.FC<BusinessHeadDashboardProps> = ({
                   <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
                     {emp.staffId}
                   </span>
-                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]">
                     {emp.status}
                   </span>
                 </div>

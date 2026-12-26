@@ -232,11 +232,22 @@ export interface IPayrollRepository {
   getPayrollRun(id: string): Promise<PayrollRun>;
   generatePayrollRun(data: {
     title?: string;
+    period_label?: string;
+    pay_frequency?: string;
     period_start: string;
     period_end: string;
     pay_date?: string;
     notes?: string;
   }): Promise<PayrollRun>;
+  updatePayrollRun?(id: string, data: {
+    title?: string;
+    period_label?: string;
+    period_start?: string;
+    period_end?: string;
+    pay_date?: string;
+    notes?: string;
+  }): Promise<PayrollRun>;
+  deletePayrollRun?(id: string): Promise<void>;
   finalizePayrollRun(id: string): Promise<PayrollRun>;
 
   // Payslips

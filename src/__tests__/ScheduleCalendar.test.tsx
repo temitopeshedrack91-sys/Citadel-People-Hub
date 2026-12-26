@@ -79,4 +79,24 @@ describe('ScheduleCalendar Component', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('Add to Outlook / Apple (.ics)')).toBeInTheDocument();
   });
+
+  it('always keeps today visible and active even on weekends and allows jumping back via Today button', () => {
+    render(<ScheduleCalendar />);
+
+    const todayNum = new Date().getDate();
+    const todayBtn = screen.getByTestId(`schedule-day-${todayNum}`);
+    expect(todayBtn).toBeInTheDocument();
+    expect(todayBtn).toHaveClass('bg-[#174EA6]');
+    expect(todayBtn).toHaveAttribute('aria-current', 'date');
+    expect(screen.getByTestId('schedule-active-date-label')).toHaveTextContent(/Today/i);
+
+    // Navigate to next month -> Today jump button appears and snaps back to today
+    fireEvent.click(screen.getByLabelText('Next month'));
+    const jumpToday = screen.getByTestId('schedule-jump-today');
+    expect(jumpToday).toBeInTheDocument();
+    fireEvent.click(jumpToday);
+
+    expect(screen.getByTestId(`schedule-day-${todayNum}`)).toHaveClass('bg-[#174EA6]');
+    expect(screen.getByTestId('schedule-active-date-label')).toHaveTextContent(/Today/i);
+  });
 });

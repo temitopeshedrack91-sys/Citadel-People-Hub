@@ -83,6 +83,19 @@ const DEFAULT_ROLE_FOR_DEPT: Record<string, string> = {
   Operations: 'Operations Coordinator',
 };
 
+function formatCompletedAt(raw?: string | null): string {
+  if (!raw) return '';
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) {
+    return raw.slice(0, 10);
+  }
+  return parsed.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 export const OnboardingView: React.FC = () => {
   const { currentUser, currentRole } = useAuth();
   const [journeys, setJourneys] = useState<OnboardingJourney[]>([]);
@@ -105,9 +118,9 @@ export const OnboardingView: React.FC = () => {
   // Start Onboarding Form state
   const [startEmployeeId, setStartEmployeeId] = useState('');
   const [startChecklistId, setStartChecklistId] = useState('');
-  const [startDateInput, setStartDateInput] = useState('');
+  const [startDateInput, setStartDateInput] = useState(() => new Date().toISOString().slice(0, 10));
   const [startOnboardingStep, setStartOnboardingStep] = useState<number>(1);
-  const [selectedMilestonePhase, setSelectedMilestonePhase] = useState<number>(0);
+  const [selectedMilestonePhase, setSelectedMilestonePhase] = useState<number | null>(null);
 
   // Add/Edit Checklist Template Form state
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
@@ -352,20 +365,19 @@ export const OnboardingView: React.FC = () => {
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTaskTitle.trim() || !currentJourney) return;
-    if (!newTaskDesc.trim() || !newTaskDueDate.trim()) {
-      showToast('Enter a task description and due date before saving.', true);
+    if (!newTaskTitle.trim() || !currentJourney) {
+      showToast('Enter a task title before saving.', true);
       return;
     }
 
     const taskPayload: Omit<OnboardingTask, 'id' | 'isCompleted'> = {
       title: newTaskTitle.trim(),
-      description: newTaskDesc.trim(),
+      description: newTaskDesc.trim() || newTaskTitle.trim(),
       department: newTaskDept,
       timeline: newTaskTimeline,
       assignedRole: newTaskRole,
       assignedToName: newTaskAssignee.trim() || undefined,
-      dueDate: newTaskDueDate.trim(),
+      dueDate: newTaskDueDate.trim() || newTaskTimeline,
       isConditional: newTaskIsConditional,
       conditionNote: newTaskConditionNote.trim() || undefined,
       requiresHrConfirmation: newTaskRequiresHr,
@@ -455,9 +467,9 @@ export const OnboardingView: React.FC = () => {
       setIsStartOnboardingModalOpen(false);
       setStartEmployeeId('');
       setStartChecklistId('');
-      setStartDateInput('');
+      setStartDateInput(new Date().toISOString().slice(0, 10));
       setMainTab('employee_onboardings');
-      setOnboardingViewMode('roster');
+      setOnboardingViewMode('detail');
       await auditRepository.logAction({
         userId: currentUser.id,
         userName: currentUser.name,
@@ -836,327 +848,371 @@ export const OnboardingView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-slate-900">
       {/* Toast Notification Banner */}
       {toastMessage && (
-        <div role={toastIsError ? 'alert' : 'status'} className={`fixed top-20 right-6 z-50 bg-[#1E1E1E] text-white px-4 py-2.5 rounded-xl shadow-lg border flex items-center gap-2 text-xs font-bold animate-fade-in ${toastIsError ? 'border-[#111827]/25' : 'border-[#D4AF37]/40'}`}>
-          {toastIsError ? <AlertTriangle className="w-4 h-4 text-[#D4AF37]" /> : <CheckCircle2 className="w-4 h-4 text-[#D4AF37]" />}
+        <div
+          role={toastIsError ? 'alert' : 'status'}
+          className={`fixed top-20 right-4 sm:right-6 z-50 px-4 py-3 rounded-xl shadow-lg border flex items-center gap-2.5 text-xs font-medium animate-fade-in max-w-[calc(100vw-2rem)] ${
+            toastIsError
+              ? 'bg-rose-950 text-white border-rose-800'
+              : 'bg-slate-900 text-white border-slate-700'
+          }`}
+        >
+          {toastIsError ? (
+            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
           <span>{toastMessage}</span>
         </div>
       )}
 
       {loadError && (
-        <div role="alert" className="rounded-xl border border-[#111827]/25 bg-[#F5F7FA] px-4 py-3 text-xs font-semibold text-[#111827] flex items-center justify-between gap-2">
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800 flex items-center justify-between gap-2"
+        >
           <span>Some onboarding data could not be loaded. {loadError}</span>
           <button
             type="button"
             onClick={() => void loadData()}
-            className="px-2.5 py-1 rounded-lg bg-white border border-[#111827]/25 text-[#111827] hover:bg-[#E5E7EB] font-bold text-[11px] flex items-center gap-1 cursor-pointer shrink-0"
+            className="h-7 px-2.5 rounded-lg bg-white border border-rose-200 text-rose-800 hover:bg-rose-100 font-semibold text-[11px] flex items-center gap-1 cursor-pointer shrink-0"
           >
             <RefreshCw className="w-3 h-3" />
             <span>Retry</span>
           </button>
         </div>
       )}
-      {isLoading && <div role="status" className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-600">Loading onboarding data…</div>}
+      {isLoading && (
+        <div
+          role="status"
+          className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-medium text-slate-600"
+        >
+          Loading onboarding records…
+        </div>
+      )}
 
-      {/* Top Navigation & Action Header (Matching Screenshot 2) */}
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        {/* Primary Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2.5">
+      {/* Top Header & Primary Navigation — single clean Start Onboarding CTA, zero duplicated Checklists button */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            Onboarding &amp; Induction
+          </h1>
+          <p className="text-xs sm:text-[13px] text-slate-500 mt-1 max-w-2xl">
+            Three-month structured induction across Line Managers, PCCM HR, IT, Finance, and Onboarding Buddies.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setStartEmployeeId('');
+            setStartChecklistId(checklistTemplates[0]?.id || '');
+            setStartDateInput(new Date().toISOString().slice(0, 10));
+            setStartOnboardingStep(1);
+            setIsStartOnboardingModalOpen(true);
+          }}
+          className="h-9 px-4 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs transition-colors inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0 cursor-pointer"
+          title="Start new employee onboarding"
+        >
+          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+          <span>Start Onboarding</span>
+        </button>
+      </div>
+
+      {/* Primary View Tabs (Employee Onboardings | Onboarding Checklists) */}
+      <div className="border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1">
+        <nav className="flex items-center gap-1" role="tablist" aria-label="Onboarding workspaces">
           <button
-            onClick={() => {
-              setStartEmployeeId('');
-              setStartChecklistId('');
-              setStartDateInput('');
-              setStartOnboardingStep(1);
-              setIsStartOnboardingModalOpen(true);
-            }}
-            className="px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#DFC15D] text-black font-black text-xs sm:text-sm transition flex items-center gap-2 shadow-xs cursor-pointer active:scale-95"
-            title="Start new employee onboarding"
+            type="button"
+            role="tab"
+            aria-selected={mainTab === 'employee_onboardings'}
+            onClick={() => setMainTab('employee_onboardings')}
+            className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              mainTab === 'employee_onboardings'
+                ? 'text-[#174EA6]'
+                : 'text-slate-500 hover:text-slate-900'
+            }`}
           >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>Start Onboarding</span>
+            <Users className="w-3.5 h-3.5" />
+            <span>Employee Onboardings</span>
+            <span
+              className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
+                mainTab === 'employee_onboardings'
+                  ? 'bg-[#EFF6FF] text-[#174EA6]'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {journeys.length}
+            </span>
+            {mainTab === 'employee_onboardings' && (
+              <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+            )}
           </button>
 
           <button
+            type="button"
+            role="tab"
+            aria-selected={mainTab === 'onboarding_checklists'}
             onClick={() => {
               setMainTab('onboarding_checklists');
               setOnboardingViewMode('roster');
             }}
-            className={`px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold transition flex items-center gap-2 shadow-2xs cursor-pointer active:scale-95 ${
+            className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               mainTab === 'onboarding_checklists'
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                ? 'text-[#174EA6]'
+                : 'text-slate-500 hover:text-slate-900'
             }`}
-            title="Manage onboarding checklist templates"
           >
-            <ListChecks className="w-4 h-4 text-[#D4AF37]" />
+            <ListChecks className="w-3.5 h-3.5" />
             <span>Onboarding Checklists</span>
+            <span
+              className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
+                mainTab === 'onboarding_checklists'
+                  ? 'bg-[#EFF6FF] text-[#174EA6]'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {checklistTemplates.length}
+            </span>
+            {mainTab === 'onboarding_checklists' && (
+              <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+            )}
           </button>
-        </div>
-
-        {/* Segmented View Switcher (Screenshot 2 Top Right) */}
-        <div className="bg-slate-100 p-1 rounded-xl flex items-center gap-1 border border-slate-200 self-start sm:self-auto">
-          <button
-            onClick={() => {
-              setMainTab('employee_onboardings');
-            }}
-            className={`px-3.5 py-2 rounded-lg text-xs font-black transition flex items-center gap-2 cursor-pointer ${
-              mainTab === 'employee_onboardings'
-                ? 'bg-black text-white shadow-xs'
-                : 'text-slate-600 hover:text-black font-semibold'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>Employee Onboardings</span>
-          </button>
-          <button
-            onClick={() => {
-              setMainTab('onboarding_checklists');
-            }}
-            className={`px-3.5 py-2 rounded-lg text-xs font-black transition flex items-center gap-2 cursor-pointer ${
-              mainTab === 'onboarding_checklists'
-                ? 'bg-black text-white shadow-xs'
-                : 'text-slate-600 hover:text-black font-semibold'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>Onboarding Checklists</span>
-          </button>
-        </div>
+        </nav>
       </div>
 
       {/* =========================================================================
-          VIEW 1: EMPLOYEE ONBOARDINGS ROSTER TABLE & KPIS (Screenshot 2)
+          VIEW 1: EMPLOYEE ONBOARDINGS ROSTER & TELEMETRY
          ========================================================================= */}
       {mainTab === 'employee_onboardings' && onboardingViewMode === 'roster' && (
-        <div className="space-y-6">
-          {/* 4 Summary Metric KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Card 1: Total Onboardings */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  TOTAL ONBOARDINGS
-                </div>
-                <div className="text-2xl font-black text-slate-900 mt-1">
-                  {journeys.length}
-                </div>
+        <div className="space-y-5">
+          {/* Unified Onboarding Roster Telemetry Strip */}
+          <div className="bg-white rounded-xl border border-slate-200 grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 overflow-hidden">
+            <div className="p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Total Onboardings
+                </span>
+                <Users className="w-4 h-4 text-[#174EA6] shrink-0" />
               </div>
-              <div className="w-12 h-12 rounded-xl bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center font-bold">
-                <Users className="w-6 h-6" />
+              <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1.5">
+                {journeys.length}
               </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">Active &amp; archived cohorts</p>
             </div>
 
-            {/* Card 2: In Progress */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  IN PROGRESS
-                </div>
-                <div className="text-2xl font-black text-slate-900 mt-1">
-                  {journeys.filter((j) => j.status === 'In Progress').length}
-                </div>
+            <div className="p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  In Progress
+                </span>
+                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
               </div>
-              <div className="w-12 h-12 rounded-xl bg-[#D4AF37] text-white flex items-center justify-center font-bold shadow-xs">
-                <RotateCw className="w-5 h-5 animate-spin-slow" />
+              <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1.5">
+                {journeys.filter((j) => j.status === 'In Progress').length}
               </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">Within 90-day probation</p>
             </div>
 
-            {/* Card 3: Completed */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  COMPLETED
-                </div>
-                <div className="text-2xl font-black text-slate-900 mt-1">
-                  {journeys.filter((j) => j.status === 'Completed').length}
-                </div>
+            <div className="p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Completed
+                </span>
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               </div>
-              <div className="w-12 h-12 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center font-bold">
-                <CheckCircle2 className="w-6 h-6" />
+              <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1.5">
+                {journeys.filter((j) => j.status === 'Completed').length}
               </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">Induction signed off</p>
             </div>
 
-            {/* Card 4: Onboarding Checklists */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex items-center justify-between">
-              <div>
-                <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  ONBOARDING CHECKLISTS
-                </div>
-                <div className="text-2xl font-black text-slate-900 mt-1">
-                  {checklistTemplates.length}
-                </div>
+            <div className="p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  SOP Templates
+                </span>
+                <ListChecks className="w-4 h-4 text-slate-500 shrink-0" />
               </div>
-              <div className="w-12 h-12 rounded-xl bg-[#174EA6] text-white flex items-center justify-center font-bold shadow-xs">
-                <Check className="w-6 h-6 stroke-[3]" />
+              <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1.5">
+                {checklistTemplates.length}
               </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">Reusable induction playbooks</p>
             </div>
           </div>
 
-          {/* Employee Onboardings Table */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[760px]">
-                <thead>
-                  <tr className="border-b border-slate-200/80 bg-slate-50/60 text-slate-500 text-xs font-bold">
-                    <th className="py-3.5 px-4 w-12 text-slate-400 font-semibold">#</th>
-                    <th className="py-3.5 px-4 font-semibold">Employee</th>
-                    <th className="py-3.5 px-4 font-semibold">Checklist</th>
-                    <th className="py-3.5 px-4 font-semibold">Progress</th>
-                    <th className="py-3.5 px-4 font-semibold">Status</th>
-                    <th className="py-3.5 px-4 font-semibold">Start Date</th>
-                    <th className="py-3.5 px-4 text-right font-semibold">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {journeys.map((j, idx) => {
-                    const completedCount = (j.tasks || []).filter((t) => t.isCompleted).length;
-                    const totalCount = (j.tasks || []).length || 1;
-                    return (
-                      <tr
-                        key={j.id}
-                        onClick={() => {
-                          setSelectedJourneyId(j.id);
-                          setOnboardingViewMode('detail');
-                        }}
-                        className="hover:bg-slate-50/70 transition cursor-pointer group"
-                      >
-                        {/* Column 1: Index */}
-                        <td className="py-4 px-4 text-xs font-semibold text-slate-400">
-                          {idx + 1}
-                        </td>
-
-                        {/* Column 2: Employee */}
-                        <td className="py-4 px-4">
-                          <div className="flex items-center gap-3">
-                            {j.avatarUrl ? (
-                              <img
-                                src={j.avatarUrl}
-                                alt={j.employeeName}
-                                className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0 shadow-2xs"
-                              />
-                            ) : (
-                              <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-500 flex items-center justify-center font-bold text-xs shrink-0">
-                                <Users className="w-4 h-4 text-slate-400" />
-                              </div>
-                            )}
-                            <div className="truncate">
-                              <div className="font-bold text-slate-900 text-sm group-hover:text-[#D4AF37] transition truncate">
-                                {j.employeeName}
-                              </div>
-                              {j.jobTitle && (
-                                <div className="text-xs text-slate-500 font-medium truncate">
-                                  {j.jobTitle}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Column 3: Checklist */}
-                        <td className="py-4 px-4">
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-slate-50 border border-slate-200/80 text-slate-700 shadow-2xs max-w-[300px] truncate">
-                            <FileText className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
-                            <span className="truncate">{j.checklistTitle || 'CGCC Standard 3-Month Induction Checklist'}</span>
-                          </span>
-                        </td>
-
-                        {/* Column 4: Progress */}
-                        <td className="py-4 px-4">
-                          <div className="flex items-center gap-3 min-w-[150px]">
-                            <div className="w-24 bg-slate-100 rounded-full h-1.5 overflow-hidden border border-slate-200 shrink-0">
-                              <div
-                                className="bg-[#2563EB] h-1.5 rounded-full transition-all duration-300"
-                                style={{ width: `${j.overallProgressPercent}%` }}
-                              />
-                            </div>
-                            <span className="text-xs font-semibold text-slate-600 shrink-0">
-                              {completedCount}/{totalCount} ({j.overallProgressPercent}%)
-                            </span>
-                          </div>
-                        </td>
-
-                        {/* Column 5: Status */}
-                        <td className="py-4 px-4">
-                          {j.status === 'Completed' ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold bg-[#174EA6] text-white shadow-2xs">
-                              <Check className="w-3 h-3 stroke-[3]" />
-                              <span>Completed</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold bg-[#174EA6] text-white shadow-2xs">
-                              <RotateCw className="w-3 h-3 animate-spin-slow" />
-                              <span>In Progress</span>
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Column 6: Start Date */}
-                        <td className="py-4 px-4 text-xs font-medium text-slate-700">
-                          {formatDateDisplay(j.startDate)}
-                        </td>
-
-                        {/* Column 7: Action */}
-                        <td className="py-4 px-4 text-right">
-                          <div className="relative inline-block text-right">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActionMenuOpenId(actionMenuOpenId === j.id ? null : j.id);
-                              }}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
-                              title="Actions"
-                            >
-                              <MoreHorizontal className="w-4 h-4" />
-                            </button>
-                            {actionMenuOpenId === j.id && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-40 animate-fade-in text-left"
-                              >
-                                <button
-                                  onClick={() => {
-                                    setSelectedJourneyId(j.id);
-                                    setOnboardingViewMode('detail');
-                                    setActionMenuOpenId(null);
-                                  }}
-                                  className="w-full px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Eye className="w-3.5 h-3.5 text-[#D4AF37]" />
-                                  <span>View Detailed Schedule</span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    void handleSendBulkReminders(j.id);
-                                    setActionMenuOpenId(null);
-                                  }}
-                                  className="w-full px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                                >
-                                  <Bell className="w-3.5 h-3.5 text-slate-500" />
-                                  <span>Send Reminders</span>
-                                </button>
-                                <button
-                                  onClick={() => {
-                                    void handleToggleJourneyStatus(j.id);
-                                    setActionMenuOpenId(null);
-                                  }}
-                                  className="w-full px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer border-t border-slate-100"
-                                >
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#174EA6]" />
-                                  <span>{j.status === 'Completed' ? 'Completed' : 'Mark as Completed'}</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+          {/* Single-DOM Responsive Employee Onboardings Ledger */}
+          <div className="bg-white rounded-xl border border-slate-200 overflow-visible">
+            <div className="hidden md:grid md:grid-cols-12 gap-3 px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500 rounded-t-xl">
+              <div className="md:col-span-3">Employee</div>
+              <div className="md:col-span-3">Induction Checklist</div>
+              <div className="md:col-span-2">Progress</div>
+              <div className="md:col-span-2">Status</div>
+              <div className="md:col-span-1">Start Date</div>
+              <div className="md:col-span-1 text-right">Action</div>
             </div>
+
+            {journeys.length === 0 ? (
+              <div className="p-10 text-center text-slate-500">
+                <Users className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                <p className="text-sm font-semibold text-slate-900">No active employee onboardings</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Click Start Onboarding above to enroll a new joiner into a structured 90-day checklist.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {journeys.map((j) => {
+                  const completedCount = (j.tasks || []).filter((t) => t.isCompleted).length;
+                  const totalCount = (j.tasks || []).length || 1;
+                  return (
+                    <div
+                      key={j.id}
+                      onClick={() => {
+                        setSelectedJourneyId(j.id);
+                        setOnboardingViewMode('detail');
+                      }}
+                      className="grid grid-cols-1 md:grid-cols-12 gap-3 px-4 py-3.5 items-center hover:bg-slate-50/80 transition-colors cursor-pointer group"
+                    >
+                      {/* Employee */}
+                      <div className="md:col-span-3 flex items-center gap-3 min-w-0">
+                        {j.avatarUrl ? (
+                          <img
+                            src={j.avatarUrl}
+                            alt={j.employeeName}
+                            className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-full bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE] flex items-center justify-center font-bold text-xs shrink-0">
+                            {j.employeeName
+                              .split(' ')
+                              .map((part) => part[0])
+                              .join('')
+                              .slice(0, 2)
+                              .toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 text-[13px] group-hover:text-[#174EA6] transition-colors truncate">
+                            {j.employeeName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {j.jobTitle || j.departmentName}
+                            {j.staffId ? ` · ${j.staffId}` : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Checklist */}
+                      <div className="md:col-span-3 min-w-0">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-slate-50 border border-slate-200 text-slate-700 max-w-full">
+                          <FileText className="w-3.5 h-3.5 text-[#174EA6] shrink-0" />
+                          <span className="truncate">
+                            {j.checklistTitle || 'CGCC Standard 3-Month Induction Checklist'}
+                          </span>
+                        </span>
+                      </div>
+
+                      {/* Progress */}
+                      <div className="md:col-span-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex-1 max-w-[100px] bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                            <div
+                              className="bg-[#174EA6] h-1.5 rounded-full transition-all duration-300"
+                              style={{ width: `${j.overallProgressPercent}%` }}
+                            />
+                          </div>
+                          <span className="text-xs font-medium text-slate-600 tabular-nums shrink-0">
+                            {completedCount}/{totalCount} ({j.overallProgressPercent}%)
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Status */}
+                      <div className="md:col-span-2">
+                        {j.status === 'Completed' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            <span>Completed</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#174EA6]" />
+                            <span>In Progress</span>
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Start Date */}
+                      <div className="md:col-span-1 text-xs text-slate-600 tabular-nums">
+                        {formatDateDisplay(j.startDate)}
+                      </div>
+
+                      {/* Action */}
+                      <div className="md:col-span-1 flex md:justify-end">
+                        <div className="relative inline-block text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActionMenuOpenId(actionMenuOpenId === j.id ? null : j.id);
+                            }}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                            title="Actions"
+                            aria-label={`Actions for ${j.employeeName}`}
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
+                          </button>
+                          {actionMenuOpenId === j.id && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-40 text-left"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedJourneyId(j.id);
+                                  setOnboardingViewMode('detail');
+                                  setActionMenuOpenId(null);
+                                }}
+                                className="w-full px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-[#174EA6]" />
+                                <span>View Detailed Schedule</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleSendBulkReminders(j.id);
+                                  setActionMenuOpenId(null);
+                                }}
+                                className="w-full px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                              >
+                                <Bell className="w-3.5 h-3.5 text-slate-500" />
+                                <span>Send Reminders</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleToggleJourneyStatus(j.id);
+                                  setActionMenuOpenId(null);
+                                }}
+                                className="w-full px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer border-t border-slate-100"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>{j.status === 'Completed' ? 'Completed' : 'Mark as Completed'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1165,17 +1221,17 @@ export const OnboardingView: React.FC = () => {
           VIEW 2: ONBOARDING CHECKLISTS TEMPLATES LIBRARY
          ========================================================================= */}
       {mainTab === 'onboarding_checklists' && (
-        <div className="space-y-6">
-          {/* Header Card */}
-          <div className="bg-[#111111] text-white rounded-2xl p-5 border-2 border-black shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-[#D4AF37] text-black flex items-center justify-center font-bold shrink-0">
-                <ListChecks className="w-6 h-6" />
+        <div className="space-y-5">
+          {/* Clean Editorial Header Card */}
+          <div className="bg-white rounded-xl p-5 border border-slate-200 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE] flex items-center justify-center shrink-0">
+                <ListChecks className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-lg font-black text-white">Onboarding Checklist Templates</h2>
-                <p className="text-xs text-slate-300">
-                  Standardized induction workflows, statutory compliance packs, and departmental checklists.
+                <h2 className="text-base font-bold text-slate-900">Onboarding Checklist Templates</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Standardized induction workflows, statutory compliance packs, and departmental task blueprints.
                 </p>
               </div>
             </div>
@@ -1184,16 +1240,16 @@ export const OnboardingView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleDownloadSampleChecklistCsv}
-                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-3 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <Download className="w-3.5 h-3.5 text-slate-500" />
                 <span>Sample CSV</span>
               </button>
               <label
                 data-testid="upload-checklist-header-label"
-                className="px-3.5 py-2.5 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#D4AF37]/40 font-bold text-xs transition flex items-center gap-1.5 cursor-pointer"
+                className="h-9 px-3 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Upload className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <Upload className="w-3.5 h-3.5 text-[#174EA6]" />
                 <span>Upload Checklist File</span>
                 <input
                   type="file"
@@ -1206,24 +1262,25 @@ export const OnboardingView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleOpenCreateChecklist}
-                className="px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#DFC15D] text-black font-black text-xs transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95"
+                className="h-9 px-4 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <Plus className="w-4 h-4 stroke-[3]" />
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>Add Checklist Template</span>
               </button>
             </div>
           </div>
 
           {/* Category Filter Pills */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             {['All', 'General', 'ICT & Systems', 'Legal & Corporate', 'Pastoral & Ministry', 'Operations & Facilities'].map((cat) => (
               <button
                 key={cat}
+                type="button"
                 onClick={() => setChecklistFilter(cat)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer shrink-0 ${
+                className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
                   checklistFilter === cat
-                    ? 'bg-black text-white'
-                    : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+                    ? 'bg-[#174EA6] text-white'
+                    : 'bg-white hover:bg-slate-50 text-slate-600 border border-slate-200'
                 }`}
               >
                 {cat}
@@ -1238,31 +1295,31 @@ export const OnboardingView: React.FC = () => {
               .map((tpl) => (
                 <div
                   key={tpl.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs hover:shadow-md transition flex flex-col justify-between"
+                  className="bg-white rounded-xl border border-slate-200 p-5 hover:border-slate-300 transition-colors flex flex-col justify-between"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] uppercase tracking-wider font-black px-2.5 py-0.5 rounded-md bg-[#D4AF37]/20 text-black border border-[#D4AF37]/40">
+                      <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]">
                         {tpl.category}
                       </span>
-                      <span className="text-xs font-mono font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                      <span className="text-[11px] font-medium text-slate-600 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200 tabular-nums">
                         {tpl.duration}
                       </span>
                     </div>
 
-                    <h3 className="text-base font-black text-slate-900 mt-3">{tpl.title}</h3>
-                    <p className="text-xs text-slate-600 font-medium mt-1.5 leading-relaxed line-clamp-3">
+                    <h3 className="text-sm font-bold text-slate-900 mt-3">{tpl.title}</h3>
+                    <p className="text-xs text-slate-500 mt-1.5 leading-relaxed line-clamp-3">
                       {tpl.description}
                     </p>
 
-                    <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1">
-                      <div className="flex items-center justify-between font-semibold">
-                        <span>Target:</span>
-                        <strong className="text-black">{tpl.targetAudience}</strong>
+                    <div className="mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Target</span>
+                        <span className="font-semibold text-slate-800 truncate">{tpl.targetAudience}</span>
                       </div>
-                      <div className="flex items-center justify-between font-semibold">
-                        <span>Induction Tasks:</span>
-                        <strong className="text-black">{tpl.taskCount} tasks</strong>
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Induction Tasks</span>
+                        <span className="font-semibold text-slate-800 tabular-nums">{tpl.taskCount} tasks</span>
                       </div>
                     </div>
                   </div>
@@ -1271,10 +1328,10 @@ export const OnboardingView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => handleOpenEditChecklist(tpl)}
-                      className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs transition flex items-center justify-center gap-1 cursor-pointer"
+                      className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       title="Edit template tasks & dependencies"
                     >
-                      <Edit2 className="w-3.5 h-3.5" />
+                      <Edit2 className="w-3.5 h-3.5 text-slate-500" />
                       <span>Edit SOP</span>
                     </button>
                     <button
@@ -1282,13 +1339,13 @@ export const OnboardingView: React.FC = () => {
                       onClick={() => {
                         setStartChecklistId(tpl.id);
                         setStartEmployeeId('');
-                        setStartDateInput('');
+                        setStartDateInput(new Date().toISOString().slice(0, 10));
                         setStartOnboardingStep(1);
                         setIsStartOnboardingModalOpen(true);
                       }}
-                      className="flex-1 px-3 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#DFC15D] text-black font-black text-xs transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 shadow-2xs"
+                      className="flex-1 h-8 px-3 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                      <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                       <span>Use for Onboarding</span>
                     </button>
                   </div>
@@ -1317,1041 +1374,1106 @@ export const OnboardingView: React.FC = () => {
 
       {mainTab === 'employee_onboardings' && onboardingViewMode === 'detail' && currentJourney && (
         <div className="space-y-6">
-          {/* Top Return Breadcrumb */}
-          <div className="flex items-center justify-between pb-1">
-            <button
-              onClick={() => setOnboardingViewMode('roster')}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition shadow-2xs cursor-pointer active:scale-95"
-            >
-              <ArrowLeft className="w-4 h-4 text-slate-600" />
-              <span>Back to Employee Onboardings</span>
-            </button>
-            <div className="text-xs text-slate-500 font-semibold">
-              Viewing induction journey for <strong className="text-black">{currentJourney.employeeName}</strong>
-            </div>
-          </div>
-
-          {/* Official CGCC Onboarding Banner */}
-          <div className="bg-[#174EA6] text-white rounded-xl p-5 border border-[#BFDBFE] shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex items-start sm:items-center gap-4">
-              <div className="w-11 h-11 rounded-xl bg-[#D4AF37] text-slate-950 flex items-center justify-center font-bold shrink-0">
-                <FileCheck2 className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-                  <span className="uppercase tracking-wider text-slate-950 bg-[#D4AF37] px-2 py-0.5 rounded">
-                    CGCC Standard Operating Procedure
-                  </span>
-                  <span className="text-blue-100">· Dated 30 March 2024</span>
-                  <span className="text-[#D4AF37]">· 3-Month Probation Cycle</span>
-                </div>
-                <h1 className="text-lg sm:text-xl font-bold text-white tracking-tight mt-1">
-                  The Citadel Global Community Church — Onboarding Checklist &amp; Schedule
-                </h1>
-                <p className="text-xs text-blue-100 mt-0.5 max-w-2xl font-medium">
-                  Three-month structured induction across Unit Managers, People, Culture &amp; Change (HR), IT, Finance &amp; Accounts, and Onboarding Buddies.
-                </p>
-              </div>
-            </div>
-
-            {/* Top Action Bar */}
-            <div className="flex flex-wrap items-center gap-2 relative z-10">
+          {/* Top Breadcrumb & Journey Action Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <button
-                onClick={() => setIsNewTaskModalOpen(true)}
-                className="px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#DFC15D] text-black font-black text-xs transition flex items-center gap-1.5 shadow-xs cursor-pointer active:scale-95 min-h-[38px]"
-                title="Create an onboarding task from the checklist"
+                type="button"
+                onClick={() => setOnboardingViewMode('roster')}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
               >
-                <Plus className="w-4 h-4 stroke-[2.5]" />
-                <span>Add Task</span>
+                <ArrowLeft className="w-3.5 h-3.5 text-slate-500" />
+                <span>Back to Employee Onboardings</span>
+              </button>
+              <span className="text-xs text-slate-400 hidden sm:inline">·</span>
+              <span className="text-xs text-slate-500">
+                CGCC Induction Protocol · 90-Day Probation Cycle
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsSopModalOpen(true)}
+                className="h-8 px-3 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs border border-slate-200 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                title="View CGCC Induction SOP Guide"
+              >
+                <Eye className="w-3.5 h-3.5 text-slate-500" />
+                <span>View SOP Guide</span>
               </button>
 
               <button
+                type="button"
                 onClick={() => void handleSendBulkReminders()}
-                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs border border-white/20 transition flex items-center gap-1.5 cursor-pointer active:scale-95 min-h-[38px]"
+                className="h-8 px-3 rounded-lg bg-white hover:bg-slate-50 text-slate-700 font-medium text-xs border border-slate-200 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                 title="Send reminders for pending onboarding obligations"
               >
-                <Bell className="w-4 h-4 text-[#D4AF37]" />
+                <Bell className="w-3.5 h-3.5 text-slate-500" />
                 <span>Send Reminders</span>
               </button>
 
               <button
-                onClick={() => setIsSopModalOpen(true)}
-                className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] font-bold text-xs border border-[#D4AF37]/40 transition flex items-center gap-1.5 cursor-pointer active:scale-95 min-h-[38px]"
-                title="View original 30 March 2024 SOP document"
+                type="button"
+                onClick={() => setIsNewTaskModalOpen(true)}
+                className="h-8 px-3.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                title="Create an onboarding task"
               >
-                <Eye className="w-4 h-4" />
-                <span>View SOP Guide</span>
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>Add Task</span>
               </button>
             </div>
           </div>
 
-      {/* New Hire Journey Selector Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        {journeys.map((j) => {
-          const isSelected = j.id === currentJourney?.id;
-          return (
-            <div
-              key={j.id}
-              onClick={() => setSelectedJourneyId(j.id)}
-              className={`p-4 rounded-2xl border text-left cursor-pointer transition shadow-2xs ${
-                isSelected
-                  ? 'bg-white border-[#D4AF37] ring-2 ring-[#D4AF37]/30 shadow-md'
-                  : 'bg-white border-slate-200 hover:border-slate-300 opacity-90 hover:opacity-100'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="truncate">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-black text-black truncate">{j.employeeName}</h3>
-                    <span className="text-[10px] font-mono text-slate-600 font-bold bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
-                      {j.staffId}
+          {/* Compact Journey Switcher — only shown when multiple active journeys exist (no duplicate single-hire card) */}
+          {journeys.length > 1 && (
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {journeys.map((j) => {
+                const isSelected = j.id === currentJourney.id;
+                return (
+                  <button
+                    key={j.id}
+                    type="button"
+                    onClick={() => setSelectedJourneyId(j.id)}
+                    className={`px-3 py-2 rounded-lg border text-left transition-colors flex items-center gap-2.5 shrink-0 cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#EFF6FF] border-[#174EA6]/40 text-slate-900'
+                        : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold block truncate">{j.employeeName}</span>
+                      <span className="text-[10px] font-mono text-slate-500 block">{j.staffId}</span>
+                    </div>
+                    <span className="font-mono text-xs font-semibold text-[#174EA6] tabular-nums">
+                      {j.overallProgressPercent}%
                     </span>
-                  </div>
-                  <p className="text-xs font-semibold text-slate-700 truncate mt-0.5">{j.jobTitle}</p>
-                  <p className="text-[11px] text-slate-500 font-medium truncate">{j.entityName}</p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Hero Employee Induction Summary & SVG Radial Progress Ring */}
+          <section className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
+            <div className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                    {currentJourney.employeeName}
+                  </h2>
+                  <span className="font-mono text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-md">
+                    {currentJourney.staffId}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#EFF6FF] text-[#174EA6] border border-[#174EA6]/20">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#174EA6]" />
+                    {currentJourney.status}
+                  </span>
+                  <span className="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                    90-Day Induction
+                  </span>
                 </div>
-                <span className="text-xs font-black text-black bg-[#D4AF37]/20 px-2 py-0.5 rounded-full border border-[#D4AF37]/40 shrink-0">
-                  {j.overallProgressPercent}%
-                </span>
+
+                <p className="text-xs sm:text-[13px] font-medium text-slate-700 mt-1.5">
+                  {currentJourney.jobTitle} · {currentJourney.departmentName} ({currentJourney.entityName})
+                </p>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 mt-2.5">
+                  <span>
+                    Resumption:{' '}
+                    <strong className="font-mono font-semibold text-slate-800">
+                      {currentJourney.startDate}
+                    </strong>
+                  </span>
+                  <span>
+                    Unit Manager:{' '}
+                    <strong className="font-medium text-slate-800">
+                      {currentJourney.teamRoster?.managerName || 'Not assigned'}
+                    </strong>
+                  </span>
+                  <span>
+                    Assigned Buddy:{' '}
+                    <strong className="font-medium text-slate-800">
+                      {currentJourney.mentorBuddyName || currentJourney.mentorName}
+                    </strong>
+                  </span>
+                </div>
               </div>
 
-              {/* Progress Bar with Brand Colors */}
-              <div className="mt-3 w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200">
-                <div
-                  className="bg-[#D4AF37] h-2 rounded-full transition-all duration-300"
-                  style={{ width: `${j.overallProgressPercent}%` }}
-                />
-              </div>
+              {/* Bespoke Radial Progress Gauge */}
+              {(() => {
+                const pct = Math.max(0, Math.min(100, Number(currentJourney.overallProgressPercent || 0)));
+                const completedCount = currentJourney.tasks.filter((t) => t.isCompleted).length;
+                const totalCount = currentJourney.tasks.length;
+                const radius = 26;
+                const circumference = 2 * Math.PI * radius;
+                const strokeOffset = circumference - (pct / 100) * circumference;
 
-              <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 font-semibold">
-                <span>Start: <strong>{j.startDate}</strong></span>
-                <span className="text-slate-900 font-bold truncate max-w-[150px]">
-                  Buddy: {j.mentorBuddyName || j.mentorName}
-                </span>
-              </div>
+                return (
+                  <div className="flex items-center gap-4 px-4 py-3 rounded-xl bg-slate-50/80 border border-slate-200/80 shrink-0 self-start lg:self-auto">
+                    <div className="relative w-16 h-16 shrink-0">
+                      <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64" aria-hidden="true">
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r={radius}
+                          fill="none"
+                          stroke="#E2E8F0"
+                          strokeWidth="5"
+                        />
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r={radius}
+                          fill="none"
+                          stroke="#174EA6"
+                          strokeWidth="5"
+                          strokeLinecap="round"
+                          strokeDasharray={circumference}
+                          strokeDashoffset={strokeOffset}
+                          className="transition-all duration-300"
+                        />
+                      </svg>
+                      <span className="absolute inset-0 flex items-center justify-center text-xs font-bold text-slate-900 tabular-nums">
+                        {pct}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[11px] font-medium text-slate-500 block">
+                        Overall Induction Progress
+                      </span>
+                      <span className="text-sm font-semibold text-slate-900 tabular-nums block mt-0.5">
+                        {completedCount} of {totalCount} tasks confirmed
+                      </span>
+                      <span className="text-[11px] text-slate-500 tabular-nums block mt-0.5">
+                        {totalCount - completedCount} remaining
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
-          );
-        })}
-      </div>
 
-      {/* Selected Employee Summary Bar */}
-      {currentJourney && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-lg font-black text-black">{currentJourney.employeeName}</h2>
-                <span className="text-xs font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-300">
-                  {currentJourney.staffId}
-                </span>
-                <span className="text-xs font-bold text-[#174EA6] bg-[#DBEAFE] px-2.5 py-0.5 rounded-full border border-[#BFDBFE]">
-                  {currentJourney.status}
-                </span>
-                <span className="text-[11px] font-bold text-black bg-[#D4AF37]/20 px-2.5 py-0.5 rounded-full border border-[#D4AF37]/40">
-                  3-Month Induction (90 Days)
-                </span>
-              </div>
-
-              <p className="text-xs font-bold text-slate-800 mt-1">
-                {currentJourney.jobTitle} • {currentJourney.departmentName} ({currentJourney.entityName})
-              </p>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-700 font-semibold mt-2">
-                <span>Resumption Date: <strong className="text-black">{currentJourney.startDate}</strong></span>
-                <span>•</span>
-                <span>Unit Manager: <strong className="text-black">{currentJourney.teamRoster?.managerName || 'Not assigned'}</strong></span>
-                <span>•</span>
-                <span>Assigned Buddy: <strong className="text-black">{currentJourney.mentorBuddyName || currentJourney.mentorName}</strong></span>
-              </div>
+            {/* Interactive Departmental Readiness Tiles */}
+            <div className="px-4 py-4 sm:px-6 bg-slate-50/60 border-t border-slate-200/70 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+              {deptConfigs.map((dept) => {
+                const stats = getDeptStats(dept.id);
+                const Icon = dept.icon;
+                const active = departmentFilter === dept.id;
+                return (
+                  <button
+                    key={dept.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('schedule');
+                      setDepartmentFilter(active ? 'All' : dept.id);
+                    }}
+                    className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#EFF6FF] border-[#174EA6]/45'
+                        : 'bg-white border-slate-200/80 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
+                      <span className="truncate">{dept.label}</span>
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#174EA6]' : 'text-slate-400'}`} />
+                    </div>
+                    <div className="mt-2 flex items-baseline justify-between text-xs tabular-nums">
+                      <span className="text-[11px] text-slate-500">
+                        {stats.completed}/{stats.total} done
+                      </span>
+                      <span className="font-semibold text-slate-900">{stats.pct}%</span>
+                    </div>
+                    <div className="mt-1.5 w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                      <div
+                        className="bg-[#174EA6] h-1.5 rounded-full transition-all duration-300"
+                        style={{ width: `${stats.pct}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
             </div>
+          </section>
 
-            {/* Total Completion Progress Gauge */}
-            <div className="lg:text-right min-w-[220px] bg-slate-50 p-3.5 rounded-xl border border-slate-200">
-              <div className="flex items-baseline justify-between lg:justify-end gap-2">
-                <span className="text-xs font-bold text-black">Overall Induction Progress:</span>
-                <span className="text-xl font-black text-black">{currentJourney.overallProgressPercent}%</span>
-              </div>
-              <div className="mt-1.5 w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
-                <div
-                  className="bg-[#D4AF37] h-2.5 rounded-full transition-all duration-300"
-                  style={{ width: `${currentJourney.overallProgressPercent}%` }}
-                />
-              </div>
-              <div className="text-[10px] text-slate-600 font-bold mt-1 text-right">
-                {currentJourney.tasks.filter((t) => t.isCompleted).length} of {currentJourney.tasks.length} tasks confirmed
-              </div>
-            </div>
+          {/* Architectural Underline Sub-Tabs */}
+          <div className="border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1">
+            <nav className="flex items-center gap-1" role="tablist" aria-label="Induction sections">
+              {[
+                { id: 'schedule' as const, label: 'Checklist & Schedule', count: currentJourney.tasks?.length || 0, icon: CheckCircle2 },
+                { id: 'milestones' as const, label: '90-Day Milestones', icon: Clock },
+                { id: 'documents' as const, label: 'Compliance Documents', count: currentJourney.requiredDocuments?.length || 0, icon: FileText },
+                { id: 'orientation' as const, label: 'On-Site Orientation', icon: Gift },
+                { id: 'accountability' as const, label: 'Team Accountability', icon: Users },
+                { id: 'welcome-email' as const, label: 'Welcome Email', icon: Send },
+              ].map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
+                      active ? 'text-[#174EA6]' : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{tab.label}</span>
+                    {typeof tab.count === 'number' && (
+                      <span
+                        className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
+                          active ? 'bg-[#EFF6FF] text-[#174EA6]' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                    {active && (
+                      <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          {/* Departmental Progress Cards */}
-          <div className="mt-5 pt-4 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-            {deptConfigs.map((dept) => {
-              const stats = getDeptStats(dept.id);
-              const Icon = dept.icon;
-              return (
-                <div
-                  key={dept.id}
-                  onClick={() => {
-                    setActiveTab('schedule');
-                    setDepartmentFilter(departmentFilter === dept.id ? 'All' : dept.id);
-                  }}
-                  className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${
-                    departmentFilter === dept.id
-                      ? 'bg-[#D4AF37]/15 border-[#D4AF37] ring-1 ring-[#D4AF37]'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs font-bold text-black">
-                    <span className="truncate">{dept.label}</span>
-                    <Icon className="w-3.5 h-3.5 text-slate-700 shrink-0" />
+          {/* =========================================================================
+              TAB 1: ONBOARDING CHECKLIST & MASTER SCHEDULE (TABLE / CARDS)
+             ========================================================================= */}
+          {activeTab === 'schedule' && (
+            <div className="space-y-4">
+              {/* Filters Bar */}
+              <div className="bg-white rounded-xl border border-slate-200/90 p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="relative">
+                    <select
+                      aria-label="Filter by team"
+                      value={departmentFilter}
+                      onChange={(e) => setDepartmentFilter(e.target.value as any)}
+                      className="h-9 pl-3 pr-8 appearance-none rounded-lg border border-slate-200 bg-white font-medium text-slate-700 focus:border-[#174EA6] outline-none cursor-pointer"
+                    >
+                      <option value="All">All Teams ({currentJourney?.tasks?.length || 0})</option>
+                      <option value="IT">IT Checklist ({getDeptStats('IT').total})</option>
+                      <option value="Manager">Unit Manager ({getDeptStats('Manager').total})</option>
+                      <option value="PCCM">People, Culture &amp; Change ({getDeptStats('PCCM').total})</option>
+                      <option value="Finance">Finance &amp; Account ({getDeptStats('Finance').total})</option>
+                      <option value="Mentor">Mentor / Buddy ({getDeptStats('Mentor').total})</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
                   </div>
-                  <div className="mt-1.5 flex items-baseline justify-between text-xs">
-                    <span className="text-[11px] font-bold text-slate-700">
-                      {stats.completed}/{stats.total} done
-                    </span>
-                    <span className="font-black text-black">{stats.pct}%</span>
+
+                  <div className="relative">
+                    <select
+                      aria-label="Filter by timeline"
+                      value={timelineFilter}
+                      onChange={(e) => setTimelineFilter(e.target.value)}
+                      className="h-9 pl-3 pr-8 appearance-none rounded-lg border border-slate-200 bg-white font-medium text-slate-700 focus:border-[#174EA6] outline-none cursor-pointer"
+                    >
+                      <option value="All">All Timelines</option>
+                      <option value="Before Resumption">Before Resumption</option>
+                      <option value="Day 1">Day 1</option>
+                      <option value="Day 2">Day 2</option>
+                      <option value="Week 1">Week 1</option>
+                      <option value="1st Two Weeks">1st Two Weeks</option>
+                      <option value="1st Three Weeks">1st Three Weeks</option>
+                      <option value="1st Month">1st Month (30 Days)</option>
+                      <option value="90 Days">90 Days (Probation End)</option>
+                      <option value="Post-3-Months">Post-3-Months Continuous</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
                   </div>
-                  <div className="mt-1 w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                    <div
-                      className="bg-[#D4AF37] h-1.5 rounded-full transition-all duration-300"
-                      style={{ width: `${stats.pct}%` }}
+
+                  <div className="relative">
+                    <select
+                      aria-label="Filter by task status"
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value as any)}
+                      className="h-9 pl-3 pr-8 appearance-none rounded-lg border border-slate-200 bg-white font-medium text-slate-700 focus:border-[#174EA6] outline-none cursor-pointer"
+                    >
+                      <option value="All">All Statuses</option>
+                      <option value="Pending">Pending Only</option>
+                      <option value="Completed">Completed Only</option>
+                      <option value="Flagged">Conditional / Flagged</option>
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  </div>
+
+                  {(departmentFilter !== 'All' || timelineFilter !== 'All' || statusFilter !== 'All' || searchQuery) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDepartmentFilter('All');
+                        setTimelineFilter('All');
+                        setStatusFilter('All');
+                        setSearchQuery('');
+                      }}
+                      className="h-9 px-2.5 text-xs font-medium text-[#174EA6] hover:bg-[#EFF6FF] rounded-lg transition-colors cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+
+                {/* Search & View Mode Switcher */}
+                <div className="flex items-center gap-2 w-full lg:w-auto">
+                  <div className="relative flex-1 lg:w-60">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Search checklist tasks..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full h-9 pl-8 pr-3 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#174EA6] focus:ring-2 focus:ring-[#174EA6]/15 transition"
                     />
                   </div>
+
+                  <div className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200/80 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('table')}
+                      className={`h-7 px-2.5 rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                        viewMode === 'table'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                      title="List View"
+                    >
+                      <TableIcon className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Table</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('cards')}
+                      className={`h-7 px-2.5 rounded-md text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                        viewMode === 'cards'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                      title="Cards View"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Cards</span>
+                    </button>
+                  </div>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Navigation Sub-Tabs matching CGCC brand hierarchy */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-2.5 overflow-x-auto custom-scrollbar">
-        <button
-          onClick={() => setActiveTab('schedule')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
-            activeTab === 'schedule'
-              ? 'bg-black text-[#D4AF37] shadow-xs'
-              : 'text-black hover:bg-slate-100'
-          }`}
-        >
-          <CheckCircle2 className="w-4 h-4" />
-          <span>Checklist &amp; Schedule ({currentJourney?.tasks?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('milestones')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
-            activeTab === 'milestones'
-              ? 'bg-black text-[#D4AF37] shadow-xs'
-              : 'text-black hover:bg-slate-100'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          <span>90-Day Probation &amp; Milestones</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('documents')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
-            activeTab === 'documents'
-              ? 'bg-black text-[#D4AF37] shadow-xs'
-              : 'text-black hover:bg-slate-100'
-          }`}
-        >
-          <FileText className="w-4 h-4" />
-          <span>Required Compliance Documents ({currentJourney?.requiredDocuments?.length || 0})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('orientation')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
-            activeTab === 'orientation'
-              ? 'bg-black text-[#D4AF37] shadow-xs'
-              : 'text-black hover:bg-slate-100'
-          }`}
-        >
-          <Gift className="w-4 h-4" />
-          <span>On-Site Orientation &amp; Facilities</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('accountability')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
-            activeTab === 'accountability'
-              ? 'bg-black text-[#D4AF37] shadow-xs'
-              : 'text-black hover:bg-slate-100'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>Team Accountability &amp; Assessment</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab('welcome-email')}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0 whitespace-nowrap cursor-pointer ${
-            activeTab === 'welcome-email'
-              ? 'bg-black text-[#D4AF37] shadow-xs'
-              : 'text-black hover:bg-slate-100'
-          }`}
-        >
-          <Send className="w-4 h-4" />
-          <span>Welcome Email Template</span>
-        </button>
-      </div>
-
-      {/* =========================================================================
-          TAB 1: ONBOARDING CHECKLIST & MASTER SCHEDULE (TABLE / CARDS)
-         ========================================================================= */}
-      {activeTab === 'schedule' && (
-        <div className="space-y-4">
-          {/* Filters Bar: Team, Timeline, Status, View Mode, Search */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {/* Department Filter */}
-              <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-300">
-                <Filter className="w-3.5 h-3.5 text-black" />
-                <span className="font-black text-black">Team:</span>
-                <select
-                  value={departmentFilter}
-                  onChange={(e) => setDepartmentFilter(e.target.value as any)}
-                  className="bg-transparent font-bold text-black focus:outline-none cursor-pointer"
-                >
-                  <option value="All">All Roles ({currentJourney?.tasks?.length || 0})</option>
-                  <option value="IT">IT Checklist ({getDeptStats('IT').total})</option>
-                  <option value="Manager">Unit Manager ({getDeptStats('Manager').total})</option>
-                  <option value="PCCM">People, Culture &amp; Change ({getDeptStats('PCCM').total})</option>
-                  <option value="Finance">Finance &amp; Account ({getDeptStats('Finance').total})</option>
-                  <option value="Mentor">Mentor / Buddy ({getDeptStats('Mentor').total})</option>
-                </select>
               </div>
 
-              {/* Timeline Filter */}
-              <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-300">
-                <Clock className="w-3.5 h-3.5 text-black" />
-                <span className="font-black text-black">Timeline:</span>
-                <select
-                  value={timelineFilter}
-                  onChange={(e) => setTimelineFilter(e.target.value)}
-                  className="bg-transparent font-bold text-black focus:outline-none cursor-pointer"
-                >
-                  <option value="All">All Timelines</option>
-                  <option value="Before Resumption">Before Resumption</option>
-                  <option value="Day 1">Day 1</option>
-                  <option value="Day 2">Day 2</option>
-                  <option value="Week 1">Week 1</option>
-                  <option value="1st Two Weeks">1st Two Weeks</option>
-                  <option value="1st Three Weeks">1st Three Weeks</option>
-                  <option value="1st Month">1st Month (30 Days)</option>
-                  <option value="90 Days">90 Days (Probation End)</option>
-                  <option value="Post-3-Months">Post-3-Months Continuous</option>
-                </select>
-              </div>
+              {/* RESPONSIVE TABLE / LIST VIEW — clean slate header, formatted dates, no duplicate Due: labels */}
+              {viewMode === 'table' && (
+                <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
+                  {/* Desktop Column Header */}
+                  <div className="hidden lg:grid lg:grid-cols-12 items-center px-5 py-3 bg-slate-50/70 border-b border-slate-200/80 text-[11px] font-medium text-slate-500">
+                    <div className="col-span-6 pl-8 pr-4">Action Item &amp; Prerequisites</div>
+                    <div className="col-span-2 pr-3">Team &amp; Owner</div>
+                    <div className="col-span-2 pr-3">Timeline</div>
+                    <div className="col-span-2 text-right">Status &amp; Actions</div>
+                  </div>
 
-              {/* Status Filter */}
-              <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-300">
-                <span className="font-black text-black">Status:</span>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as any)}
-                  className="bg-transparent font-bold text-black focus:outline-none cursor-pointer"
-                >
-                  <option value="All">All Statuses</option>
-                  <option value="Pending">Pending Only</option>
-                  <option value="Completed">Completed Only</option>
-                  <option value="Flagged">Conditional / Flagged</option>
-                </select>
-              </div>
-
-              {(departmentFilter !== 'All' || timelineFilter !== 'All' || statusFilter !== 'All' || searchQuery) && (
-                <button
-                  onClick={() => {
-                    setDepartmentFilter('All');
-                    setTimelineFilter('All');
-                    setStatusFilter('All');
-                    setSearchQuery('');
-                  }}
-                  className="px-2.5 py-1 text-xs font-bold text-black hover:bg-slate-100 rounded-lg transition"
-                >
-                  Reset Filters
-                </button>
-              )}
-            </div>
-
-            {/* View Mode Toggle & Search */}
-            <div className="flex items-center gap-2.5 w-full sm:w-auto">
-              <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-                <button
-                  onClick={() => setViewMode('table')}
-                  className={`p-1.5 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer transition ${
-                    viewMode === 'table' ? 'bg-black text-[#D4AF37] shadow-xs' : 'text-slate-600 hover:text-black'
-                  }`}
-                  title="Official SOP Table View"
-                >
-                  <TableIcon className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Table</span>
-                </button>
-                <button
-                  onClick={() => setViewMode('cards')}
-                  className={`p-1.5 rounded-md text-xs font-bold flex items-center gap-1 cursor-pointer transition ${
-                    viewMode === 'cards' ? 'bg-black text-[#D4AF37] shadow-xs' : 'text-slate-600 hover:text-black'
-                  }`}
-                  title="Card Grid View"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Cards</span>
-                </button>
-              </div>
-
-              <div className="relative flex-1 sm:w-60">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-black" />
-                <input
-                  type="text"
-                  placeholder="Search checklist tasks..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs text-black font-semibold bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37] focus:bg-white transition"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* TABLE VIEW (Matches official PDF layout with Gold Headers & Black Accents) */}
-          {viewMode === 'table' && (
-            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-              <div className="overflow-x-auto custom-scrollbar">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-[#D4AF37] text-black">
-                      <th className="py-3 px-4 font-black text-xs uppercase tracking-wider w-12 text-center">Status</th>
-                      <th className="py-3 px-4 font-black text-xs uppercase tracking-wider w-40">Role &amp; Team</th>
-                      <th className="py-3 px-4 font-black text-xs uppercase tracking-wider">Onboarding Action Item &amp; Details</th>
-                      <th className="py-3 px-4 font-black text-xs uppercase tracking-wider w-36">Timeline</th>
-                      <th className="py-3 px-4 font-black text-xs uppercase tracking-wider w-40">Owner / Assignee</th>
-                      <th className="py-3 px-4 font-black text-xs uppercase tracking-wider w-24 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 text-xs text-slate-800">
+                  <div className="divide-y divide-slate-100">
                     {filteredTasks.map((task) => {
                       const blockingDeps = (task.dependsOnTaskIds || [])
                         .map((depId) => currentJourney.tasks.find((t) => t.id === depId))
                         .filter((dep): dep is OnboardingTask => Boolean(dep && !dep.isCompleted));
                       const taskPos = currentJourney.tasks.findIndex((t) => t.id === task.id);
+                      const hasDistinctDue =
+                        Boolean(task.dueDate) &&
+                        (task.dueDate || '').trim().toLowerCase() !== task.timeline.trim().toLowerCase();
 
                       return (
-                      <tr
+                        <div
+                          key={task.id}
+                          className={`px-4 py-3.5 sm:px-5 transition-colors ${
+                            task.isCompleted ? 'bg-slate-50/50' : 'hover:bg-slate-50/70'
+                          }`}
+                        >
+                          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-0 items-start text-xs">
+                            {/* Checkbox + Title + Description + Blocked/Conditional Chips */}
+                            <div className="lg:col-span-6 lg:pr-4 flex items-start gap-3 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleTask(currentJourney.id, task.id, Boolean(task.isCompleted))
+                                }
+                                className="mt-0.5 shrink-0 cursor-pointer text-slate-400 hover:text-[#174EA6] transition-colors"
+                                title={
+                                  blockingDeps.length > 0
+                                    ? `Blocked until prerequisite completes: ${blockingDeps.map((d) => d.title).join(', ')}`
+                                    : task.isCompleted
+                                      ? 'Mark as pending'
+                                      : 'Mark as completed'
+                                }
+                              >
+                                {task.isCompleted ? (
+                                  <CheckCircle2 className="w-5 h-5 text-[#174EA6] fill-[#EFF6FF]" />
+                                ) : blockingDeps.length > 0 ? (
+                                  <Lock className="w-4 h-4 text-amber-600 mt-0.5" />
+                                ) : (
+                                  <Circle className="w-5 h-5 text-slate-300 hover:text-[#174EA6]" />
+                                )}
+                              </button>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`text-[13px] font-semibold leading-snug ${
+                                      task.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {task.title}
+                                  </span>
+                                </div>
+
+                                {task.description && task.description.trim() !== task.title.trim() && (
+                                  <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                                    {task.description}
+                                  </p>
+                                )}
+
+                                {(blockingDeps.length > 0 && !task.isCompleted) ||
+                                task.isConditional ||
+                                task.requiresHrConfirmation ? (
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                    {blockingDeps.length > 0 && !task.isCompleted && (
+                                      <span
+                                        className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md"
+                                        title={`Requires completion of: ${blockingDeps.map((d) => d.title).join(', ')}`}
+                                      >
+                                        <Lock className="w-3 h-3 shrink-0" />
+                                        <span className="truncate max-w-[260px] sm:max-w-xs">
+                                          Blocked by: {blockingDeps[0].title}
+                                        </span>
+                                      </span>
+                                    )}
+                                    {task.isConditional && (
+                                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-md">
+                                        <Info className="w-3 h-3" />
+                                        Role Dependent
+                                      </span>
+                                    )}
+                                    {task.requiresHrConfirmation && (
+                                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md">
+                                        <AlertTriangle className="w-3 h-3" />
+                                        HR Confirmation
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : null}
+
+                                {task.conditionNote && (
+                                  <p className="mt-1.5 text-[11px] text-slate-600 bg-slate-50 border border-slate-200/80 px-2.5 py-1.5 rounded-md">
+                                    <strong className="font-semibold text-slate-700">Note:</strong>{' '}
+                                    {task.conditionNote}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Team & Owner */}
+                            <div className="lg:col-span-2 lg:pr-3 pl-8 lg:pl-0">
+                              <span className="font-semibold text-slate-800 block">
+                                {task.department}
+                              </span>
+                              <span className="text-[11px] text-slate-500 block truncate">
+                                {task.assignedToName || task.assignedRole}
+                              </span>
+                            </div>
+
+                            {/* Timeline (no duplicate Due: Day 1 when identical) */}
+                            <div className="lg:col-span-2 lg:pr-3 pl-8 lg:pl-0">
+                              <span className="inline-block text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-md whitespace-nowrap">
+                                {task.timeline}
+                              </span>
+                              {hasDistinctDue && (
+                                <span className="block text-[11px] text-slate-400 mt-0.5">
+                                  Due {task.dueDate}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Formatted Completion Status & Actions */}
+                            <div className="lg:col-span-2 pl-8 lg:pl-0 flex items-center justify-between lg:justify-end gap-2">
+                              <div className="lg:text-right">
+                                {task.completedAt ? (
+                                  <span
+                                    title={task.completedAt}
+                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 whitespace-nowrap"
+                                  >
+                                    <Check className="w-3 h-3" />
+                                    Done {formatCompletedAt(task.completedAt)}
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                                    Pending
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="inline-flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={taskPos <= 0}
+                                  onClick={() => void handleReorderJourneyTask(task.id, 'up')}
+                                  className="p-1.5 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-100 disabled:opacity-30 transition-colors cursor-pointer"
+                                  title="Move task earlier"
+                                  aria-label={`Move ${task.title} up`}
+                                >
+                                  <ArrowUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={taskPos >= currentJourney.tasks.length - 1}
+                                  onClick={() => void handleReorderJourneyTask(task.id, 'down')}
+                                  className="p-1.5 rounded-md text-slate-400 hover:text-slate-800 hover:bg-slate-100 disabled:opacity-30 transition-colors cursor-pointer"
+                                  title="Move task later"
+                                  aria-label={`Move ${task.title} down`}
+                                >
+                                  <ArrowDown className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSendReminder(task)}
+                                  className="p-1.5 rounded-md text-slate-400 hover:text-[#174EA6] hover:bg-[#EFF6FF] transition-colors cursor-pointer"
+                                  title={
+                                    task.reminderSentAt
+                                      ? `Reminder sent ${formatCompletedAt(task.reminderSentAt)}`
+                                      : 'Send reminder notification'
+                                  }
+                                  aria-label={`Remind assignee for ${task.title}`}
+                                >
+                                  <Bell
+                                    className={`w-3.5 h-3.5 ${
+                                      task.reminderSentAt ? 'text-[#174EA6] fill-[#EFF6FF]' : ''
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* CARDS VIEW — parity for blockingDeps + formatted dates */}
+              {viewMode === 'cards' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {filteredTasks.map((task) => {
+                    const blockingDeps = (task.dependsOnTaskIds || [])
+                      .map((depId) => currentJourney.tasks.find((t) => t.id === depId))
+                      .filter((dep): dep is OnboardingTask => Boolean(dep && !dep.isCompleted));
+
+                    return (
+                      <div
                         key={task.id}
-                        className={`hover:bg-[#FAF5EB] transition ${
-                          task.isCompleted ? 'bg-slate-50/50' : 'bg-white'
+                        className={`p-4 rounded-xl border text-xs transition-colors flex items-start gap-3 ${
+                          task.isCompleted
+                            ? 'bg-slate-50/70 border-slate-200/80'
+                            : 'bg-white border-slate-200/90 hover:border-slate-300'
                         }`}
                       >
-                        {/* Status Checkbox */}
-                        <td className="py-3.5 px-4 text-center align-top">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleTask(currentJourney.id, task.id, Boolean(task.isCompleted))}
-                            className="cursor-pointer text-slate-400 hover:text-black transition"
-                            title={
-                              blockingDeps.length > 0
-                                ? `Blocked until prerequisite completes: ${blockingDeps.map((d) => d.title).join(', ')}`
-                                : task.isCompleted
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleToggleTask(currentJourney.id, task.id, Boolean(task.isCompleted))
+                          }
+                          className="mt-0.5 shrink-0 text-slate-400 hover:text-[#174EA6] transition-colors cursor-pointer"
+                          title={
+                            blockingDeps.length > 0
+                              ? `Blocked by: ${blockingDeps.map((d) => d.title).join(', ')}`
+                              : task.isCompleted
                                 ? 'Mark as pending'
                                 : 'Mark as completed'
-                            }
-                          >
-                            {task.isCompleted ? (
-                              <CheckCircle2 className="w-5 h-5 text-[#174EA6] fill-[#DBEAFE]" />
-                            ) : blockingDeps.length > 0 ? (
-                              <Lock className="w-5 h-5 text-[#B88A24]" />
-                            ) : (
-                              <Circle className="w-5 h-5 text-slate-400 hover:text-[#D4AF37]" />
-                            )}
-                          </button>
-                        </td>
+                          }
+                        >
+                          {task.isCompleted ? (
+                            <CheckCircle2 className="w-5 h-5 text-[#174EA6] fill-[#EFF6FF]" />
+                          ) : blockingDeps.length > 0 ? (
+                            <Lock className="w-4 h-4 text-amber-600 mt-0.5" />
+                          ) : (
+                            <Circle className="w-5 h-5 text-slate-300 hover:text-[#174EA6]" />
+                          )}
+                        </button>
 
-                        {/* Team / Role */}
-                        <td className="py-3.5 px-4 font-bold align-top">
-                          <span className="text-black block">{task.department}</span>
-                          <span className="text-[10px] text-slate-500 font-medium">{task.assignedRole}</span>
-                        </td>
-
-                        {/* Task Title & Details */}
-                        <td className="py-3.5 px-4 align-top">
-                          <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-start justify-between gap-2">
                             <span
-                              className={`font-black text-sm leading-snug ${
-                                task.isCompleted ? 'line-through text-slate-500' : 'text-black'
+                              className={`font-semibold text-[13px] leading-snug ${
+                                task.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
                               }`}
                             >
                               {task.title}
                             </span>
-
-                            {blockingDeps.length > 0 && !task.isCompleted && (
-                              <span
-                                className="text-[10px] font-bold text-[#111827] bg-[#F5F7FA] border border-[#111827]/25 px-2 py-0.5 rounded-full flex items-center gap-1"
-                                title={`Requires completion of: ${blockingDeps.map((d) => d.title).join(', ')}`}
-                              >
-                                <Lock className="w-3 h-3 text-[#111827]" />
-                                <span>Blocked by: {blockingDeps[0].title}</span>
-                              </span>
-                            )}
-
-                            {/* Conditional Role-Dependent Badge */}
-                            {task.isConditional && (
-                              <span
-                                className="text-[10px] font-bold text-[#B88A24] bg-[#FAF5EB] border border-[#E9D59A] px-2 py-0.5 rounded-full flex items-center gap-1"
-                                title={task.conditionNote || 'Role dependent requirement'}
-                              >
-                                <Info className="w-3 h-3 text-[#B88A24]" /> Role Dependent
-                              </span>
-                            )}
-
-                            {/* HR Confirmation Flag */}
-                            {task.requiresHrConfirmation && (
-                              <span
-                                className="text-[10px] font-bold text-[#B88A24] bg-[#FAF5EB] border border-[#E9D59A] px-2 py-0.5 rounded-full flex items-center gap-1"
-                                title={task.conditionNote || 'Flagged for HR confirmation'}
-                              >
-                                <AlertTriangle className="w-3 h-3 text-[#B8860B]" /> HR Confirmation Required
-                              </span>
-                            )}
+                            <span className="text-[11px] font-medium text-slate-600 bg-slate-100 border border-slate-200/80 px-2 py-0.5 rounded-md shrink-0 whitespace-nowrap">
+                              {task.timeline}
+                            </span>
                           </div>
 
-                          <p className="text-xs text-slate-600 font-medium mt-1 leading-relaxed">
-                            {task.description}
-                          </p>
+                          {task.description && task.description.trim() !== task.title.trim() && (
+                            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                              {task.description}
+                            </p>
+                          )}
 
-                          {task.conditionNote && (
-                            <div className="mt-1.5 text-[11px] text-[#B88A24] bg-[#FAF5EB] p-1.5 rounded border border-[#E9D59A] font-semibold">
-                              <strong>Note:</strong> {task.conditionNote}
+                          {blockingDeps.length > 0 && !task.isCompleted && (
+                            <div className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200/80 px-2 py-0.5 rounded-md">
+                              <Lock className="w-3 h-3 shrink-0" />
+                              <span className="truncate">Blocked by: {blockingDeps[0].title}</span>
                             </div>
                           )}
-                        </td>
 
-                        {/* Timeline */}
-                        <td className="py-3.5 px-4 align-top">
-                          <span className="text-[11px] font-bold text-black bg-[#D4AF37]/15 px-2 py-1 rounded border border-[#D4AF37]/30 whitespace-nowrap block text-center">
-                            {task.timeline}
-                          </span>
-                          <span className="text-[10px] text-slate-500 font-semibold block text-center mt-1">
-                            Due: {task.dueDate}
-                          </span>
-                        </td>
+                          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+                            <div className="truncate">
+                              <span className="font-semibold text-slate-800">{task.department}</span>
+                              <span className="text-slate-400"> · </span>
+                              <span className="text-slate-500">
+                                {task.assignedToName || task.assignedRole}
+                              </span>
+                            </div>
 
-                        {/* Owner / Assignee */}
-                        <td className="py-3.5 px-4 align-top">
-                          <span className="font-bold text-black block truncate max-w-[150px]">
-                            {task.assignedToName || task.assignedRole}
-                          </span>
-                          {task.completedAt ? (
-                            <span className="text-[10px] text-[#174EA6] font-bold flex items-center gap-1 mt-0.5">
-                              <Check className="w-3 h-3" /> Done {task.completedAt}
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-[#B88A24] font-semibold block mt-0.5">
-                              Pending action
-                            </span>
-                          )}
-                        </td>
-
-                        {/* Reminder & Reorder Action */}
-                        <td className="py-3.5 px-4 align-top text-right">
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={taskPos <= 0}
-                              onClick={() => void handleReorderJourneyTask(task.id, 'up')}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-black hover:bg-slate-100 disabled:opacity-30 transition cursor-pointer border border-slate-200"
-                              title="Move task earlier"
-                              aria-label={`Move ${task.title} up`}
-                            >
-                              <ArrowUp className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={taskPos >= currentJourney.tasks.length - 1}
-                              onClick={() => void handleReorderJourneyTask(task.id, 'down')}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-black hover:bg-slate-100 disabled:opacity-30 transition cursor-pointer border border-slate-200"
-                              title="Move task later"
-                              aria-label={`Move ${task.title} down`}
-                            >
-                              <ArrowDown className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSendReminder(task)}
-                              className="p-1.5 rounded-lg text-slate-600 hover:text-black hover:bg-slate-100 transition cursor-pointer border border-slate-200"
-                              title={task.reminderSentAt ? `Reminder sent at ${task.reminderSentAt}` : 'Send reminder notification'}
-                            >
-                              <Bell className={`w-4 h-4 ${task.reminderSentAt ? 'text-[#D4AF37] fill-[#D4AF37]/20' : ''}`} />
-                            </button>
+                            {task.completedAt ? (
+                              <span
+                                title={task.completedAt}
+                                className="text-emerald-700 font-medium inline-flex items-center gap-1 shrink-0"
+                              >
+                                <Check className="w-3 h-3" /> Done {formatCompletedAt(task.completedAt)}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleSendReminder(task)}
+                                className="text-xs font-medium text-slate-600 hover:text-[#174EA6] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                <Bell className="w-3 h-3" />
+                                <span>Remind</span>
+                              </button>
+                            )}
                           </div>
-                        </td>
-                      </tr>
+                        </div>
+                      </div>
                     );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* CARDS VIEW */}
-          {viewMode === 'cards' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              {filteredTasks.map((task) => (
-                <div
-                  key={task.id}
-                  className={`p-4 rounded-xl border text-xs transition flex items-start gap-3 shadow-2xs ${
-                    task.isCompleted
-                      ? 'bg-slate-50/70 border-[#BFDBFE] text-slate-800'
-                      : 'bg-white border-slate-200 text-slate-800 hover:border-slate-300'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleToggleTask(currentJourney.id, task.id, Boolean(task.isCompleted))}
-                    className="mt-0.5 shrink-0 text-slate-400 hover:text-black transition cursor-pointer"
-                    title={task.isCompleted ? 'Mark as pending' : 'Mark as completed'}
-                  >
-                    {task.isCompleted ? (
-                      <CheckCircle2 className="w-5 h-5 text-[#174EA6] fill-[#DBEAFE]" />
-                    ) : (
-                      <Circle className="w-5 h-5 text-slate-400 hover:text-[#D4AF37]" />
-                    )}
-                  </button>
-
-                  <div className="flex-1">
-                    <div className="flex items-start justify-between gap-2">
-                      <span
-                        className={`font-black text-sm leading-snug ${
-                          task.isCompleted ? 'line-through text-slate-500' : 'text-black'
-                        }`}
-                      >
-                        {task.title}
-                      </span>
-                      <span className="text-[10px] font-bold text-black bg-[#D4AF37]/20 px-2 py-0.5 rounded border border-[#D4AF37]/40 shrink-0">
-                        {task.timeline}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-slate-700 font-medium mt-1 leading-relaxed">
-                      {task.description}
-                    </p>
-
-                    {/* Conditional & Flag Badges */}
-                    {(task.isConditional || task.requiresHrConfirmation) && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {task.isConditional && (
-                          <span className="text-[10px] font-bold text-[#B88A24] bg-[#FAF5EB] border border-[#E9D59A] px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <Info className="w-3 h-3 text-[#B88A24]" /> Role Dependent
-                          </span>
-                        )}
-                        {task.requiresHrConfirmation && (
-                          <span className="text-[10px] font-bold text-[#B88A24] bg-[#FAF5EB] border border-[#E9D59A] px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <AlertTriangle className="w-3 h-3 text-[#B8860B]" /> HR Confirmation Flag
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {task.conditionNote && (
-                      <p className="mt-1.5 text-[11px] text-[#B88A24] bg-[#FAF5EB] p-1.5 rounded border border-[#E9D59A] font-semibold">
-                        {task.conditionNote}
-                      </p>
-                    )}
-
-                    <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                      <div>
-                        <span className="font-black text-black">{task.department}: </span>
-                        <span className="text-slate-700 font-bold">{task.assignedToName || task.assignedRole}</span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {task.completedAt ? (
-                          <span className="text-[#174EA6] font-bold flex items-center gap-1">
-                            <Check className="w-3 h-3" /> Done {task.completedAt}
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleSendReminder(task)}
-                            className="text-xs font-bold text-black hover:text-[#D4AF37] flex items-center gap-1 cursor-pointer bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded transition"
-                          >
-                            <Bell className="w-3 h-3" />
-                            <span>Remind</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  })}
                 </div>
-              ))}
-            </div>
-          )}
+              )}
 
-          {filteredTasks.length === 0 && (
-            <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500">
-              <AlertCircle className="w-8 h-8 mx-auto text-slate-400 mb-2" />
-              <p className="text-sm font-bold text-black">No onboarding tasks match your filter.</p>
-              <p className="text-xs text-slate-600 mt-1">Try resetting the team, timeline, or status filters.</p>
+              {filteredTasks.length === 0 && (
+                <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500">
+                  <AlertCircle className="w-7 h-7 mx-auto text-slate-300 mb-2" />
+                  <p className="text-sm font-semibold text-slate-900">
+                    No onboarding tasks match your filters
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Reset the team, timeline, or status filters to view the full checklist.
+                  </p>
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
       {/* =========================================================================
           TAB 2: 90-DAY PROBATION & MILESTONES TIMELINE
          ========================================================================= */}
-      {activeTab === 'milestones' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-6">
-          <div className="border-b border-slate-200 pb-3">
-            <h2 className="text-sm font-black text-black uppercase tracking-wider flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#D4AF37]" />
-              <span>90-Day Probation &amp; Milestone Roadmap</span>
-            </h2>
-            <p className="text-xs text-slate-600 mt-0.5 font-medium">
-              Scheduled milestone reviews during the three-month probationary period per Citadel Church SOP.
-            </p>
+      {activeTab === 'milestones' && (() => {
+        const milestonePhases = [
+          {
+            index: 0,
+            shortTitle: 'Pre-Boarding',
+            title: 'Pre-Boarding: Before Resumption',
+            owner: 'IT & Systems Setup',
+            timelines: ['Before Resumption'],
+            badge: null,
+            bullets: [
+              'Create official @citadel.ng email address for new hire',
+              'Set up account permissions for all required platforms and software',
+              'Prepare computer, phone equipment, and necessary tech accessories',
+            ],
+          },
+          {
+            index: 1,
+            shortTitle: 'Day 1 & 2',
+            title: 'Day 1 & Day 2: Welcome, Orientation & Role Alignment',
+            owner: 'Manager, PCCM & Buddy',
+            timelines: ['Day 1', 'Day 2'],
+            badge: null,
+            bullets: [
+              'Manager sends departmental welcome email introducing new hire',
+              'Host welcome meeting to kick off first day and introduce team',
+              'Formally assign and introduce mentor / onboarding buddy',
+              'Prioritize intro calls with close collaborating colleagues',
+              'Day 2: Ministry introduction, role fit, and performance expectations walk-through',
+              'PCCM transmits new hire welcome packet and essential policies (handbook, hours, SOPs)',
+              'Buddy gives tour of office, parking spots, break room, and chapel',
+            ],
+          },
+          {
+            index: 2,
+            shortTitle: 'Week 1–2',
+            title: 'Week 1 & Week 2: HRIS Records, Payroll & Regular Check-ins',
+            owner: 'Finance, PCCM & Buddy',
+            timelines: ['Week 1', '1st Two Weeks'],
+            badge: null,
+            bullets: [
+              'Document role and compensation details in Citadel HRIS system',
+              'Finance adds new employee to payroll ledger and confirms bank, tax, and RSA info',
+              'Buddy conducts regular daily and weekly check-ins across the first two weeks',
+            ],
+          },
+          {
+            index: 3,
+            shortTitle: '3 Weeks',
+            title: '1st Three Weeks: Policy & KPI Understanding Review',
+            owner: 'PCCM HR',
+            timelines: ['1st Three Weeks'],
+            badge: 'Mandatory Review',
+            bullets: [
+              'Formal review meeting scheduled by PCCM to evaluate comprehension of ministry policies, detailed Job Description, and departmental KPIs.',
+            ],
+          },
+          {
+            index: 4,
+            shortTitle: '30 Days',
+            title: '1st Month (30 Days): Background Checks & 30-Day Milestone Review',
+            owner: 'PCCM & Line Manager',
+            timelines: ['1st Month'],
+            badge: 'Role-Dependent Checks',
+            bullets: [
+              'Complete employee background verification (guarantors, reference checks, certificates)',
+              '30-Day Milestone Check: Ascertain progress and identify early difficulties before first performance review',
+            ],
+          },
+          {
+            index: 5,
+            shortTitle: '60 Days',
+            title: '2nd Month (60 Days): Mid-Probation Tools & Difficulties Review',
+            owner: 'Line Manager & PCCM',
+            timelines: ['60 Days'],
+            badge: 'HR Check-In',
+            bullets: [
+              'Confirm every resource or tool required for success in the role has been provisioned to the new hire',
+              'Intermediate review with Manager and HR to address operational roadblocks ahead of confirmation',
+            ],
+          },
+          {
+            index: 6,
+            shortTitle: '90 Days',
+            title: 'End of Probation (90 Days): Joint Evaluation & Confirmation',
+            owner: 'Unit Manager & PCCM',
+            timelines: ['90 Days'],
+            badge: 'Probation Confirmation',
+            highlight: true,
+            bullets: [
+              'Formal evaluation with Unit Manager and PCCM for permanent appointment',
+              'Issuance of official confirmation letter of employment',
+              'Onboarding team assessment on execution of induction duties',
+            ],
+          },
+          {
+            index: 7,
+            shortTitle: 'Post-90d',
+            title: 'Post-Three-Month: Continuous Assimilation',
+            owner: 'Ongoing Review',
+            timelines: ['Post-3-Months'],
+            badge: null,
+            bullets: [
+              'Assimilation continues beyond 90 days through periodic check-ins to track progress and resolve bottlenecks ahead of the first annual performance review.',
+            ],
+          },
+        ];
+
+        const visiblePhases =
+          selectedMilestonePhase === null
+            ? milestonePhases
+            : milestonePhases.filter((p) => p.index === selectedMilestonePhase);
+
+        return (
+          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-5">
+            <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#174EA6]" />
+                  <span>90-Day Probation &amp; Milestone Roadmap</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Select a milestone phase below to focus on its deliverables or inspect live task completion across all 8 phases.
+                </p>
+              </div>
+              {selectedMilestonePhase !== null && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedMilestonePhase(null)}
+                  className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium self-start sm:self-auto cursor-pointer"
+                >
+                  Show All Phases
+                </button>
+              )}
+            </div>
+
+            {/* Interactive Milestone Phase Navigator */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setSelectedMilestonePhase(null)}
+                className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 ${
+                  selectedMilestonePhase === null
+                    ? 'bg-[#174EA6] text-white'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200'
+                }`}
+              >
+                All Phases
+              </button>
+              {milestonePhases.map((phase) => {
+                const phaseTasks = (currentJourney.tasks || []).filter((t) =>
+                  phase.timelines.includes(t.timeline)
+                );
+                const doneCount = phaseTasks.filter((t) => t.isCompleted).length;
+                const isSelected = selectedMilestonePhase === phase.index;
+                return (
+                  <button
+                    key={phase.index}
+                    type="button"
+                    onClick={() => setSelectedMilestonePhase(isSelected ? null : phase.index)}
+                    className={`h-8 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1.5 ${
+                      isSelected
+                        ? 'bg-[#174EA6] text-white'
+                        : 'bg-white hover:bg-slate-50 text-slate-700 border border-slate-200'
+                    }`}
+                  >
+                    <span>{phase.shortTitle}</span>
+                    {phaseTasks.length > 0 && (
+                      <span
+                        className={`text-[10px] tabular-nums px-1.5 py-0.25 rounded-full ${
+                          isSelected
+                            ? 'bg-white/20 text-white'
+                            : doneCount === phaseTasks.length
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {doneCount}/{phaseTasks.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Milestone Cards */}
+            <div className="space-y-3">
+              {visiblePhases.map((phase) => {
+                const phaseTasks = (currentJourney.tasks || []).filter((t) =>
+                  phase.timelines.includes(t.timeline)
+                );
+                const doneCount = phaseTasks.filter((t) => t.isCompleted).length;
+                return (
+                  <div
+                    key={phase.index}
+                    className={`rounded-xl p-4 border transition-colors ${
+                      phase.highlight
+                        ? 'bg-[#EFF6FF]/60 border-[#BFDBFE]'
+                        : 'bg-slate-50/60 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 tabular-nums ${
+                            phase.highlight
+                              ? 'bg-[#174EA6] text-white'
+                              : 'bg-white text-[#174EA6] border border-[#BFDBFE]'
+                          }`}
+                        >
+                          {phase.index}
+                        </span>
+                        <h3 className="text-sm font-bold text-slate-900">{phase.title}</h3>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {phaseTasks.length > 0 && (
+                          <span className="text-[11px] font-semibold text-slate-600 bg-white px-2 py-0.5 rounded-full border border-slate-200 tabular-nums">
+                            {doneCount} of {phaseTasks.length} tasks done
+                          </span>
+                        )}
+                        <span
+                          className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                            phase.highlight
+                              ? 'bg-[#174EA6] text-white border-[#174EA6]'
+                              : phase.badge
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-white text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {phase.badge || phase.owner}
+                        </span>
+                      </div>
+                    </div>
+                    <ul className="mt-3 space-y-1.5 text-xs text-slate-700">
+                      {phase.bullets.map((item, bIdx) => (
+                        <li key={bIdx} className="flex items-start gap-2">
+                          <Check className="w-3.5 h-3.5 text-[#174EA6] shrink-0 mt-0.5" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-
-          {/* Horizontal Chevron Timeline Pipeline (User's Marked Concept) */}
-          <div className="py-1">
-            <ChevronStepper
-              steps={[
-                { id: 0, title: 'Pre-Boarding', subtitle: 'Before Resumption' },
-                { id: 1, title: 'Day 1 & 2', subtitle: 'Welcome & Orientation' },
-                { id: 2, title: 'Week 1', subtitle: 'Core Systems' },
-                { id: 3, title: 'Month 1', subtitle: '30-Day Check-in' },
-                { id: 4, title: 'Month 2', subtitle: '60-Day Progress' },
-                { id: 5, title: 'Month 3', subtitle: '90-Day Confirmation' },
-              ]}
-              currentStep={selectedMilestonePhase + 1}
-              onStepClick={(step) => setSelectedMilestonePhase(step - 1)}
-              variant="numbered"
-            />
-          </div>
-
-          <div className="space-y-4">
-            {/* Phase 0: Before Resumption */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-black text-[#D4AF37] text-xs font-black flex items-center justify-center">
-                    0
-                  </span>
-                  <h3 className="text-sm font-black text-black">Pre-Boarding: Before Resumption</h3>
-                </div>
-                <span className="text-[10px] font-bold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
-                  IT &amp; Systems Setup
-                </span>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-slate-700 font-medium">
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Create official @citadel.ng email address for new hire
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Set up account permissions for all required platforms and software
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Prepare computer, phone equipment, and necessary tech accessories
-                </li>
-              </ul>
-            </div>
-
-            {/* Phase 1: Day 1 & Day 2 */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-[#D4AF37] text-black text-xs font-black flex items-center justify-center">
-                    1
-                  </span>
-                  <h3 className="text-sm font-black text-black">Day 1 &amp; Day 2: Welcome, Orientation &amp; Role Alignment</h3>
-                </div>
-                <span className="text-[10px] font-bold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
-                  Manager &amp; HR &amp; Buddy
-                </span>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-slate-700 font-medium">
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Manager sends departmental welcome email introducing new hire
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Host welcome meeting to kick off first day and introduce team
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Formally assign and introduce mentor/onboarding buddy
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Prioritize intro calls with close collaborating colleagues
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Day 2: Ministry introduction, role fit, and performance expectations walk-through
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> PCCM transmits new hire welcome packet and essential policies (handbook, hours, SOPs)
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Buddy gives comprehensive tour of office, parking spots, break room, and chapel
-                </li>
-              </ul>
-            </div>
-
-            {/* Phase 2: Week 1 & Week 2 */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-black text-white text-xs font-black flex items-center justify-center">
-                    2
-                  </span>
-                  <h3 className="text-sm font-black text-black">Week 1 &amp; Week 2: HRIS Records, Payroll &amp; Regular Check-ins</h3>
-                </div>
-                <span className="text-[10px] font-bold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
-                  Finance &amp; PCCM &amp; Buddy
-                </span>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-slate-700 font-medium">
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Document role and compensation details in Citadel HRIS system
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Finance adds new employee to payroll ledger and confirms bank/tax/RSA info
-                </li>
-                <li className="flex items-center gap-2">
-                  <Check className="w-3.5 h-3.5 text-[#174EA6]" /> Buddy conducts regular daily/weekly check-ins across the first two weeks
-                </li>
-              </ul>
-            </div>
-
-            {/* Phase 3: First Three Weeks */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-[#D4AF37] text-black text-xs font-black flex items-center justify-center">
-                    3
-                  </span>
-                  <h3 className="text-sm font-black text-black">1st Three Weeks: Policy &amp; KPI Understanding Review</h3>
-                </div>
-                <span className="text-[10px] font-bold text-black bg-[#D4AF37]/20 px-2 py-0.5 rounded border border-[#D4AF37]/40">
-                  Mandatory Review
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-700 font-medium">
-                Formal review meeting scheduled by PCCM to evaluate new hire's clear comprehension of ministry policies, detailed Job Description, and departmental Key Performance Indicators (KPIs).
-              </p>
-            </div>
-
-            {/* Phase 4: Month 1 (30 Days) */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-black text-white text-xs font-black flex items-center justify-center">
-                    4
-                  </span>
-                  <h3 className="text-sm font-black text-black">1st Month (30 Days): Background Checks &amp; 30-Day Milestone Review</h3>
-                </div>
-                <span className="text-[10px] font-bold text-[#B88A24] bg-[#FAF5EB] px-2 py-0.5 rounded border border-[#E9D59A]">
-                  Role-Dependent Items
-                </span>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-slate-700 font-medium">
-                <li className="flex items-center gap-2">
-                  <Info className="w-3.5 h-3.5 text-[#B88A24]" /> Complete employee background verification (Guarantors, Reference checks, Certificates)
-                </li>
-                <li className="flex items-center gap-2">
-                  <AlertTriangle className="w-3.5 h-3.5 text-[#B8860B]" />
-                  <span>30-Day Milestone Check: Ascertain progress and identify early difficulties before first performance review</span>
-                </li>
-              </ul>
-            </div>
-
-            {/* Phase 5: Month 2 (60 Days) */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-[#D4AF37] text-black text-xs font-black flex items-center justify-center">
-                    5
-                  </span>
-                  <h3 className="text-sm font-black text-black">2nd Month (60 Days): Mid-Probation Tools &amp; Difficulties Review</h3>
-                </div>
-                <span className="text-[10px] font-bold text-[#B88A24] bg-[#FAF5EB] px-2 py-0.5 rounded border border-[#E9D59A]">
-                  ⚠️ Flagged for HR
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-700 font-medium">
-                "All resource or tool required for success in the role should be provided to the new hire." — Intermediate review with Manager and HR to verify tools readiness and address operational roadblocks.
-              </p>
-            </div>
-
-            {/* Phase 6: Month 3 / 90 Days */}
-            <div className="border-2 border-black rounded-xl p-4 bg-[#FAF5EB]">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-300 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-black text-[#D4AF37] text-xs font-black flex items-center justify-center">
-                    6
-                  </span>
-                  <h3 className="text-sm font-black text-black">End of Probation (90 Days): Joint Evaluation &amp; Confirmation</h3>
-                </div>
-                <span className="text-[10px] font-black text-black bg-[#D4AF37] px-2.5 py-0.5 rounded">
-                  Probation Confirmation
-                </span>
-              </div>
-              <ul className="mt-3 space-y-1.5 text-xs text-slate-800 font-medium">
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#174EA6]" /> Formal evaluation with Unit Manager and PCCM for permanent appointment
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-[#174EA6]" /> Issuance of official confirmation letter of employment
-                </li>
-                <li className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#D4AF37]" /> Onboarding team members assessment on execution of induction duties
-                </li>
-              </ul>
-            </div>
-
-            {/* Phase 7: Post-Three-Month Continuous Assimilation */}
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
-              <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-slate-300 text-black text-xs font-black flex items-center justify-center">
-                    7
-                  </span>
-                  <h3 className="text-sm font-black text-black">Post-Three-Month: Continuous Assimilation</h3>
-                </div>
-                <span className="text-[10px] font-bold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
-                  Continuous Review
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-700 font-medium leading-relaxed">
-                "While this is a three months onboarding schedule, the onboarding and assimilation process of new employees is continuous and should be reviewed periodically to ascertain the progress of the new employee and areas of difficulty before the employee's first performance review." — Closing Clause.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* =========================================================================
           TAB 3: REQUIRED COMPLIANCE DOCUMENTS VAULT
          ========================================================================= */}
-      {activeTab === 'documents' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-          <div className="border-b border-slate-200 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-black text-black uppercase tracking-wider flex items-center gap-2">
-                <FileCheck2 className="w-4 h-4 text-[#D4AF37]" />
-                <span>Required Onboarding Documents for New Hires</span>
-              </h2>
-              <p className="text-xs text-slate-600 mt-0.5 font-medium">
-                Mandated compliance and statutory documents per CGCC 30 March 2024 Onboarding SOP.
-              </p>
+      {activeTab === 'documents' && (() => {
+        const docs = currentJourney.requiredDocuments || [];
+        const submittedDocs = docs.filter((d) => d.isSubmitted).length;
+        const docsPct = docs.length > 0 ? Math.round((submittedDocs / docs.length) * 100) : 0;
+        return (
+          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+            <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <FileCheck2 className="w-4 h-4 text-[#174EA6]" />
+                  <span>Required Compliance Documents</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Click any item to toggle verification status as personnel files are received.
+                </p>
+              </div>
+              <div className="flex items-center gap-3 self-start sm:self-auto">
+                <div className="w-24 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#174EA6] rounded-full transition-all duration-300"
+                    style={{ width: `${docsPct}%` }}
+                  />
+                </div>
+                <span className="text-xs font-semibold text-slate-700 bg-slate-50 px-2.5 py-1 rounded-full border border-slate-200 tabular-nums">
+                  {submittedDocs} of {docs.length} received
+                </span>
+              </div>
             </div>
-            <span className="text-xs font-bold text-black bg-slate-100 px-3 py-1 rounded-full border border-slate-300 self-start sm:self-auto">
-              {(currentJourney.requiredDocuments || []).filter((d) => d.isSubmitted).length} of{' '}
-              {(currentJourney.requiredDocuments || []).length} Received
-            </span>
-          </div>
 
-          <div className="divide-y divide-slate-100">
-            {(currentJourney.requiredDocuments || []).map((doc, idx) => (
-              <div key={doc.id || idx} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <span className="w-7 h-7 rounded-full bg-black text-[#D4AF37] font-black text-xs flex items-center justify-center shrink-0">
-                    {idx + 1}
-                  </span>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-xs font-black text-black">{doc.name}</h3>
-                      {doc.isConditional && (
-                        <span className="text-[10px] font-bold text-[#B88A24] bg-[#FAF5EB] border border-[#E9D59A] px-2 py-0.5 rounded-full">
-                          Conditional (Where Relevant)
-                        </span>
-                      )}
+            <div className="divide-y divide-slate-100">
+              {docs.map((doc, idx) => (
+                <div key={doc.id || idx} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <span
+                      className={`w-7 h-7 rounded-full font-semibold text-xs flex items-center justify-center shrink-0 tabular-nums border ${
+                        doc.isSubmitted
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {doc.isSubmitted ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : idx + 1}
+                    </span>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-[13px] font-semibold text-slate-900">{doc.name}</h3>
+                        {doc.isConditional && (
+                          <span className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                            Conditional
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {doc.conditionNote || 'Mandatory compliance document for personnel file.'}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-600 font-medium mt-0.5">
-                      {doc.conditionNote || 'Mandatory compliance pack for personnel vault.'}
-                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleDocument(doc.id, doc.isSubmitted)}
+                      className={`h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors border ${
+                        doc.isSubmitted
+                          ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100/70'
+                          : 'text-slate-700 bg-white border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {doc.isSubmitted ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
+                          <span>
+                            Received{doc.submittedAt ? ` · ${formatCompletedAt(doc.submittedAt)}` : ''}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Clock className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Mark Received</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
-
-                <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleDocument(doc.id, doc.isSubmitted)}
-                    className={`text-xs font-bold px-3 py-1.5 rounded-full flex items-center gap-1.5 cursor-pointer transition ${
-                      doc.isSubmitted
-                        ? 'text-[#174EA6] bg-[#DBEAFE] border border-[#BFDBFE]'
-                        : 'text-[#111827] bg-[#E5E7EB] border border-[#111827]/25 hover:bg-[#111827]/10'
-                    }`}
-                  >
-                    {doc.isSubmitted ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[#174EA6]" />
-                        <span>Received ({doc.submittedAt || 'Active'})</span>
-                      </>
-                    ) : (
-                      <>
-                        <Clock className="w-3.5 h-3.5 text-[#111827]" />
-                        <span>Pending Submission</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* =========================================================================
           TAB 4: ON-SITE ORIENTATION & FACILITIES
          ========================================================================= */}
       {activeTab === 'orientation' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-          <div className="border-b border-slate-200 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+          <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-black text-black uppercase tracking-wider flex items-center gap-2">
-                <Gift className="w-4 h-4 text-[#D4AF37]" />
-                <span>New Hire On-Site Orientation Checklist</span>
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Gift className="w-4 h-4 text-[#174EA6]" />
+                <span>On-Site Orientation &amp; Facilities Checklist</span>
               </h2>
-              <p className="text-xs text-slate-600 mt-0.5 font-medium">
-                Physical workstation staging, facility tours, identity credentials, and welcome gift reception.
+              <p className="text-xs text-slate-500 mt-0.5">
+                Physical workstation staging, campus facility tours, staff ID issuance, and welcome pack reception.
               </p>
             </div>
-            <span className="text-xs font-bold text-black bg-slate-100 px-3 py-1 rounded-full border border-slate-300 self-start sm:self-auto">
+            <span className="text-xs font-semibold text-slate-700 bg-slate-50 px-2.5 py-1 rounded-full border border-slate-200 self-start sm:self-auto tabular-nums">
               {(currentJourney.orientationItems || []).filter((i) => i.isCompleted).length} of{' '}
-              {(currentJourney.orientationItems || []).length} Verified
+              {(currentJourney.orientationItems || []).length} verified
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {(currentJourney.orientationItems || []).map((item, idx) => (
-              <div
+              <button
                 key={item.id || idx}
+                type="button"
                 onClick={() => handleToggleOrientation(item.id, item.isCompleted)}
-                className={`p-4 rounded-xl border text-xs cursor-pointer transition flex items-start gap-3 shadow-2xs ${
+                className={`p-4 rounded-xl border text-left cursor-pointer transition-colors flex items-start gap-3 ${
                   item.isCompleted
-                    ? 'bg-[#EFF6FF] border-[#BFDBFE]'
-                    : 'bg-white border-slate-200 hover:border-slate-300'
+                    ? 'bg-emerald-50/50 border-emerald-200'
+                    : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/50'
                 }`}
               >
-                <div className="w-8 h-8 rounded-lg bg-black text-[#D4AF37] flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
-                  {idx + 1}
+                <div
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 tabular-nums border ${
+                    item.isCompleted
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]'
+                  }`}
+                >
+                  {item.isCompleted ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : idx + 1}
                 </div>
-                <div className="flex-1">
-                  <h3 className="text-xs font-black text-black">{item.name}</h3>
-                  <div className="mt-2 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-600 font-bold">Facility Induction Step</span>
+                <div className="flex-1 min-w-0">
+                  <h3 className="text-[13px] font-semibold text-slate-900">{item.name}</h3>
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-500">Facility Induction Step</span>
                     {item.isCompleted ? (
-                      <span className="text-[#174EA6] font-bold flex items-center gap-1 bg-[#DBEAFE] border border-[#BFDBFE] px-2 py-0.5 rounded-full">
-                        <Check className="w-3 h-3 text-[#174EA6]" /> Completed
+                      <span className="text-emerald-700 font-semibold inline-flex items-center gap-1 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                        <Check className="w-3 h-3" /> Completed
                       </span>
                     ) : (
-                      <span className="text-[#B88A24] font-bold bg-[#FAF5EB] border border-[#E9D59A] px-2 py-0.5 rounded-full">
-                        In Progress
+                      <span className="text-amber-800 font-semibold bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                        Pending
                       </span>
                     )}
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -2360,138 +2482,145 @@ export const OnboardingView: React.FC = () => {
       {/* =========================================================================
           TAB 5: ONBOARDING TEAM ACCOUNTABILITY & ROSTER
          ========================================================================= */}
-      {activeTab === 'accountability' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
-          <div className="border-b border-slate-200 pb-3">
-            <h2 className="text-sm font-black text-black uppercase tracking-wider flex items-center gap-2">
-              <Users className="w-4 h-4 text-[#D4AF37]" />
-              <span>Assigned Onboarding Team Roster &amp; Responsibility Assessment</span>
-            </h2>
-            <p className="text-xs text-slate-700 mt-1 font-semibold bg-[#FAF5EB] p-2.5 rounded-xl border border-[#E9D59A]">
-              "Every member of the onboarding team will also be assessed on their responsible task through the onboarding process and period." — The Citadel Global Community Church Onboarding SOP (30 March 2024).
-            </p>
+      {activeTab === 'accountability' && (() => {
+        const accountabilityCards: {
+          dept: OnboardingDepartment;
+          title: string;
+          lead: string;
+          scope: string;
+          icon: any;
+        }[] = [
+          {
+            dept: 'Manager',
+            title: 'Department / Unit Manager',
+            lead: currentJourney.teamRoster?.managerName || 'Assigned Department Head',
+            scope: 'Welcome email, kick-off meeting, mentor pairing, role alignment, and recurring 1-on-1 check-ins.',
+            icon: Briefcase,
+          },
+          {
+            dept: 'PCCM',
+            title: 'People, Culture & Change (HR)',
+            lead: currentJourney.teamRoster?.pccmOfficerName || 'Dr. Bukola Adeleke / Sussan Afuwape',
+            scope: 'Welcome packets, policy briefings, background verification, milestone tracking, and 90-day confirmation.',
+            icon: ShieldCheck,
+          },
+          {
+            dept: 'IT',
+            title: 'IT & Digital Infrastructure',
+            lead: currentJourney.teamRoster?.itLeadName || 'Femi Olatunji',
+            scope: '@citadel.ng email provisioning, platform permissions, and workstation hardware staging.',
+            icon: Laptop,
+          },
+          {
+            dept: 'Finance',
+            title: 'Finance & Account Team',
+            lead: currentJourney.teamRoster?.financeLeadName || 'Kemi Adebayo (Finance Lead)',
+            scope: 'Monthly payroll ledger enrollment and verification of bank details, tax ID, and RSA PIN.',
+            icon: CreditCard,
+          },
+          {
+            dept: 'Mentor',
+            title: 'Mentor / Onboarding Buddy',
+            lead: currentJourney.teamRoster?.mentorBuddyName || currentJourney.mentorBuddyName || 'Assigned Buddy',
+            scope: 'Campus tours, two-week check-ins, meeting shadowing opportunities, and day-to-day Q&A.',
+            icon: HeartHandshake,
+          },
+        ];
+
+        return (
+          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+            <div className="border-b border-slate-200 pb-4">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#174EA6]" />
+                <span>Onboarding Team Accountability &amp; Assessment</span>
+              </h2>
+              <p className="text-xs text-slate-600 mt-1.5 bg-slate-50 px-3.5 py-2.5 rounded-lg border border-slate-200">
+                Every member of the onboarding team is assessed on timely completion of their assigned induction responsibilities across the 90-day cycle.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {accountabilityCards.map((card) => {
+                const Icon = card.icon;
+                const stats = getDeptStats(card.dept);
+                return (
+                  <div
+                    key={card.dept}
+                    className="p-4 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2 text-xs font-semibold text-[#174EA6] bg-[#EFF6FF] px-2.5 py-1.5 rounded-lg border border-[#BFDBFE]">
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{card.title}</span>
+                      </div>
+                      <h3 className="text-sm font-bold text-slate-900 mt-3">{card.lead}</h3>
+                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">{card.scope}</p>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-100 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-slate-500 font-medium">Execution</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">
+                          {stats.completed}/{stats.total} ({stats.pct}%)
+                        </span>
+                      </div>
+                      <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-[#174EA6] rounded-full transition-all duration-300"
+                          style={{ width: `${stats.pct}%` }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDepartmentFilter(card.dept);
+                          setActiveTab('schedule');
+                        }}
+                        className="text-[11px] font-semibold text-[#174EA6] hover:text-[#0B1F3A] inline-flex items-center gap-1 cursor-pointer pt-0.5"
+                      >
+                        <span>Inspect {card.dept} tasks</span>
+                        <ArrowRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {/* 1. Unit Manager */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-black text-black bg-[#D4AF37]/20 p-2 rounded-lg border border-[#D4AF37]/40">
-                <Briefcase className="w-4 h-4 text-black" />
-                <span>Department / Unit Manager</span>
-              </div>
-              <h3 className="text-sm font-black text-black mt-3">
-                {currentJourney.teamRoster?.managerName || 'Assigned Department Head'}
-              </h3>
-              <p className="text-[11px] text-slate-600 font-semibold mt-0.5">
-                Responsible for welcome email, kick-off meeting, mentor pairing, role alignment, and recurring 1-on-1s.
-              </p>
-              <div className="mt-3 pt-2 border-t border-slate-100 text-xs font-bold text-slate-800">
-                Performance: {getDeptStats('Manager').completed} of {getDeptStats('Manager').total} tasks done ({getDeptStats('Manager').pct}%)
-              </div>
-            </div>
-
-            {/* 2. PCCM Division */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-black text-white bg-black p-2 rounded-lg border border-black">
-                <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
-                <span>People, Culture &amp; Change (HR)</span>
-              </div>
-              <h3 className="text-sm font-black text-black mt-3">
-                {currentJourney.teamRoster?.pccmOfficerName || 'Dr. Bukola Adeleke / Sussan Afuwape'}
-              </h3>
-              <p className="text-[11px] text-slate-600 font-semibold mt-0.5">
-                Responsible for welcome packets, policy briefings, background checks, milestone tracking, and 90-day confirmation.
-              </p>
-              <div className="mt-3 pt-2 border-t border-slate-100 text-xs font-bold text-slate-800">
-                Performance: {getDeptStats('PCCM').completed} of {getDeptStats('PCCM').total} tasks done ({getDeptStats('PCCM').pct}%)
-              </div>
-            </div>
-
-            {/* 3. IT Team */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-black text-blue-900 bg-blue-50 p-2 rounded-lg border border-blue-200">
-                <Laptop className="w-4 h-4 text-blue-700" />
-                <span>IT &amp; Digital Infrastructure</span>
-              </div>
-              <h3 className="text-sm font-black text-black mt-3">
-                {currentJourney.teamRoster?.itLeadName || 'Femi Olatunji'}
-              </h3>
-              <p className="text-[11px] text-slate-600 font-semibold mt-0.5">
-                Responsible for @citadel.ng email provisioning, application permissions, and workstation hardware staging.
-              </p>
-              <div className="mt-3 pt-2 border-t border-slate-100 text-xs font-bold text-slate-800">
-                Performance: {getDeptStats('IT').completed} of {getDeptStats('IT').total} tasks done ({getDeptStats('IT').pct}%)
-              </div>
-            </div>
-
-            {/* 4. Finance & Accounts */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-black text-[#174EA6] bg-[#EFF6FF] p-2 rounded-lg border border-[#BFDBFE]">
-                <CreditCard className="w-4 h-4 text-[#174EA6]" />
-                <span>Finance &amp; Account Team</span>
-              </div>
-              <h3 className="text-sm font-black text-black mt-3">
-                {currentJourney.teamRoster?.financeLeadName || 'Kemi Adebayo (Finance Lead)'}
-              </h3>
-              <p className="text-[11px] text-slate-600 font-semibold mt-0.5">
-                Responsible for enrollment in monthly payroll ledger and verification of bank details, tax ID, and RSA PIN.
-              </p>
-              <div className="mt-3 pt-2 border-t border-slate-100 text-xs font-bold text-slate-800">
-                Performance: {getDeptStats('Finance').completed} of {getDeptStats('Finance').total} tasks done ({getDeptStats('Finance').pct}%)
-              </div>
-            </div>
-
-            {/* 5. Mentor / Buddy */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-white shadow-2xs">
-              <div className="flex items-center gap-2 text-xs font-black text-[#111827] bg-[#F5F7FA] p-2 rounded-lg border border-[#111827]/25">
-                <HeartHandshake className="w-4 h-4 text-[#111827]" />
-                <span>Mentor or Onboarding Buddy</span>
-              </div>
-              <h3 className="text-sm font-black text-black mt-3">
-                {currentJourney.teamRoster?.mentorBuddyName || currentJourney.mentorBuddyName || 'Assigned Buddy'}
-              </h3>
-              <p className="text-[11px] text-slate-600 font-semibold mt-0.5">
-                Responsible for facility tours, 2-week check-ins, meeting shadowing opportunities, and daily ad-hoc Q&amp;A.
-              </p>
-              <div className="mt-3 pt-2 border-t border-slate-100 text-xs font-bold text-slate-800">
-                Performance: {getDeptStats('Mentor').completed} of {getDeptStats('Mentor').total} tasks done ({getDeptStats('Mentor').pct}%)
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* =========================================================================
           TAB 6: WELCOME EMAIL TEMPLATE
          ========================================================================= */}
       {activeTab === 'welcome-email' && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+        <div className="bg-white rounded-xl border border-slate-200 p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
             <div>
-              <h2 className="text-xs font-black uppercase tracking-wider text-black">
-                Citadel New Hire Offer &amp; Welcome Email Template
+              <h2 className="text-sm font-bold text-slate-900">
+                New Hire Offer &amp; Welcome Email Template
               </h2>
-              <p className="text-xs text-slate-600 mt-1">
+              <p className="text-xs text-slate-500 mt-0.5">
                 Outlines 72-hour offer acceptance, Job Description, 2 financial guarantors, 3 references, and 2-week credential deadline.
               </p>
             </div>
             <button
               type="button"
               onClick={handleCopyWelcomeEmail}
-              className="px-3.5 py-2 rounded-xl bg-black text-[#D4AF37] hover:bg-slate-900 text-xs font-black flex items-center gap-1.5 transition active:scale-95 cursor-pointer shadow-xs"
+              className="h-9 px-3.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto shrink-0"
             >
-              <Send className="w-3.5 h-3.5" />
-              <span>{copiedEmail ? 'Copied' : 'Copy Email'}</span>
+              {copiedEmail ? <Check className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
+              <span>{copiedEmail ? 'Copied to Clipboard' : 'Copy Email'}</span>
             </button>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-slate-600 border-b border-slate-200 pb-3 gap-2">
-              <span><span className="font-bold text-black">To:</span> {currentJourney?.employeeName || 'New Employee'}</span>
-              <span><span className="font-bold text-black">Subject:</span> Offer of Employment &amp; Onboarding Requirements — The Citadel Global Community Church</span>
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-600 border-b border-slate-200 pb-3 gap-2">
+              <span><span className="font-semibold text-slate-900">To:</span> {currentJourney?.employeeName || 'New Employee'}</span>
+              <span><span className="font-semibold text-slate-900">Subject:</span> Offer of Employment &amp; Onboarding Requirements — The Citadel Global Community Church</span>
             </div>
 
-            <div className="whitespace-pre-wrap text-sm leading-7 text-slate-800 font-medium">
+            <div className="whitespace-pre-wrap text-[13px] leading-6 text-slate-700">
               {welcomeEmailTemplate || 'No template available.'}
             </div>
           </div>
@@ -2560,7 +2689,7 @@ export const OnboardingView: React.FC = () => {
                         name="employee"
                         value={startEmployeeId}
                         onChange={(e) => setStartEmployeeId(e.target.value)}
-                        className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37] bg-white cursor-pointer"
+                        className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white cursor-pointer"
                         required
                       >
                         <option value="">-- Select Employee --</option>
@@ -2643,7 +2772,7 @@ export const OnboardingView: React.FC = () => {
                         name="checklist"
                         value={startChecklistId}
                         onChange={(e) => setStartChecklistId(e.target.value)}
-                        className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37] bg-white cursor-pointer"
+                        className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white cursor-pointer"
                         required
                       >
                         <option value="">-- Select Checklist --</option>
@@ -2671,7 +2800,7 @@ export const OnboardingView: React.FC = () => {
                     return (
                       <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] uppercase tracking-wider font-black px-2.5 py-0.5 rounded-md bg-[#D4AF37]/20 text-black border border-[#D4AF37]/40">
+                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]">
                             {selectedTpl.category}
                           </span>
                           <span className="text-xs font-mono font-bold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
@@ -2715,7 +2844,7 @@ export const OnboardingView: React.FC = () => {
                       type="date"
                       value={startDateInput}
                       onChange={(e) => setStartDateInput(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37] bg-white"
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white"
                       required
                     />
                   </div>
@@ -2829,21 +2958,25 @@ export const OnboardingView: React.FC = () => {
                   onClick={() => {
                     if (startOnboardingStep === 1) {
                       if (!startEmployeeId) {
-                        showToast('Please select an employee first.');
+                        showToast('Please select an employee first.', true);
                         return;
                       }
                       setStartOnboardingStep(2);
                     } else if (startOnboardingStep === 2) {
                       if (!startChecklistId) {
-                        showToast('Please choose a checklist template.');
+                        showToast('Please choose a checklist template.', true);
                         return;
                       }
                       setStartOnboardingStep(3);
                     } else if (startOnboardingStep === 3) {
+                      if (!startDateInput) {
+                        showToast('Select a resumption date before continuing.', true);
+                        return;
+                      }
                       setStartOnboardingStep(4);
                     }
                   }}
-                  className="px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 border border-[#C59B27] font-bold text-xs flex items-center gap-2 shadow-xs cursor-pointer active:scale-95 transition"
+                  className="h-9 px-5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <span>Next Step</span>
                   <ArrowRight className="w-4 h-4" />
@@ -2852,7 +2985,7 @@ export const OnboardingView: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleSaveNewOnboarding}
-                  className="px-6 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 border border-[#C59B27] font-bold text-xs flex items-center gap-2 shadow-xs cursor-pointer active:scale-95 transition"
+                  className="h-9 px-5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <Check className="w-4 h-4 stroke-[2.5]" />
                   <span>Launch Onboarding Journey</span>
@@ -2869,21 +3002,22 @@ export const OnboardingView: React.FC = () => {
       {isAddChecklistModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in overflow-y-auto">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-2xl w-full my-6 overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="px-6 py-4 bg-[#111111] text-white flex items-center justify-between border-b border-[#D4AF37]/30 shrink-0">
+            <div className="px-6 py-4 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#D4AF37] text-black flex items-center justify-center font-bold">
-                  <ListChecks className="w-5 h-5" />
+                <div className="w-8 h-8 rounded-lg bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE] flex items-center justify-center font-bold">
+                  <ListChecks className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">
+                  <h3 className="text-sm font-bold text-slate-900">
                     {editingTemplateId ? 'Edit Onboarding Checklist Template' : 'Create Onboarding Checklist Template'}
                   </h3>
-                  <p className="text-[11px] text-slate-300">Design custom reusable onboarding workflows with task order &amp; prerequisites.</p>
+                  <p className="text-[11px] text-slate-500">Design reusable onboarding workflows with task order &amp; prerequisites.</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsAddChecklistModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 transition cursor-pointer"
+                className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-200/70 transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2891,17 +3025,17 @@ export const OnboardingView: React.FC = () => {
 
             <form onSubmit={handleSaveNewChecklist} className="p-6 space-y-4 overflow-y-auto flex-1">
               {/* Quick Load CGCC Standard Template Banner */}
-              <div className="p-3.5 rounded-xl bg-[#FAF5EB] border border-[#E9D59A] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
-                  <span className="text-xs font-bold text-[#B88A24] block">Sussan Afuwape SOP Preset (30 March 2024)</span>
-                  <p className="text-[11px] text-[#B88A24]">
+                  <span className="text-xs font-semibold text-slate-900 block">CGCC Standard SOP Preset (30 March 2024)</span>
+                  <p className="text-[11px] text-slate-500">
                     Auto-load the 19 standard tasks across Manager, HR, IT, Finance, and Mentor.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={handleLoadCgccStandardTasks}
-                  className="px-3 py-1.5 rounded-lg bg-[#D4AF37] hover:bg-[#C59B27] text-slate-950 font-bold text-xs transition shadow-2xs cursor-pointer shrink-0"
+                  className="h-8 px-3 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 font-semibold text-xs transition-colors cursor-pointer shrink-0"
                 >
                   Load CGCC SOP Preset
                 </button>
@@ -2910,14 +3044,14 @@ export const OnboardingView: React.FC = () => {
               {/* Upload HR Custom Checklist File Banner */}
               <div className="p-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="space-y-0.5">
-                  <span className="text-xs font-bold text-[#174EA6] block">
+                  <span className="text-xs font-semibold text-[#174EA6] block">
                     Import Custom Checklist File (CSV, TSV, JSON, or TXT)
                   </span>
-                  <p className="text-[11px] text-[#174EA6]/90">
+                  <p className="text-[11px] text-slate-600">
                     Upload your own onboarding checklist document to populate tasks below and save as a reusable template.
                   </p>
                   {uploadedChecklistFileName && (
-                    <p className="text-[11px] font-bold text-[#174EA6] mt-1">
+                    <p className="text-[11px] font-semibold text-[#174EA6] mt-1">
                       Loaded file: {uploadedChecklistFileName} ({templateCustomTasks.length} tasks)
                     </p>
                   )}
@@ -2926,16 +3060,16 @@ export const OnboardingView: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleDownloadSampleChecklistCsv}
-                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE] font-bold text-[11px] transition flex items-center gap-1 cursor-pointer"
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-[#174EA6] border border-[#BFDBFE] font-semibold text-[11px] transition-colors inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Sample CSV</span>
                   </button>
                   <label
                     data-testid="upload-checklist-modal-label"
-                    className="px-3 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold text-[11px] transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    className="h-8 px-3 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-[11px] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Upload className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <Upload className="w-3.5 h-3.5" />
                     <span>Upload File</span>
                     <input
                       type="file"
@@ -2949,14 +3083,14 @@ export const OnboardingView: React.FC = () => {
               </div>
 
               {checklistUploadError && (
-                <div className="p-3 rounded-xl bg-[#F5F7FA] border border-[#111827]/25 text-[#111827] text-xs font-semibold flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-[#111827] shrink-0" />
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                   <span>{checklistUploadError}</span>
                 </div>
               )}
 
               {checklistUploadWarnings.length > 0 && (
-                <div className="p-3 rounded-xl bg-[#FAF5EB] border border-[#E9D59A] text-[#B88A24] text-[11px] space-y-0.5">
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] space-y-0.5">
                   {checklistUploadWarnings.map((warning, i) => (
                     <p key={i} className="font-medium">Note: {warning}</p>
                   ))}
@@ -2964,28 +3098,28 @@ export const OnboardingView: React.FC = () => {
               )}
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Checklist Title <span className="text-[#111827]">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Checklist Title <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   value={newChecklistTitle}
                   onChange={(e) => setNewChecklistTitle(e.target.value)}
                   placeholder="e.g., The Citadel Global Community Church — Standard Induction"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37] bg-white"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white"
                   required
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Category <span className="text-[#111827]">*</span>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Category <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={newChecklistCategory}
                     onChange={(e) => setNewChecklistCategory(e.target.value as any)}
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37] bg-white cursor-pointer"
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white cursor-pointer"
                   >
                     <option value="General">General</option>
                     <option value="ICT & Systems">ICT & Systems</option>
@@ -2996,36 +3130,36 @@ export const OnboardingView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Duration <span className="text-[#111827]">*</span>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Duration <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
                     value={newChecklistDuration}
                     onChange={(e) => setNewChecklistDuration(e.target.value)}
                     placeholder="e.g. 2 Weeks, 1 Month, 3 Months"
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37] bg-white"
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white"
                     required
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Target Audience <span className="text-[#111827]">*</span>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Target Audience <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   value={newChecklistTarget}
                   onChange={(e) => setNewChecklistTarget(e.target.value)}
                   placeholder="e.g., All Pastoral, Operations & Administrative Joiners"
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37] bg-white"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white"
                   required
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Description
                 </label>
                 <textarea
@@ -3033,7 +3167,7 @@ export const OnboardingView: React.FC = () => {
                   onChange={(e) => setNewChecklistDesc(e.target.value)}
                   rows={2}
                   placeholder="Outline the scope and mandatory procedures in this induction checklist..."
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37] bg-white resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white resize-none"
                 />
               </div>
 
@@ -3134,7 +3268,7 @@ export const OnboardingView: React.FC = () => {
                           <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">
                             {t.department}
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-[#FAF5EB] text-[#B88A24] border border-[#E9D59A] text-[10px] font-bold">
+                          <span className="px-2 py-0.5 rounded bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE] text-[10px] font-semibold">
                             {t.timeline}
                           </span>
                           <button
@@ -3174,13 +3308,13 @@ export const OnboardingView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsAddChecklistModalOpen(false)}
-                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 px-3 py-2 cursor-pointer transition"
+                  className="h-9 px-3.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 cursor-pointer transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#DFC15D] text-black font-black text-xs flex items-center gap-2 shadow-xs cursor-pointer active:scale-95 transition"
+                  className="h-9 px-5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs inline-flex items-center gap-2 cursor-pointer transition-colors"
                 >
                   <Check className="w-4 h-4 stroke-[2.5]" />
                   <span>{editingTemplateId ? 'Update SOP Template' : 'Save Reusable Template'}</span>
@@ -3195,22 +3329,23 @@ export const OnboardingView: React.FC = () => {
           MODAL: CREATE ONBOARDING TASK
          ========================================================================= */}
       {isNewTaskModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="bg-white rounded-2xl border border-slate-300 shadow-2xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden">
             {/* Modal Header */}
-            <div className="px-6 py-4 bg-black text-white flex items-center justify-between border-b border-[#D4AF37]/30">
+            <div className="px-6 py-4 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#D4AF37] text-black flex items-center justify-center font-bold">
-                  <Plus className="w-5 h-5" />
+                <div className="w-8 h-8 rounded-lg bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE] flex items-center justify-center">
+                  <Plus className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-white">Create Onboarding Task</h3>
-                  <p className="text-[11px] text-slate-300">Add an induction task to {currentJourney?.employeeName}'s journey</p>
+                  <h3 className="text-sm font-bold text-slate-900">Create Onboarding Task</h3>
+                  <p className="text-[11px] text-slate-500">Add an induction task to {currentJourney?.employeeName}'s journey</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsNewTaskModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white transition cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -3219,31 +3354,31 @@ export const OnboardingView: React.FC = () => {
             {/* Modal Form */}
             <form onSubmit={handleCreateTask} className="p-6 overflow-y-auto space-y-4 text-xs text-slate-800 custom-scrollbar">
               <div>
-                <label className="block text-xs font-black text-black mb-1">Task Title *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Task Title <span className="text-rose-500">*</span></label>
                 <input
                   type="text"
                   required
                   placeholder="e.g. Schedule 30-day progress and difficulty review"
                   value={newTaskTitle}
                   onChange={(e) => setNewTaskTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                  className="w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-black text-black mb-1">Description</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Description</label>
                 <textarea
                   rows={3}
                   placeholder="Provide guidance on obligations, meeting participants, or documentation requirements..."
                   value={newTaskDesc}
                   onChange={(e) => setNewTaskDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                  className="w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6]"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-black text-black mb-1">Responsible Team *</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Responsible Team *</label>
                   <select
                     value={newTaskDept}
                     onChange={(e) => {
@@ -3259,7 +3394,7 @@ export const OnboardingView: React.FC = () => {
                       };
                       if (roleMap[dept]) setNewTaskRole(roleMap[dept]);
                     }}
-                    className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                    className="w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white"
                   >
                     <option value="Manager">Unit Manager</option>
                     <option value="PCCM">People, Culture &amp; Change</option>
@@ -3271,11 +3406,11 @@ export const OnboardingView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-black text-black mb-1">Assigned Role *</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Assigned Role *</label>
                   <select
                     value={newTaskRole}
                     onChange={(e) => setNewTaskRole(e.target.value as any)}
-                    className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                    className="w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white"
                   >
                     <option value="PCCM">PCCM</option>
                     <option value="Department Head">Department Head</option>
@@ -3287,11 +3422,11 @@ export const OnboardingView: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-black text-black mb-1">Due Timeline *</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Due Timeline *</label>
                   <select
                     value={newTaskTimeline}
                     onChange={(e) => setNewTaskTimeline(e.target.value as any)}
-                    className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                    className="w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white"
                   >
                     <option value="Before Resumption">Before Resumption</option>
                     <option value="Day 1">Day 1</option>
@@ -3307,26 +3442,26 @@ export const OnboardingView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-black text-black mb-1">Assignee Name</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Assignee Name</label>
                   <input
                     type="text"
                     placeholder="e.g. Dr. Bukola Adeleke"
                     value={newTaskAssignee}
                     onChange={(e) => setNewTaskAssignee(e.target.value)}
-                    className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                    className="w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-black text-black mb-1">Due Date / Timeframe</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Due Date / Timeframe</label>
                   <input
                     type="text"
-                    placeholder="e.g. 1st Month / Day 30"
+                    placeholder={`Defaults to ${newTaskTimeline}`}
                     value={newTaskDueDate}
                     onChange={(e) => setNewTaskDueDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                    className="w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6]"
                   />
                 </div>
               </div>
@@ -3338,20 +3473,20 @@ export const OnboardingView: React.FC = () => {
                     type="checkbox"
                     checked={newTaskIsConditional}
                     onChange={(e) => setNewTaskIsConditional(e.target.checked)}
-                    className="rounded text-[#D4AF37] focus:ring-[#D4AF37]"
+                    className="rounded border-slate-300 text-[#174EA6] focus:ring-[#174EA6]"
                   />
-                  <span className="font-bold text-black text-xs">Role-Dependent / Conditional Task</span>
+                  <span className="font-semibold text-slate-800 text-xs">Role-Dependent / Conditional Task</span>
                 </label>
 
                 {newTaskIsConditional && (
                   <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Condition Details</label>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Condition Details</label>
                     <input
                       type="text"
                       placeholder="e.g. Role dependent: background checks or confidential NDA where relevant"
                       value={newTaskConditionNote}
                       onChange={(e) => setNewTaskConditionNote(e.target.value)}
-                      className="w-full px-3 py-1.5 text-xs text-black border border-slate-300 rounded-lg focus:outline-none focus:border-[#D4AF37]"
+                      className="w-full px-3 py-1.5 text-xs text-slate-900 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] bg-white"
                     />
                   </div>
                 )}
@@ -3361,15 +3496,15 @@ export const OnboardingView: React.FC = () => {
                     type="checkbox"
                     checked={newTaskRequiresHr}
                     onChange={(e) => setNewTaskRequiresHr(e.target.checked)}
-                    className="rounded text-[#D4AF37] focus:ring-[#D4AF37]"
+                    className="rounded border-slate-300 text-[#174EA6] focus:ring-[#174EA6]"
                   />
-                  <span className="font-bold text-black text-xs">Flag for HR Confirmation (Dates / Milestones)</span>
+                  <span className="font-semibold text-slate-800 text-xs">Flag for HR Confirmation (Dates / Milestones)</span>
                 </label>
               </div>
 
               {(currentJourney?.tasks?.length ?? 0) > 0 && (
                 <div>
-                  <label className="block text-xs font-black text-black mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Prerequisite Tasks (Optional — blocks completion until finished)
                   </label>
                   <div className="max-h-28 overflow-y-auto space-y-1 p-2 border border-slate-200 rounded-xl bg-slate-50">
@@ -3402,13 +3537,13 @@ export const OnboardingView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsNewTaskModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                  className="h-9 px-4 border border-slate-200 bg-white rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#D4AF37] text-black font-black rounded-xl text-xs hover:bg-[#DFC15D] transition cursor-pointer shadow-xs"
+                  className="h-9 px-5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
                 >
                   Create Task
                 </button>
@@ -3422,24 +3557,25 @@ export const OnboardingView: React.FC = () => {
           MODAL: OFFICIAL CITADEL SOP VIEWER (Full Document Presentation)
          ========================================================================= */}
       {isSopModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="bg-white rounded-2xl border border-slate-300 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
             {/* Modal Header */}
-            <div className="px-6 py-4 border-b border-black bg-black text-white flex items-center justify-between">
+            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#D4AF37] text-black flex items-center justify-center font-black">
+                <div className="w-9 h-9 rounded-lg bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE] flex items-center justify-center">
                   <FileText className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-black text-white">The Citadel Global Community Church</h3>
-                  <p className="text-xs text-[#D4AF37] font-mono font-bold">
-                    ONBOARDING CHECKLIST AND SCHEDULE (SOP)
+                  <h3 className="text-sm font-bold text-slate-900">The Citadel Global Community Church</h3>
+                  <p className="text-xs text-[#174EA6] font-semibold">
+                    Onboarding Checklist &amp; Schedule (SOP)
                   </p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsSopModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -3450,37 +3586,39 @@ export const OnboardingView: React.FC = () => {
               {/* Introduction Box */}
               <div className="p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                  <h4 className="font-black text-black text-sm uppercase tracking-wider">Introduction</h4>
-                  <span className="text-[11px] font-bold text-black bg-[#D4AF37]/20 px-2 py-0.5 rounded">Dated 30 March 2024</span>
+                  <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider">Introduction</h4>
+                  <span className="text-[11px] font-semibold text-[#174EA6] bg-[#EFF6FF] border border-[#BFDBFE] px-2.5 py-0.5 rounded-full">
+                    Dated 30 March 2024
+                  </span>
                 </div>
-                <p className="text-slate-700 leading-relaxed font-medium">
-                  The onboarding checklist and schedule is designed to serve as a guide on the induction and on-boarding process for new employees with the aim to help them settle properly into the ministry. This is a breakdown of activities and task that is coordinated by the onboarding team to help the new joiner learn about the ministry, organization structure, her policies and culture, values and people as well as to understand their job expectations and KPI's.
+                <p className="text-slate-700 leading-relaxed">
+                  The onboarding checklist and schedule is designed to serve as a guide on the induction and on-boarding process for new employees with the aim to help them settle properly into the ministry. This is a breakdown of activities and task that is coordinated by the onboarding team to help the new joiner learn about the ministry, organization structure, her policies and culture, values and people as well as to understand their job expectations and KPI&apos;s.
                 </p>
                 <div className="pt-2">
-                  <strong className="text-black block mb-1">Onboarding Team:</strong>
-                  <ul className="grid grid-cols-2 gap-1 text-slate-700 font-semibold list-disc list-inside">
+                  <strong className="text-slate-900 block mb-1">Onboarding Team:</strong>
+                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-slate-700 font-medium list-disc list-inside">
                     <li>Department or Unit Manager/Supervisor</li>
                     <li>People, Culture &amp; Change (Human Resources)</li>
                     <li>IT</li>
                     <li>Finance &amp; Account</li>
-                    <li className="col-span-2">Mentor or Onboarding Buddy</li>
+                    <li className="sm:col-span-2">Mentor or Onboarding Buddy</li>
                   </ul>
                 </div>
               </div>
 
-              {/* Task Allocation Breakdown Table (Matching PDF Structure) */}
+              {/* Task Allocation Breakdown Table */}
               <div className="space-y-3">
-                <h4 className="font-black text-black text-sm uppercase tracking-wider border-b-2 border-[#D4AF37] pb-1">
+                <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider border-b border-slate-200 pb-2">
                   New Hire Onboarding Task Allocation
                 </h4>
 
-                <div className="overflow-x-auto custom-scrollbar border border-slate-300 rounded-lg">
+                <div className="overflow-x-auto custom-scrollbar border border-slate-200 rounded-xl">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="bg-[#D4AF37] text-black font-black">
-                        <th className="p-2.5 border-b border-black">Team / Role</th>
-                        <th className="p-2.5 border-b border-black">Tasks &amp; Action Obligations</th>
-                        <th className="p-2.5 border-b border-black w-36">Timeline</th>
+                      <tr className="bg-slate-50 text-slate-600 text-[11px] font-semibold uppercase tracking-wider border-b border-slate-200">
+                        <th className="p-3">Team / Role</th>
+                        <th className="p-3">Tasks &amp; Action Obligations</th>
+                        <th className="p-3 w-36">Timeline</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-slate-800 font-medium">
@@ -3612,34 +3750,35 @@ export const OnboardingView: React.FC = () => {
               </div>
 
               {/* Closing Principles */}
-              <div className="p-4 rounded-xl bg-[#111111] text-white border-2 border-black space-y-2">
-                <h4 className="font-black text-[#D4AF37] text-sm uppercase tracking-wider">Closing Operational Principle</h4>
-                <p className="text-slate-300 leading-relaxed font-medium">
-                  While this is a three months onboarding schedule, the onboarding and assimilation process of new employees is continuous and should be reviewed periodically to ascertain the progress of the new employee and areas of difficulty before the employee’s first performance review. All resource or tool required for success in the role should be provided to the new hire.
+              <div className="p-4 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] space-y-2">
+                <h4 className="font-bold text-[#174EA6] text-xs uppercase tracking-wider">Closing Operational Principle</h4>
+                <p className="text-slate-700 leading-relaxed">
+                  While this is a three months onboarding schedule, the onboarding and assimilation process of new employees is continuous and should be reviewed periodically to ascertain the progress of the new employee and areas of difficulty before the employee&apos;s first performance review. All resource or tool required for success in the role should be provided to the new hire.
                 </p>
-                <p className="text-[#D4AF37] font-bold text-xs pt-1">
+                <p className="text-[#174EA6] font-semibold text-xs pt-1">
                   Every member of the onboarding team will also be assessed on their responsible task through the onboarding process and period.
                 </p>
               </div>
 
               {/* Document Sign-off Footer */}
-              <div className="p-4 rounded-xl bg-[#FAF5EB] border border-[#E9D59A] flex flex-wrap items-center justify-between text-xs gap-2">
-                <div>
-                  <span className="font-bold text-black">Prepared By: </span>
-                  <strong className="text-black">Sussan Afuwape</strong>
-                  <span className="mx-2">•</span>
-                  <span className="font-bold text-black">For: </span>
-                  <strong className="text-black">The Citadel Global Community Church</strong>
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between text-xs gap-2">
+                <div className="text-slate-700">
+                  <span className="font-semibold text-slate-900">Prepared By: </span>
+                  <span>Sussan Afuwape</span>
+                  <span className="mx-2 text-slate-400">·</span>
+                  <span className="font-semibold text-slate-900">For: </span>
+                  <span>The Citadel Global Community Church</span>
                 </div>
-                <span className="font-mono font-bold text-slate-700">Date: 30th March, 2024</span>
+                <span className="font-mono font-semibold text-slate-600">Date: 30 March 2024</span>
               </div>
             </div>
 
             {/* Modal Footer */}
             <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-end">
               <button
+                type="button"
                 onClick={() => setIsSopModalOpen(false)}
-                className="px-5 py-2 bg-black text-white hover:bg-slate-800 rounded-xl text-xs font-bold transition cursor-pointer"
+                className="h-9 px-5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
               >
                 Close Document
               </button>

@@ -90,4 +90,42 @@ describe('DashboardView Component', () => {
     fireEvent.keyDown(modal, { key: 'Escape' });
     expect(screen.queryByTestId('quick-actions-modal')).not.toBeInTheDocument();
   });
+
+  it('supports interactive weekly attendance inspection, birthday Send Wish state, and Add Note modal', async () => {
+    render(
+      <AuthProvider>
+        <DashboardView
+          onNavigate={vi.fn()}
+          onOpenLeaveModal={vi.fn()}
+          onOpenAddEmployee={vi.fn()}
+        />
+      </AuthProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('attendance-day-summary')).toBeInTheDocument();
+    });
+
+    // Default Today (Wed · 94%)
+    expect(screen.getByTestId('attendance-day-summary')).toHaveTextContent(/Wed \(Today\)/i);
+    expect(screen.getByTestId('attendance-day-summary')).toHaveTextContent(/94% punctual/i);
+
+    // Click Fri (89%) -> below 90% target
+    fireEvent.click(screen.getByRole('button', { name: /89%.*Fri/i }));
+    expect(screen.getByTestId('attendance-day-summary')).toHaveTextContent(/89% punctual/i);
+    expect(screen.getByTestId('attendance-day-summary')).toHaveTextContent(/-1% below 90% target/i);
+
+    // Birthday Send Wish state transition
+    const wishButtons = screen.getAllByRole('button', { name: /Send Wish/i });
+    expect(wishButtons.length).toBeGreaterThanOrEqual(3);
+    fireEvent.click(wishButtons[0]);
+    expect(screen.getByRole('button', { name: /Wished/i })).toBeDisabled();
+
+    // Add Note modal open & Escape close
+    fireEvent.click(screen.getByTestId('add-note-btn'));
+    const noteModal = screen.getByTestId('add-note-modal');
+    expect(noteModal).toBeInTheDocument();
+    fireEvent.keyDown(noteModal, { key: 'Escape' });
+    expect(screen.queryByTestId('add-note-modal')).not.toBeInTheDocument();
+  });
 });

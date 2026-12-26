@@ -474,8 +474,8 @@ export const DepartmentHeadDashboard: React.FC<DepartmentHeadDashboardProps> = (
         </div>
 
         {actionFeedback && (
-          <div className="mt-4 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <div className="mt-4 p-2.5 rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] text-[#0B1F3A] text-xs font-medium flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
             <span>{actionFeedback}</span>
           </div>
         )}
@@ -609,7 +609,7 @@ export const DepartmentHeadDashboard: React.FC<DepartmentHeadDashboardProps> = (
           </div>
         ) : (
           <div className="p-8 text-center space-y-1.5">
-            <CheckCircle2 className="w-9 h-9 text-emerald-500 mx-auto" />
+            <CheckCircle2 className="w-9 h-9 text-[#174EA6] mx-auto" />
             <h4 className="text-sm font-semibold text-slate-900">No Pending Team Leave Approvals</h4>
             <p className="text-xs text-slate-500">
               All leave requests submitted by your direct reports have been processed.
@@ -729,7 +729,7 @@ export const DepartmentHeadDashboard: React.FC<DepartmentHeadDashboardProps> = (
                   <span
                     className={`px-2 py-0.5 rounded-md text-[11px] font-semibold shrink-0 ${
                       ev.status === 'Approved'
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                        ? 'bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]/80'
                         : 'bg-amber-50 text-amber-800 border border-amber-200/70'
                     }`}
                   >
@@ -803,7 +803,7 @@ export const DepartmentHeadDashboard: React.FC<DepartmentHeadDashboardProps> = (
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {latestReview?.finalRating ? (
-                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]/80">
                           KPI: {Number(latestReview.finalRating).toFixed(2)}/5
                         </span>
                       ) : null}
@@ -863,9 +863,9 @@ export const DepartmentHeadDashboard: React.FC<DepartmentHeadDashboardProps> = (
         </div>
 
         <div className="p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 border-b border-slate-100 text-xs">
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200/70">
-            <span className="text-[10px] font-bold uppercase text-emerald-700 block">On Time / Present</span>
-            <span className="text-xl font-black text-emerald-900 tabular-nums">{teamAttendanceStats.onTime}</span>
+          <div className="p-3 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE]/80">
+            <span className="text-[10px] font-bold uppercase text-[#174EA6] block">On Time / Present</span>
+            <span className="text-xl font-black text-[#0B1F3A] tabular-nums">{teamAttendanceStats.onTime}</span>
           </div>
           <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/70">
             <span className="text-[10px] font-bold uppercase text-amber-700 block">Late Check-Ins</span>
@@ -891,7 +891,7 @@ export const DepartmentHeadDashboard: React.FC<DepartmentHeadDashboardProps> = (
                     className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
                       log.status === 'Late'
                         ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]'
                     }`}
                   >
                     {log.status}

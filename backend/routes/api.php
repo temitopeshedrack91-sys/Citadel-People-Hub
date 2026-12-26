@@ -119,6 +119,8 @@ Route::prefix('v1')->group(function () {
             Route::get('/monthly-summary', [PayrollController::class, 'monthlySummary']);
             Route::post('/runs', [PayrollController::class, 'generateRun'])->middleware('throttle:payroll');
             Route::get('/runs/{run}', [PayrollController::class, 'showRun']);
+            Route::patch('/runs/{run}', [PayrollController::class, 'updateRun'])->middleware('throttle:mutations');
+            Route::delete('/runs/{run}', [PayrollController::class, 'destroyRun'])->middleware('throttle:mutations');
             Route::post('/runs/{run}/finalize', [PayrollController::class, 'finalizeRun'])->middleware('throttle:payroll');
 
             Route::get('/payslips', [PayrollController::class, 'payslips']);

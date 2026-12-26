@@ -36,6 +36,12 @@ import { findEntityById, matchesEntityId } from '../utils/orgHelpers';
 import { calculateYearsOfService } from '../domain/workbook';
 import { calculatePayrollDraftSummary } from '../utils/hrisHelpers';
 import {
+  calculateEstimatedGross,
+  calculateLoanRepayment,
+  calculateNigerianStatutoryDeductions,
+} from '../domain/payroll/statutoryCalculator';
+import { loadStatutoryRates } from './payrollStorage';
+import {
   Employee,
   EmployeeHierarchy,
   CitadelEntity,
@@ -1706,17 +1712,120 @@ export class MockPayrollRepository implements IPayrollRepository {
   async finalizePayrollRun(id: string): Promise<PayrollRun> {
     await sleep();
     const match = payrollRuns.find((r) => r.id === id);
-    if (match) {
-      match.status = 'approved';
-      saveStorage('payroll_runs', payrollRuns);
-      return match;
+    if (!match) {
+      throw new Error(`Payroll run ${id} not found.`);
     }
-    throw new Error(`Payroll run ${id} not found.`);
+    if (match.status !== 'draft') {
+      throw new Error(`Payroll run ${match.run_number || id} is already ${match.status}.`);
+    }
+
+    match.status = 'approved';
+
+    // Deduct monthly loan repayments and update remaining balances on active loans
+    for (const loan of employeeLoans) {
+      if (loan.status !== 'active') continue;
+      const repay = calculateLoanRepayment({
+        remainingBalance: Number(loan.remaining_balance ?? loan.principal_amount ?? 0),
+        monthlyInstallment: Number(loan.monthly_installment ?? loan.installment_amount ?? 0),
+        paidInstallments: Number(loan.paid_installments ?? 0),
+        totalInstallments: Number(loan.total_installments ?? loan.installment_count ?? 1),
+      });
+      loan.remaining_balance = repay.remainingBalance;
+      loan.paid_installments = repay.paidInstallments;
+      if (repay.isFullyRepaid) {
+        loan.status = 'completed';
+      }
+    }
+
+    // Accrue employer + employee pension into provident fund balances
+    const rates = loadStatutoryRates();
+    for (const item of match.items || []) {
+      const pf = providentFunds.find((p) => String(p.employee_id) === String(item.employee_id));
+      if (pf) {
+        const stat = calculateNigerianStatutoryDeductions(
+          {
+            basicSalary: Number(item.basic_salary || 0),
+            allowances: Number(item.allowance_total || 0),
+          },
+          rates
+        );
+        pf.total_employee_contribution =
+          Number(pf.total_employee_contribution || 0) + stat.pensionEmployee;
+        pf.total_employer_contribution =
+          Number(pf.total_employer_contribution || 0) + stat.pensionEmployer;
+        pf.current_balance =
+          Number(pf.current_balance || 0) + stat.pensionEmployee + stat.pensionEmployer;
+      }
+    }
+
+    saveStorage('payroll_runs', payrollRuns);
+    saveStorage('employee_loans', employeeLoans);
+    saveStorage('provident_funds', providentFunds);
+    return match;
+  }
+
+  async updatePayrollRun(
+    id: string,
+    data: {
+      title?: string;
+      period_label?: string;
+      period_start?: string;
+      period_end?: string;
+      pay_date?: string;
+      notes?: string;
+    }
+  ): Promise<PayrollRun> {
+    await sleep();
+    const match = payrollRuns.find((r) => r.id === id);
+    if (!match) {
+      throw new Error(`Payroll run ${id} not found.`);
+    }
+    if (match.status !== 'draft') {
+      throw new Error('Only draft payroll runs can be edited. Finalized runs are immutable.');
+    }
+    if (data.period_start && data.period_end && data.period_end < data.period_start) {
+      throw new Error('Period end date must be on or after the period start date.');
+    }
+    if (data.title !== undefined) match.title = data.title;
+    if (data.period_label !== undefined) match.period_label = data.period_label;
+    if (data.period_start !== undefined) match.period_start = data.period_start;
+    if (data.period_end !== undefined) match.period_end = data.period_end;
+    if (data.pay_date !== undefined) match.pay_date = data.pay_date;
+    if (data.notes !== undefined) match.notes = data.notes;
+    saveStorage('payroll_runs', payrollRuns);
+    return { ...match };
+  }
+
+  async deletePayrollRun(id: string): Promise<void> {
+    await sleep();
+    const match = payrollRuns.find((r) => r.id === id);
+    if (!match) {
+      throw new Error(`Payroll run ${id} not found.`);
+    }
+    if (match.status !== 'draft') {
+      throw new Error('Only draft payroll runs can be deleted. Finalized runs are immutable.');
+    }
+    payrollRuns = payrollRuns.filter((r) => r.id !== id);
+    saveStorage('payroll_runs', payrollRuns);
   }
 
   async getPayslips(filter?: { employee_id?: string; payroll_run_id?: string }): Promise<PayrollItem[]> {
     await sleep();
-    let allItems = payrollRuns.flatMap((r) => r.items || []);
+    let allItems = payrollRuns.flatMap((r) =>
+      (r.items || []).map((item) => ({
+        ...item,
+        payroll_run: item.payroll_run ?? {
+          id: r.id,
+          run_number: r.run_number,
+          title: r.title,
+          period_label: r.period_label || r.title,
+          period_start: r.period_start,
+          period_end: r.period_end,
+          pay_date: r.pay_date,
+          status: r.status,
+        },
+      }))
+    );
     if (filter?.employee_id) {
       allItems = allItems.filter((i) => String(i.employee_id) === String(filter.employee_id));
     }
@@ -1728,7 +1837,7 @@ export class MockPayrollRepository implements IPayrollRepository {
 
   async getPayslip(id: string): Promise<PayrollItem> {
     await sleep();
-    const allItems = payrollRuns.flatMap((r) => r.items || []);
+    const allItems = await this.getPayslips();
     const match = allItems.find((i) => i.id === id);
     if (match) return match;
     throw new Error(`Payslip ${id} not found.`);
@@ -1926,12 +2035,30 @@ export class MockPayrollRepository implements IPayrollRepository {
 
   async getMonthlySummary(): Promise<PayrollMonthlySummaryRow[]> {
     await sleep();
+    const rates = loadStatutoryRates();
     return employees
       .filter((e) => ['Active', 'Confirmed', 'Probation', 'On Leave'].includes(e.status))
-      .map((e) => {
+      .map((e, idx) => {
         const assignment = payrollAssignments.find((a) => String(a.employee_id) === String(e.id));
-        const basic = Number(assignment?.basic_salary ?? 300000);
-        const allowances = Number((assignment as any)?.allowance_total ?? 140000);
+        const tpl = assignment
+          ? salaryTemplates.find((t) => String(t.id) === String(assignment.salary_template_id))
+          : undefined;
+        const basic = Number(assignment?.basic_salary ?? tpl?.basic_salary ?? 300000);
+        const allowances = Number(
+          (assignment as any)?.allowance_total ??
+            (tpl?.allowances || []).reduce((sum, a) => sum + Number(a.amount || 0), 0) ??
+            140000
+        );
+        const overtimeHours = idx % 3 === 0 ? 4 : 0;
+        const overtimeAmount = overtimeHours * 3500;
+        const leaveDays = e.status === 'On Leave' ? 2 : 0;
+        const grossCalc = calculateEstimatedGross({
+          basicSalary: basic,
+          allowances,
+          approvedOvertimeAmount: overtimeAmount,
+          unpaidLeaveDays: 0,
+          workingDaysPerMonth: rates.standardWorkingDaysPerMonth,
+        });
         return {
           employeeId: e.id,
           staffId: e.staffId,
@@ -1939,14 +2066,14 @@ export class MockPayrollRepository implements IPayrollRepository {
           departmentName: e.departmentName,
           entityName: e.entityName,
           shiftName: e.shiftName ?? 'Standard Office Shift',
-          basicSalary: basic,
-          allowanceTotal: allowances,
-          overtimeHours: 0,
-          overtimeAmount: 0,
-          attendanceDays: 20,
-          workDurationHours: 160,
-          leaveDays: 0,
-          estimatedGross: basic + allowances,
+          basicSalary: grossCalc.basicSalary,
+          allowanceTotal: grossCalc.allowances,
+          overtimeHours,
+          overtimeAmount: grossCalc.approvedOvertimeAmount,
+          attendanceDays: Math.max(0, rates.standardWorkingDaysPerMonth - leaveDays),
+          workDurationHours: Math.max(0, (rates.standardWorkingDaysPerMonth - leaveDays) * 8),
+          leaveDays,
+          estimatedGross: grossCalc.estimatedGross,
         };
       });
   }

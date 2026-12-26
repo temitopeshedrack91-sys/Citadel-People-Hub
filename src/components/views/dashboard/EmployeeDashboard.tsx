@@ -443,12 +443,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
       )}
 
       {actionToast && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex items-center justify-between gap-2">
+        <div className="p-3.5 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] text-[#0B1F3A] text-xs font-semibold flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#174EA6]" />
             <span>{actionToast}</span>
           </span>
-          <button onClick={() => setActionToast(null)} className="text-emerald-700 hover:text-emerald-950 cursor-pointer">
+          <button onClick={() => setActionToast(null)} className="text-[#174EA6] hover:text-[#0B1F3A] cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -501,11 +501,11 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 key={stage.label}
                 className={`px-2.5 py-2 rounded-lg border font-semibold flex items-center gap-1.5 ${
                   stage.done
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    ? 'bg-[#EFF6FF] text-[#0B1F3A] border-[#BFDBFE]'
                     : 'bg-white/70 text-slate-500 border-slate-200'
                 }`}
               >
-                <Check className={`w-3.5 h-3.5 shrink-0 ${stage.done ? 'text-emerald-600' : 'text-slate-300'}`} />
+                <Check className={`w-3.5 h-3.5 shrink-0 ${stage.done ? 'text-[#174EA6]' : 'text-slate-300'}`} />
                 <span className="truncate">{stage.label}</span>
               </div>
             ))}
@@ -725,7 +725,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                         <span
                           className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border ${
                             latestLeave.status === 'Approved'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
+                              ? 'bg-[#EFF6FF] text-[#174EA6] border-[#BFDBFE]/80'
                               : latestLeave.status === 'Rejected'
                               ? 'bg-rose-50 text-rose-700 border-rose-200/70'
                               : 'bg-amber-50 text-amber-800 border-amber-200/70'
@@ -751,12 +751,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-start gap-2.5">
-                      <div className="w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                    <div className="p-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/60 flex items-start gap-2.5">
+                      <div className="w-6 h-6 rounded-full bg-[#174EA6] text-white flex items-center justify-center shrink-0">
                         <Check className="w-3.5 h-3.5" />
                       </div>
                       <div>
-                        <span className="text-[10px] uppercase font-bold text-emerald-800 block">
+                        <span className="text-[10px] uppercase font-bold text-[#0B1F3A] block">
                           Submitted
                         </span>
                         <span className="text-xs font-bold text-slate-900 block">
@@ -770,7 +770,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                         rejectedAtMgr
                           ? 'border-rose-200 bg-rose-50/70'
                           : mgrApproved
-                          ? 'border-emerald-200 bg-emerald-50/60'
+                          ? 'border-[#BFDBFE] bg-[#EFF6FF]/60'
                           : 'border-amber-200 bg-amber-50/70'
                       }`}
                     >
@@ -779,7 +779,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                           rejectedAtMgr
                             ? 'bg-rose-600'
                             : mgrApproved
-                            ? 'bg-emerald-600'
+                            ? 'bg-[#174EA6]'
                             : 'bg-amber-500'
                         }`}
                       >
@@ -813,7 +813,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                         rejectedAtHr
                           ? 'border-rose-200 bg-rose-50/70'
                           : hrApproved
-                          ? 'border-emerald-200 bg-emerald-50/60'
+                          ? 'border-[#BFDBFE] bg-[#EFF6FF]/60'
                           : latestLeave.approvalStage === 'HR' && latestLeave.status !== 'Rejected'
                           ? 'border-amber-200 bg-amber-50/70'
                           : 'border-slate-200 bg-slate-50'
@@ -824,7 +824,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                           rejectedAtHr
                             ? 'bg-rose-600'
                             : hrApproved
-                            ? 'bg-emerald-600'
+                            ? 'bg-[#174EA6]'
                             : latestLeave.approvalStage === 'HR' && latestLeave.status !== 'Rejected'
                             ? 'bg-amber-500'
                             : 'bg-slate-400'
@@ -896,7 +896,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                             <span
                               className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
                                 lv.status === 'Approved'
-                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                                  ? 'bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]/80'
                                   : lv.status === 'Rejected'
                                   ? 'bg-rose-50 text-rose-700 border border-rose-200/70'
                                   : 'bg-amber-50 text-amber-800 border border-amber-200/70'
@@ -972,7 +972,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     <span className="font-semibold text-slate-900 block truncate">{mate.fullName}</span>
                     <span className="text-[11px] text-slate-500 block truncate">{mate.jobTitle}</span>
                   </div>
-                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70 shrink-0">
+                  <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]/80 shrink-0">
                     {mate.status}
                   </span>
                 </div>
@@ -1005,7 +1005,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     <span className="font-bold text-slate-900">
                       {rev.reviewPeriodStart} → {rev.reviewPeriodEnd}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md font-bold bg-emerald-50 text-emerald-800 border border-emerald-200/70">
+                    <span className="px-2 py-0.5 rounded-md font-bold bg-[#EFF6FF] text-[#0B1F3A] border border-[#BFDBFE]/80">
                       {rev.finalRating ? `${Number(rev.finalRating).toFixed(2)} / 5.00` : rev.status.replace(/_/g, ' ')}
                     </span>
                   </div>
@@ -1037,7 +1037,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     </p>
                   )}
                   {rev.employeeComments && (
-                    <p className="text-[11px] text-emerald-900 bg-emerald-50/70 p-2 rounded-lg border border-emerald-200">
+                    <p className="text-[11px] text-[#0B1F3A] bg-[#EFF6FF]/70 p-2 rounded-lg border border-[#BFDBFE]">
                       <strong>Your Self-Appraisal:</strong> {rev.employeeComments}
                     </p>
                   )}
@@ -1135,7 +1135,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                       className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${
                         log.status === 'Late'
                           ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                          : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-[#EFF6FF] text-[#174EA6] border border-[#BFDBFE]'
                       }`}
                     >
                       {log.status}
@@ -1169,7 +1169,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               </p>
             </div>
             {myOnboarding && (
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-[#EFF6FF] text-[#0B1F3A] border border-[#BFDBFE]">
                 {myOnboarding.overallProgressPercent}%
               </span>
             )}
@@ -1309,7 +1309,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               <div
                 className={`p-3 rounded-lg border text-[11px] font-semibold ${
                   calculatedNoticeDays >= 30
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    ? 'bg-[#EFF6FF] border-[#BFDBFE] text-[#0B1F3A]'
                     : 'bg-amber-50 border-amber-200 text-amber-800'
                 }`}
               >
