@@ -226,6 +226,9 @@ if (in_array($action, ['all', 'health'], true)) {
     echo 'APP_FRONTEND_URL:   ' . (string) config('app.frontend_url') . "\n";
     echo 'SANCTUM_EXPIRATION: ' . (config('sanctum.expiration') === null ? 'null (per-token 30d/12h active)' : (string) config('sanctum.expiration') . 'm') . "\n";
     echo 'MAIL_MAILER:        ' . (string) config('mail.default') . "\n";
+    echo 'MAIL_HOST:          ' . (string) config('mail.mailers.smtp.host') . ':' . (string) config('mail.mailers.smtp.port') . "\n";
+    echo 'MAIL_FROM_ADDRESS:  ' . (string) config('mail.from.address') . "\n";
+    echo 'SENDBYTE_KEY_SET:   ' . (! empty(config('mail.mailers.smtp.password')) ? 'yes' : 'no') . "\n";
 }
 
 echo "\n=== DEPLOYMENT COMPLETE ===\n";

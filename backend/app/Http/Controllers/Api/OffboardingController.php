@@ -9,6 +9,7 @@ use App\Models\OffboardingRequest;
 use App\Models\SystemNotification;
 use App\Models\User;
 use App\Services\EmployeeHierarchyService;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -68,8 +69,16 @@ class OffboardingController extends Controller
         abort_unless(RoleAuthorization::canonical($user->role) !== 'VIEWER', 403, 'Read-only users cannot initiate offboarding.');
 
         $empInput = $request->input('employeeId');
-        $selfEmployee = RoleAuthorization::resolveEmployee($user);
-        if (! $empInput && $selfEmployee) {
+        $hadEmployee = RoleAuthorization::resolveEmployee($user) !== null;
+        $selfEmployee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+        if (
+            $selfEmployee
+            && (
+                ! $empInput
+                || (! Employee::query()->whereKey($empInput)->exists() && ((string) $empInput === (string) $user->id || ! $hadEmployee))
+            )
+        ) {
             $request->merge(['employeeId' => $selfEmployee->id]);
         }
 

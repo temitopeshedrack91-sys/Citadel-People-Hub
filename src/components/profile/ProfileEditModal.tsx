@@ -41,7 +41,7 @@ interface ProfileEditModalProps {
 }
 
 export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({ isOpen, onClose }) => {
-  const { currentUser, currentRole, updateProfile } = useAuth();
+  const { currentUser, currentRole, updateProfile, refreshUser } = useAuth();
   const workbookRole = mapAppRoleToWorkbookRole(currentRole);
   const isHrAdmin = workbookRole === 'SUPER_ADMIN_HR';
 
@@ -159,7 +159,10 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({ isOpen, onCl
       const employeeId = employeeRecord?.id || currentUser.employeeId || currentUser.id;
       const { url } = await employeeRepository.uploadAvatar(employeeId, file);
       setAvatarPreview(url);
+      setEmployeeRecord((prev) => (prev ? { ...prev, profilePhoto: url } : prev));
+      setSaveNotice('Profile photo uploaded and saved.');
       setSaveError(null);
+      void refreshUser();
     } catch (error: any) {
       setSaveError(error?.message || 'Profile photo upload failed.');
     } finally {

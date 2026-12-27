@@ -9,6 +9,7 @@ use App\Models\EmployeeLifecycleEvent;
 use App\Models\Entity;
 use App\Models\ProfileChangeRequest;
 use App\Services\EmployeeHierarchyService;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -65,7 +66,8 @@ class GovernanceController extends Controller
         $query = ProfileChangeRequest::query()->latest('created_at');
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            $selfEmployee = RoleAuthorization::resolveEmployee($user)
+                ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
             $query->where('employee_id', $selfEmployee !== null ? (int) $selfEmployee->id : -1);
         }
 
@@ -79,6 +81,27 @@ class GovernanceController extends Controller
      */
     public function storeProfileChange(Request $request): JsonResponse
     {
+        $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot submit profile change requests.');
+
+        $isHr = RoleAuthorization::isGlobalHrOrAdmin($user);
+        if (! $isHr && ! $request->filled('employeeId')) {
+            $selfEmployee = RoleAuthorization::resolveEmployee($user)
+                ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+            if ($selfEmployee !== null) {
+                $request->merge(['employeeId' => $selfEmployee->id]);
+            }
+        } elseif (! $isHr) {
+            $submittedId = $request->input('employeeId');
+            if (! Employee::query()->whereKey($submittedId)->exists()) {
+                $selfEmployee = RoleAuthorization::resolveEmployee($user)
+                    ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+                if ($selfEmployee !== null) {
+                    $request->merge(['employeeId' => $selfEmployee->id]);
+                }
+            }
+        }
+
         $data = $request->validate([
             'employeeId' => ['required', 'exists:employees,id'],
             'changes' => ['required', 'array', 'min:1'],
@@ -89,11 +112,7 @@ class GovernanceController extends Controller
             'reason' => ['required', 'string', 'min:3', 'max:2000'],
         ]);
 
-        $user = $request->user();
-        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot submit profile change requests.');
-
         $employee = Employee::query()->findOrFail($data['employeeId']);
-        $isHr = RoleAuthorization::isGlobalHrOrAdmin($user);
         $isSelf = ($user->staff_id !== null && $user->staff_id === $employee->staff_id)
             || (! empty($user->email) && ! empty($employee->email) && strtolower((string) $user->email) === strtolower((string) $employee->email));
 
@@ -639,7 +658,8 @@ class GovernanceController extends Controller
             return RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
         }
 
-        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        $selfEmployee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
 
         return $selfEmployee !== null ? [(int) $selfEmployee->id] : [];
     }

@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Repositories\EmployeeRepository;
 use App\Repositories\OrganizationRepository;
 use App\Services\EmployeeHierarchyService;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -21,6 +22,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -79,6 +82,72 @@ class EmployeeController extends Controller
         $employee->load(['entity', 'department', 'supervisor', 'shift'])->loadCount('directReports');
 
         return response()->json(['data' => $this->present($employee, $request)]);
+    }
+
+    /**
+     * Public-within-organization Staff Directory listing non-sensitive work contact
+     * and organizational placement fields across all Citadel entities.
+     *
+     * Strictly excludes payroll, bank, pension/HMO, home address, DOB, and emergency PII.
+     *
+     * GET /api/v1/directory
+     */
+    public function directory(Request $request): JsonResponse
+    {
+        if ($request->user()) {
+            EmployeeProvisioningService::ensureForEmployeeUserIfMissing($request->user());
+        }
+
+        $query = Employee::query()
+            ->where(function (Builder $q) {
+                $q->whereNull('status')->orWhereNotIn('status', ['Terminated', 'Exited']);
+            })
+            ->with(['entity', 'department', 'supervisor'])
+            ->withCount('directReports');
+
+        $entityFilter = $request->filled('entityId')
+            ? $request->string('entityId')->toString()
+            : ($request->filled('entity_id') ? $request->string('entity_id')->toString() : null);
+        $departmentFilter = $request->filled('departmentId')
+            ? $request->input('departmentId')
+            : ($request->filled('department_id') ? $request->input('department_id') : null);
+
+        $this->employees->applyDirectoryFilters(
+            $query,
+            $entityFilter,
+            $departmentFilter,
+            $request->filled('search') ? $request->string('search')->toString() : null
+        );
+
+        return response()->json([
+            'data' => $query->orderBy('full_name')->limit(500)->get()->map(
+                fn (Employee $employee) => $this->presentPublicDirectoryEntry($employee)
+            ),
+        ]);
+    }
+
+    /**
+     * Public reporting hierarchy (upward supervisor chain & downward direct reports)
+     * for any active colleague in the Staff Directory.
+     *
+     * GET /api/v1/directory/{employee}/hierarchy
+     */
+    public function directoryHierarchy(Request $request, Employee $employee): JsonResponse
+    {
+        abort_if(in_array((string) $employee->status, ['Terminated', 'Exited'], true), 404);
+
+        $employee->load(['entity', 'department', 'supervisor']);
+        $supervisorChain = $this->hierarchy->getSupervisorChain($employee);
+        $directReports = $this->hierarchy->getDirectReports($employee)
+            ->reject(fn (Employee $rep) => in_array((string) $rep->status, ['Terminated', 'Exited'], true));
+
+        return response()->json([
+            'data' => [
+                'employee' => $this->presentDirectorySummary($employee),
+                'supervisorChain' => array_map(fn (Employee $sup) => $this->presentDirectorySummary($sup), $supervisorChain),
+                'directReports' => $directReports->map(fn (Employee $rep) => $this->presentDirectorySummary($rep))->values(),
+            ],
+        ]);
     }
 
     /**
@@ -260,6 +329,52 @@ class EmployeeController extends Controller
         $fresh = $employee->fresh(['entity', 'department', 'supervisor'])->loadCount('directReports');
 
         return response()->json(['data' => $this->present($fresh, $request)]);
+    }
+
+    /**
+     * Upload and persist an employee's profile avatar image (PNG, JPG, WebP, max 2MB).
+     * Accessible to HR/Admin/Managers within scope OR the employee themselves.
+     *
+     * POST /api/v1/employees/{employee}/avatar
+     */
+    public function uploadAvatar(Request $request, Employee $employee): JsonResponse
+    {
+        $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only accounts cannot upload profile photos.');
+
+        $resolvedSelf = RoleAuthorization::resolveEmployee($user);
+        $isSelf = ($resolvedSelf !== null && (int) $resolvedSelf->id === (int) $employee->id)
+            || (! empty($user->staff_id) && strcasecmp((string) $user->staff_id, (string) $employee->staff_id) === 0)
+            || (! empty($user->email) && ! empty($employee->email) && strcasecmp((string) $user->email, (string) $employee->email) === 0);
+
+        $canManage = RoleAuthorization::canManageEmployeeRecords($user)
+            && RoleAuthorization::canManageEmployee($user, $employee);
+
+        abort_unless($isSelf || $canManage, 403, 'You are not authorized to upload a profile photo for this employee.');
+
+        $request->validate([
+            'file' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+        ]);
+
+        $file = $request->file('file');
+        $ext = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'jpg');
+        $filename = sprintf('emp-%d-%s.%s', $employee->id, Str::random(12), $ext);
+        $storedPath = Storage::disk('public')->putFileAs('avatars', $file, $filename);
+        abort_unless(is_string($storedPath) && $storedPath !== '', 500, 'Unable to store profile photo.');
+
+        $baseUrl = rtrim((string) config('app.url'), '/');
+        $url = ($baseUrl !== '' ? $baseUrl : '').'/storage/'.ltrim($storedPath, '/');
+
+        $employee->update(['profile_photo' => $url]);
+        AuditLogger::record($request, 'Employee Records', 'Uploaded profile photo', (string) $employee->id, $employee->full_name, null, $url);
+        RealtimeEventService::publish('employees', 'UPDATE', $employee->id, ['profilePhoto' => $url], (int) $user->id);
+
+        return response()->json([
+            'data' => [
+                'url' => $url,
+                'profilePhoto' => $url,
+            ],
+        ], 201);
     }
 
     /**
@@ -452,6 +567,34 @@ class EmployeeController extends Controller
         }
 
         return $result;
+    }
+
+    private function presentPublicDirectoryEntry(Employee $employee): array
+    {
+        $employee->loadMissing(['entity', 'department', 'supervisor']);
+        $supervisorName = $employee->supervisor?->full_name ?? $employee->manager_name;
+
+        return [
+            'id' => (string) $employee->id,
+            'staffId' => $employee->staff_id,
+            'fullName' => $employee->full_name,
+            'firstName' => $employee->first_name,
+            'lastName' => $employee->last_name,
+            'profilePhoto' => $employee->profile_photo,
+            'jobTitle' => $employee->job_title,
+            'entityId' => $employee->entity_id,
+            'entityName' => $employee->entity?->name,
+            'departmentId' => $employee->department_id ? (string) $employee->department_id : null,
+            'departmentName' => $employee->department?->name,
+            'email' => $employee->email,
+            'phone' => $employee->phone,
+            'employmentType' => $employee->employment_type,
+            'employmentDate' => $employee->employment_date?->format('Y-m-d'),
+            'managerId' => $employee->manager_id ? (string) $employee->manager_id : null,
+            'managerName' => $supervisorName,
+            'directReportsCount' => (int) ($employee->direct_reports_count ?? $employee->directReports()->count()),
+            'status' => $employee->status,
+        ];
     }
 
     private function presentDirectorySummary(Employee $employee): array

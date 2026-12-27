@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\IdentityLink;
 use App\Models\User;
+use App\Services\EmployeeProvisioningService;
+use App\Services\SendByteEmailService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
@@ -15,7 +17,6 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -71,13 +72,14 @@ class AuthController extends Controller
         $remember = (bool) ($credentials['remember'] ?? false);
         $expiresAt = $this->resolveTokenExpiry($remember);
         $deviceName = trim((string) ($credentials['device_name'] ?? 'citadel-people-hub')) ?: 'citadel-people-hub';
+        EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
         $token = $user->createToken($deviceName, ['*'], $expiresAt)->plainTextToken;
 
         return response()->json([
             'token' => $token,
             'expires_at' => $expiresAt->toIso8601String(),
             'remember' => $remember,
-            'user' => $this->userData($user),
+            'user' => $this->userData($user->fresh()),
         ]);
     }
 
@@ -129,39 +131,17 @@ class AuthController extends Controller
         $deviceName = trim((string) ($data['device_name'] ?? 'citadel-people-hub')) ?: 'citadel-people-hub';
 
         [$user, $token] = DB::transaction(function () use ($request, $data, $email, $deviceName, $expiresAt): array {
-            $matchedEmployee = Employee::query()
-                ->whereRaw('LOWER(email) = ?', [$email])
-                ->first();
-
             $user = User::create([
                 'name' => trim($data['name']),
                 'email' => $email,
                 'password' => Hash::make($data['password']),
                 'role' => 'EMPLOYEE',
-                'staff_id' => $matchedEmployee?->staff_id,
-                'entity_id' => $matchedEmployee?->entity_id,
-                'department_id' => $matchedEmployee?->department_id,
-                'job_title' => $matchedEmployee?->job_title ?? 'Staff Member',
+                'job_title' => 'Staff Member',
                 'is_active' => true,
             ]);
 
-            if ($matchedEmployee !== null) {
-                IdentityLink::query()->firstOrCreate(
-                    [
-                        'user_id' => $user->id,
-                        'provider' => 'local',
-                    ],
-                    [
-                        'employee_id' => $matchedEmployee->id,
-                        'provider_user_id' => (string) $user->id,
-                        'status' => IdentityLink::STATUS_VERIFIED,
-                        'verification_method' => 'corporate_email_match',
-                        'verification_evidence' => $email,
-                        'verified_at' => now(),
-                        'last_verified_at' => now(),
-                    ]
-                );
-            }
+            $employee = EmployeeProvisioningService::ensureForRegisteredUser($user, true);
+            $user->refresh();
 
             AuditLogger::record(
                 $request,
@@ -170,13 +150,24 @@ class AuthController extends Controller
                 (string) $user->id,
                 $user->email,
                 null,
-                $matchedEmployee ? "EMPLOYEE (linked to {$matchedEmployee->staff_id})" : 'EMPLOYEE'
+                "EMPLOYEE (linked to {$employee->staff_id})"
             );
 
             $token = $user->createToken($deviceName, ['*'], $expiresAt)->plainTextToken;
 
             return [$user, $token];
         });
+
+        // Dispatch non-blocking welcome email via SendByte SMTP
+        try {
+            $portalUrl = rtrim((string) config('app.frontend_url', config('app.url')), '/');
+            app(SendByteEmailService::class)->sendWelcomeEmail($user, (string) ($user->staff_id ?: 'CGCC'), $portalUrl);
+        } catch (\Throwable $e) {
+            Log::warning('Welcome email dispatch failed after registration.', [
+                'email' => $user->email,
+                'error' => $e->getMessage(),
+            ]);
+        }
 
         return response()->json([
             'message' => 'Workspace account created successfully.',
@@ -223,26 +214,14 @@ class AuthController extends Controller
 
             $appUrl = rtrim((string) config('app.frontend_url', config('app.url')), '/');
             $resetLink = $appUrl.'/?mode=reset&email='.urlencode($user->email).'&code='.$code;
-            $mailBody = "Hello {$user->name},\n\n"
-                ."We received a request to reset your Citadel People Hub password.\n\n"
-                ."Your 6-digit verification code is: {$code}\n"
-                .'This code expires in '.self::RESET_CODE_TTL_MINUTES." minutes.\n\n"
-                ."You can also open this link directly:\n{$resetLink}\n\n"
-                ."If you did not request a password reset, you can safely ignore this email.\n\n"
-                ."— Citadel People Hub Security\n";
 
-            try {
-                Mail::raw($mailBody, function ($message) use ($user) {
-                    $message->to($user->email)
-                        ->subject('Citadel People Hub — Password Reset Code');
-                });
-                $mailSent = true;
-            } catch (\Throwable $e) {
-                Log::warning('Password reset email dispatch failed; token remains stored.', [
-                    'email' => $user->email,
-                    'error' => $e->getMessage(),
-                ]);
-            }
+            $mailResult = app(SendByteEmailService::class)->sendPasswordResetCode(
+                user: $user,
+                code: $code,
+                resetLink: $resetLink,
+                ttlMinutes: self::RESET_CODE_TTL_MINUTES,
+            );
+            $mailSent = (bool) ($mailResult['sent'] ?? false);
 
             AuditLogger::record(
                 $request,
@@ -251,7 +230,9 @@ class AuthController extends Controller
                 (string) $user->id,
                 $user->email,
                 null,
-                $mailSent ? 'Dispatched via mail' : 'Generated (mail transport unavailable)'
+                $mailSent
+                    ? 'Dispatched via SendByte SMTP'
+                    : 'Generated (mail error: '.($mailResult['error_category'] ?? 'transport_unavailable').')'
             );
 
             $isNonDeliveryMailer = in_array((string) config('mail.default'), ['log', 'array'], true);
@@ -359,7 +340,10 @@ class AuthController extends Controller
      */
     public function me(Request $request): JsonResponse
     {
-        return response()->json(['user' => $this->userData($request->user())]);
+        $user = $request->user();
+        EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+
+        return response()->json(['user' => $this->userData($user->fresh())]);
     }
 
     /**
@@ -372,11 +356,13 @@ class AuthController extends Controller
         $data = $request->validate([
             'phone' => ['sometimes', 'nullable', 'string', 'max:40'],
             'location' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'avatarUrl' => ['sometimes', 'nullable', 'string', 'max:2000'],
         ]);
-        abort_if($data === [], 422, 'Provide a phone number or location to update.');
+        abort_if($data === [], 422, 'Provide a phone number, location, or profile photo to update.');
 
         $user = $request->user();
-        $resolvedEmployee = RoleAuthorization::resolveEmployee($user);
+        $resolvedEmployee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
         abort_unless($resolvedEmployee !== null, 404, 'No employee record is linked to this account.');
         $employee = DB::transaction(function () use ($request, $resolvedEmployee, $data): Employee {
             $employee = Employee::query()->whereKey($resolvedEmployee->id)->lockForUpdate()->firstOrFail();
@@ -387,6 +373,9 @@ class AuthController extends Controller
             if (array_key_exists('location', $data)) {
                 $updates['address'] = $data['location'];
             }
+            if (array_key_exists('avatarUrl', $data)) {
+                $updates['profile_photo'] = $data['avatarUrl'];
+            }
             $employee->update($updates);
             AuditLogger::record($request, 'Employee Self-Service', 'Updated own contact profile', $employee->id, $employee->full_name, null, 'Updated');
 
@@ -396,6 +385,7 @@ class AuthController extends Controller
         return response()->json(['data' => [
             'phone' => $employee->phone,
             'location' => $employee->address,
+            'avatarUrl' => $employee->profile_photo,
         ]]);
     }
 
@@ -458,6 +448,7 @@ class AuthController extends Controller
             'departmentId' => $user->department_id ?? $employee?->department_id,
             'departmentName' => $user->department?->name ?? $employee?->department?->name,
             'jobTitle' => $user->job_title ?? $employee?->job_title,
+            'avatarUrl' => $employee?->profile_photo,
             'identityUserId' => $identityLink?->provider_user_id,
             'identityVerified' => $identityLink !== null && $employee !== null,
         ];

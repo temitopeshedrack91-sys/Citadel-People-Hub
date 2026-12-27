@@ -152,6 +152,8 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
   const [newNoteCategory, setNewNoteCategory] = useState<'Incoming' | 'Ongoing' | 'In Progress'>('Incoming');
   const [newNoteDesc, setNewNoteDesc] = useState('');
   const [newNoteCollab, setNewNoteCollab] = useState('Sussan Afuwape, Blessing Okafor');
+  const [noteFormError, setNoteFormError] = useState<string | null>(null);
+  const [isSavingNote, setIsSavingNote] = useState(false);
 
   // Shared persistent Team Notes synchronized with TeamNotesView & /team-notes API
   const [teamNotes, setTeamNotes] = useState<TeamNote[]>(() => loadTeamNotes());
@@ -557,12 +559,19 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
 
   const handleAddNoteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingNote) return;
+    setNoteFormError(null);
+
     if (currentUser.role === 'VIEWER') {
-      showToast('Read-only accounts cannot publish team notes.');
+      setNoteFormError('Read-only accounts cannot publish team notes.');
       return;
     }
-    if (!newNoteTitle.trim()) return;
+    if (!newNoteTitle.trim()) {
+      setNoteFormError('Please enter a note title.');
+      return;
+    }
 
+    setIsSavingNote(true);
     try {
       const created = await createTeamNote({
         title: newNoteTitle.trim(),
@@ -578,9 +587,14 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
       setIsAddNoteModalOpen(false);
       setNewNoteTitle('');
       setNewNoteDesc('');
+      setNoteFormError(null);
       showToast('Team note published.');
     } catch (err: any) {
-      showToast(err?.message || 'Unable to publish team note.');
+      const msg = err?.message || 'Unable to publish team note.';
+      setNoteFormError(msg);
+      showToast(msg);
+    } finally {
+      setIsSavingNote(false);
     }
   };
 
@@ -2063,6 +2077,15 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                 onSubmit={handleAddNoteSubmit}
                 className="p-5 space-y-4 text-xs overflow-y-auto flex-1"
               >
+                {noteFormError && (
+                  <div
+                    role="alert"
+                    className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"
+                  >
+                    {noteFormError}
+                  </div>
+                )}
+
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1.5">
                     Note Title <span className="text-rose-500">*</span>
@@ -2072,7 +2095,10 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                     required
                     placeholder="e.g. Employee Onboarding Handover"
                     value={newNoteTitle}
-                    onChange={(e) => setNewNoteTitle(e.target.value)}
+                    onChange={(e) => {
+                      setNewNoteTitle(e.target.value);
+                      if (noteFormError) setNoteFormError(null);
+                    }}
                     className="w-full h-9 px-3 rounded-lg border border-slate-300 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6]"
                   />
                 </div>
@@ -2122,16 +2148,21 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                 <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => setIsAddNoteModalOpen(false)}
-                    className="h-9 px-4 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer transition-colors"
+                    disabled={isSavingNote}
+                    onClick={() => {
+                      setNoteFormError(null);
+                      setIsAddNoteModalOpen(false);
+                    }}
+                    className="h-9 px-4 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 font-medium cursor-pointer transition-colors disabled:opacity-50"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
-                    className="h-9 px-5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg transition-colors cursor-pointer"
+                    disabled={isSavingNote}
+                    className="h-9 px-5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-60"
                   >
-                    Save Note
+                    {isSavingNote ? 'Saving...' : 'Save Note'}
                   </button>
                 </div>
               </form>

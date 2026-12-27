@@ -2,15 +2,21 @@
 
 namespace Tests\Feature;
 
+use App\Models\ClaimEvent;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\Entity;
+use App\Models\ExpenseType;
 use App\Models\IdentityLink;
+use App\Models\LeaveCategory;
+use App\Models\LeavePolicy;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\PersonalAccessToken;
 use Tests\TestCase;
 
@@ -235,5 +241,255 @@ class AuthFlowTest extends TestCase
             'password' => 'NewSecurePass456',
             'password_confirmation' => 'NewSecurePass456',
         ])->assertUnprocessable();
+    }
+
+    public function test_brand_new_self_registered_user_gets_employee_profile_and_can_upload_avatar_update_profile_and_submit_claims(): void
+    {
+        Storage::fake('public');
+
+        $event = ClaimEvent::create([
+            'name' => 'Ministry Travel & Logistics',
+            'code' => 'CLM-TRV',
+            'status' => 'Active',
+            'is_active' => true,
+        ]);
+        $expenseType = ExpenseType::create([
+            'name' => 'Transport & Fuel',
+            'code' => 'EXP-TRN',
+            'status' => 'Active',
+            'is_active' => true,
+        ]);
+
+        // Register a brand-new user with NO pre-existing employee row
+        $reg = $this->postJson('/api/v1/auth/register', [
+            'name' => 'Kemi Adesina',
+            'email' => 'kemi.adesina@citadel.ng',
+            'password' => 'CitadelPass2026',
+            'password_confirmation' => 'CitadelPass2026',
+            'remember' => true,
+        ])->assertCreated();
+
+        $token = $reg->json('token');
+        $employeeId = $reg->json('user.employeeId');
+        $this->assertNotEmpty($employeeId);
+        $this->assertNotEmpty($reg->json('user.staffId'));
+        $this->assertDatabaseHas('employees', [
+            'id' => $employeeId,
+            'email' => 'kemi.adesina@citadel.ng',
+            'status' => 'Active',
+        ]);
+
+        // 1. Upload profile avatar photo
+        $avatarFile = UploadedFile::fake()->image('kemi.jpg', 200, 200);
+        $avatarRes = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->post("/api/v1/employees/{$employeeId}/avatar", ['file' => $avatarFile])
+            ->assertCreated();
+        $avatarUrl = $avatarRes->json('data.url');
+        $this->assertStringContainsString('/storage/avatars/', $avatarUrl);
+
+        // /auth/user returns the persisted avatarUrl
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/auth/user')
+            ->assertOk()
+            ->assertJsonPath('user.avatarUrl', $avatarUrl);
+
+        // 2. Update contact profile directly
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->patchJson('/api/v1/auth/profile', [
+                'phone' => '08031234567',
+                'location' => 'Lagos Campus',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.phone', '08031234567');
+
+        // 3. Submit profile change request (even if stale employeeId is sent)
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/v1/governance/profile-change-requests', [
+                'employeeId' => 99999,
+                'changes' => [
+                    ['fieldKey' => 'phone', 'fieldLabel' => 'Phone', 'oldValue' => '08031234567', 'newValue' => '08039998888'],
+                ],
+                'reason' => 'Updated personal phone line',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.employeeId', (string) $employeeId);
+
+        // 4. Submit expense claim (even if stale employee_id is sent)
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/v1/claims', [
+                'employee_id' => 99999,
+                'claim_event_id' => $event->id,
+                'description' => 'Airport shuttle transport',
+                'status' => 'SUBMITTED',
+                'expenses' => [
+                    [
+                        'expense_type_id' => $expenseType->id,
+                        'expense_date' => now()->toDateString(),
+                        'amount' => 15000,
+                        'note' => 'Bolt receipt',
+                    ],
+                ],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.employee_id', (int) $employeeId);
+
+        // 5. Previously registered EMPLOYEE user with NO employee row auto-heals on /auth/user
+        $legacyUser = User::factory()->create([
+            'name' => 'Legacy Self Registered',
+            'email' => 'legacy.new@citadel.ng',
+            'password' => Hash::make('CitadelPass2026'),
+            'role' => 'EMPLOYEE',
+            'staff_id' => null,
+            'is_active' => true,
+        ]);
+
+        $meRes = $this->actingAs($legacyUser)
+            ->getJson('/api/v1/auth/user')
+            ->assertOk();
+        $this->assertNotEmpty($meRes->json('user.employeeId'));
+        $this->assertDatabaseHas('employees', ['email' => 'legacy.new@citadel.ng']);
+
+        // 6. Newly registered user can submit leave even when empty strings are sent for staff/entity/dept
+        $casualCat = LeaveCategory::create([
+            'name' => 'Casual Leave',
+            'code' => 'CAS',
+            'default_days' => 7,
+            'is_active' => true,
+        ]);
+        LeavePolicy::create([
+            'leave_category_id' => $casualCat->id,
+            'name' => 'Standard Casual Policy',
+            'days_allowed' => 7,
+            'is_active' => true,
+        ]);
+
+        $this->app['auth']->forgetGuards();
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/v1/leave-requests', [
+                'employeeId' => (int) $employeeId,
+                'employeeStaffId' => '',
+                'employeeName' => '',
+                'entityName' => '',
+                'departmentName' => '',
+                'leaveType' => 'Casual Leave',
+                'startDate' => now()->addDays(2)->toDateString(),
+                'endDate' => now()->addDays(3)->toDateString(),
+                'reason' => 'Family engagement',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.employeeId', (int) $employeeId);
+
+        // 7. Newly registered user can create a Team Note and immediately sees it on GET /team-notes
+        $noteRes = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/v1/team-notes', [
+                'title' => 'First Day Handover',
+                'category' => 'Incoming',
+                'description' => 'Completed onboarding setup.',
+                'collaborators' => 'Collaborate with Bukola Adeleke',
+            ])
+            ->assertCreated();
+        $createdNoteId = $noteRes->json('data.id');
+        $this->assertNotEmpty($createdNoteId);
+
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/team-notes')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $createdNoteId, 'title' => 'First Day Handover']);
+
+        // 8. Legacy unlinked user creating a note (even with null entity/dept on existing row) still sees their own note
+        $unlinkedNoteUser = User::factory()->create([
+            'name' => 'Unlinked Note Author',
+            'email' => 'unlinked.notes@citadel.ng',
+            'password' => Hash::make('CitadelPass2026'),
+            'role' => 'EMPLOYEE',
+            'staff_id' => null,
+            'entity_id' => null,
+            'department_id' => null,
+            'is_active' => true,
+        ]);
+        \App\Models\TeamNote::create([
+            'title' => 'Pre-Fix Orphan Note',
+            'category' => 'Ongoing',
+            'description' => 'Created while entity/department were null.',
+            'author_user_id' => $unlinkedNoteUser->id,
+            'author_name' => $unlinkedNoteUser->name,
+            'entity_id' => null,
+            'department_id' => null,
+            'avatars' => [],
+        ]);
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($unlinkedNoteUser)
+            ->getJson('/api/v1/team-notes')
+            ->assertOk()
+            ->assertJsonFragment(['title' => 'Pre-Fix Orphan Note']);
+
+        // 9. Newly registered user can clock in even if stale/empty metadata is sent
+        $this->app['auth']->forgetGuards();
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->postJson('/api/v1/attendance/clock-in', [
+                'employeeId' => (int) $employeeId,
+                'employeeName' => '',
+                'staffId' => '',
+                'entity' => '',
+                'department' => '',
+            ])
+            ->assertCreated();
+
+        // 10. Staff Directory exposes all active colleagues across entities to EMPLOYEE accounts
+        //     without leaking sensitive HR/payroll/PII fields, while /employees stays strictly scoped.
+        $otherEntity = Entity::create([
+            'id' => 'entity-csog',
+            'name' => 'Citadel School of Government (CSOG)',
+            'short_code' => 'CSOG',
+            'is_active' => true,
+        ]);
+        $otherDept = Department::create([
+            'entity_id' => $otherEntity->id,
+            'name' => 'Academy & Programmes',
+            'code' => 'CSOG-ACD',
+            'is_active' => true,
+        ]);
+        $colleague = Employee::create([
+            'staff_id' => 'CSOG-002',
+            'full_name' => 'Adaobi Nwosu',
+            'first_name' => 'Adaobi',
+            'last_name' => 'Nwosu',
+            'email' => 'adaobi@citadel.ng',
+            'entity_id' => $otherEntity->id,
+            'department_id' => $otherDept->id,
+            'job_title' => 'Programme Coordinator',
+            'status' => 'Active',
+            'address' => '12 Private Lane, Lagos',
+            'bank_payroll' => ['accountNumber' => '0099887766', 'bankName' => 'GTBank'],
+            'pension_hmo' => ['rsaPin' => 'PEN10009988'],
+        ]);
+
+        $dirRes = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/directory')
+            ->assertOk();
+
+        $dirStaffIds = collect($dirRes->json('data'))->pluck('staffId')->all();
+        $this->assertContains('CSOG-002', $dirStaffIds);
+        $this->assertContains($reg->json('user.staffId'), $dirStaffIds);
+
+        // Sensitive fields must NEVER appear in public /directory response
+        $adaobiDirRow = collect($dirRes->json('data'))->firstWhere('staffId', 'CSOG-002');
+        $this->assertNotNull($adaobiDirRow);
+        $this->assertArrayNotHasKey('bankPayroll', $adaobiDirRow);
+        $this->assertArrayNotHasKey('pensionHmo', $adaobiDirRow);
+        $this->assertArrayNotHasKey('address', $adaobiDirRow);
+        $this->assertArrayNotHasKey('dateOfBirth', $adaobiDirRow);
+
+        // Colleague reporting hierarchy works from /directory/{employee}/hierarchy
+        $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson("/api/v1/directory/{$colleague->id}/hierarchy")
+            ->assertOk()
+            ->assertJsonPath('data.employee.staffId', 'CSOG-002');
+
+        // Master /employees endpoint remains strictly scoped to the employee's own record
+        $masterRes = $this->withHeader('Authorization', 'Bearer '.$token)
+            ->getJson('/api/v1/employees')
+            ->assertOk();
+        $this->assertEquals([$reg->json('user.staffId')], collect($masterRes->json('data'))->pluck('staffId')->all());
     }
 }

@@ -52,13 +52,14 @@ class TaskProjectAccess
         }
 
         if (in_array(RoleAuthorization::canonical($user->role), ['EMPLOYEE', 'MANAGER'], true)) {
-            $employee = $user->staff_id === null
-                ? null
-                : Employee::query()->where('staff_id', $user->staff_id)->first(['id', 'entity_id']);
+            $employee = $this->employeeFor($user);
 
             return $employee === null
                 ? $query->whereRaw('1 = 0')
-                : $query->where('assigned_to_employee_id', $employee->id)
+                : $query->where(function (Builder $ownerQuery) use ($employee): void {
+                    $ownerQuery->where('assigned_to_employee_id', $employee->id)
+                        ->orWhere('created_by_employee_id', $employee->id);
+                })
                     ->where(function (Builder $departmentScopeQuery) use ($employee): void {
                         $departmentScopeQuery->whereNull('department_id')
                             ->orWhereHas('department', fn (Builder $departmentQuery) => $departmentQuery->where('entity_id', $employee->entity_id));
@@ -166,7 +167,10 @@ class TaskProjectAccess
 
         return in_array(RoleAuthorization::canonical($user->role), ['EMPLOYEE', 'MANAGER'], true)
             && $employeeId !== null
-            && (int) $task->assigned_to_employee_id === $employeeId;
+            && (
+                (int) $task->assigned_to_employee_id === $employeeId
+                || (int) $task->created_by_employee_id === $employeeId
+            );
     }
 
     public function canAssignEmployee(User $user, Employee $employee, ?int $departmentId): bool
@@ -183,15 +187,17 @@ class TaskProjectAccess
         return RoleAuthorization::canonical($user->role) !== 'DEPARTMENT_HEAD' || (int) $employee->department_id === (int) $user->department_id;
     }
 
+    public function employeeFor(User $user): ?Employee
+    {
+        return RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+    }
+
     public function employeeIdFor(User $user): ?int
     {
-        if ($user->staff_id === null) {
-            return null;
-        }
+        $employee = $this->employeeFor($user);
 
-        $employeeId = Employee::query()->where('staff_id', $user->staff_id)->value('id');
-
-        return $employeeId === null ? null : (int) $employeeId;
+        return $employee === null ? null : (int) $employee->id;
     }
 
     private function effectiveDepartmentId(Task $task): ?int

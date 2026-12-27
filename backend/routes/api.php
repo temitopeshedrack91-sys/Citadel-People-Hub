@@ -29,6 +29,7 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\ClaimController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DocumentController;
+use App\Http\Controllers\Api\EmailController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\GovernanceController;
 use App\Http\Controllers\Api\HolidayController;
@@ -83,7 +84,12 @@ Route::prefix('v1')->group(function () {
 
         Route::apiResource('employees', EmployeeController::class)->except(['destroy']);
         Route::get('/employees/{employee}/hierarchy', [EmployeeController::class, 'hierarchy']);
+        Route::post('/employees/{employee}/avatar', [EmployeeController::class, 'uploadAvatar'])->middleware('throttle:mutations');
         Route::delete('/employees/{employee}', [EmployeeController::class, 'destroy'])->middleware('throttle:mutations');
+
+        // Public company Staff Directory & Reporting Hierarchy (non-sensitive work fields only)
+        Route::get('/directory', [EmployeeController::class, 'directory']);
+        Route::get('/directory/{employee}/hierarchy', [EmployeeController::class, 'directoryHierarchy']);
 
         Route::get('/leave-requests', [LeaveController::class, 'index']);
         Route::get('/employees/{employeeId}/leave-requests', [LeaveController::class, 'forEmployee']);
@@ -355,5 +361,10 @@ Route::prefix('v1')->group(function () {
         Route::get('/team-notes', [TeamNoteController::class, 'index']);
         Route::post('/team-notes', [TeamNoteController::class, 'store'])->middleware('throttle:mutations');
         Route::delete('/team-notes/{teamNote}', [TeamNoteController::class, 'destroy'])->middleware('throttle:mutations');
+
+        // Transactional Email Delivery (SendByte Africa SMTP — HR/Admin only)
+        Route::get('/mail/status', [EmailController::class, 'status']);
+        Route::post('/mail/send', [EmailController::class, 'send'])->middleware('throttle:mutations');
+        Route::post('/mail/test', [EmailController::class, 'sendTest'])->middleware('throttle:mutations');
     });
 });

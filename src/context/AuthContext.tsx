@@ -444,6 +444,7 @@ function createLaravelPersona(user: {
   departmentId: string | null;
   departmentName: string | null;
   jobTitle: string | null;
+  avatarUrl?: string | null;
 }): PersonaOption {
   return {
     user: {
@@ -466,7 +467,7 @@ function createLaravelPersona(user: {
       departmentId: user.departmentId || '',
       departmentName: user.departmentName || '',
       jobTitle: user.jobTitle || '',
-      avatarUrl: '',
+      avatarUrl: user.avatarUrl || '',
       permissions: [],
     },
     badgeLabel: user.role.replaceAll('_', ' '),

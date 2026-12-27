@@ -8,8 +8,10 @@ use App\Models\Project;
 use App\Models\Task;
 use App\Models\TaskComment;
 use App\Models\User;
+use App\Services\EmployeeProvisioningService;
 use App\Services\TaskProjectAccess;
 use App\Support\AuditLogger;
+use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -107,16 +109,39 @@ class TaskController extends Controller
             'pr_tag' => ['nullable', 'string', 'max:120'],
         ]);
 
-        $departmentId = $this->validateTaskScope(
-            $request->user(),
-            $access,
-            isset($validated['project_id']) ? (int) $validated['project_id'] : null,
-            isset($validated['department_id']) ? (int) $validated['department_id'] : null,
-            isset($validated['assigned_to_employee_id']) ? (int) $validated['assigned_to_employee_id'] : null,
-            isset($validated['reviewer_employee_id']) ? (int) $validated['reviewer_employee_id'] : null,
-        );
+        $currentEmployee = $access->employeeFor($request->user());
+        $isSelfServiceCreator = RoleAuthorization::canonical($request->user()->role) === 'EMPLOYEE'
+            && ! $access->canManageDepartment(
+                $request->user(),
+                isset($validated['department_id']) ? (int) $validated['department_id'] : ($currentEmployee?->department_id ? (int) $currentEmployee->department_id : null)
+            );
 
-        $currentEmployee = Employee::query()->where('staff_id', $request->user()->staff_id)->first();
+        if ($isSelfServiceCreator) {
+            abort_unless($currentEmployee !== null, 403, 'No employee record is linked to your account.');
+            $requestedAssignee = isset($validated['assigned_to_employee_id']) ? (int) $validated['assigned_to_employee_id'] : null;
+            if ($requestedAssignee !== null && $requestedAssignee !== (int) $currentEmployee->id) {
+                abort(403, 'Employees can only create tasks assigned to themselves.');
+            }
+            if (isset($validated['department_id']) && $currentEmployee->department_id !== null && (int) $validated['department_id'] !== (int) $currentEmployee->department_id) {
+                abort(403, 'You can only create personal tasks within your own department.');
+            }
+            if (isset($validated['project_id'])) {
+                $proj = Project::query()->findOrFail((int) $validated['project_id']);
+                abort_unless($access->canViewProject($request->user(), $proj), 403, 'You are not a member of the selected project.');
+            }
+            $validated['assigned_to_employee_id'] = (int) $currentEmployee->id;
+            $departmentId = $currentEmployee->department_id ? (int) $currentEmployee->department_id : null;
+        } else {
+            $departmentId = $this->validateTaskScope(
+                $request->user(),
+                $access,
+                isset($validated['project_id']) ? (int) $validated['project_id'] : null,
+                isset($validated['department_id']) ? (int) $validated['department_id'] : null,
+                isset($validated['assigned_to_employee_id']) ? (int) $validated['assigned_to_employee_id'] : null,
+                isset($validated['reviewer_employee_id']) ? (int) $validated['reviewer_employee_id'] : null,
+            );
+        }
+
         $assigneeId = isset($validated['assigned_to_employee_id']) ? (int) $validated['assigned_to_employee_id'] : null;
 
         $task = Task::create([
@@ -284,7 +309,7 @@ class TaskController extends Controller
             'comment' => ['required', 'string', 'max:3000'],
         ]);
 
-        $currentEmployee = Employee::query()->where('staff_id', $request->user()->staff_id)->first();
+        $currentEmployee = $access->employeeFor($request->user());
 
         $comment = TaskComment::create([
             'task_id' => $task->id,

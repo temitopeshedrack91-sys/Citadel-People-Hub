@@ -4,6 +4,8 @@ import {
   Plus,
   X,
   CheckCircle2,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
 import { StatusPill } from '../common/StatusPill';
 import { ListDetailLayout, ListItem } from '../common/ListDetailLayout';
@@ -26,14 +28,17 @@ export const TeamNotesView: React.FC = () => {
   const [activeTab, setActiveTab] = useState('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error'>('success');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const refreshNotes = async () => {
     try {
       const latest = await fetchTeamNotes();
       setNotes(latest);
-      setSelectedNoteId((prev) => prev || latest[0]?.id || null);
+      setSelectedNoteId((prev) => (prev && latest.some((n) => n.id === prev) ? prev : latest[0]?.id ?? null));
     } catch (err: any) {
-      showToast(err?.message || 'Unable to load workspace team notes.');
+      showToast(err?.message || 'Unable to load workspace team notes.', 'error');
     }
   };
 
@@ -50,9 +55,10 @@ export const TeamNotesView: React.FC = () => {
     void refreshNotes();
   });
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, type: 'success' | 'error' = 'success') => {
+    setToastType(type);
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2500);
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
   const handleCopyNote = async (note: TeamNoteItem) => {
@@ -105,29 +111,49 @@ export const TeamNotesView: React.FC = () => {
 
   const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setFormError(null);
+
     if (currentUser.role === 'VIEWER') {
-      showToast('Read-only accounts cannot create team notes.');
+      setFormError('Read-only accounts cannot create team notes.');
       return;
     }
-    if (!newTitle.trim()) return;
+    const cleanTitle = newTitle.trim();
+    const cleanDesc = newDesc.trim();
+    if (!cleanTitle) {
+      setFormError('Please enter a note title.');
+      return;
+    }
+    if (!cleanDesc) {
+      setFormError('Please enter operational details for this note.');
+      return;
+    }
 
+    setIsSubmitting(true);
     try {
       const created = await createTeamNote({
-        title: newTitle.trim(),
+        title: cleanTitle,
         category: newCat,
-        description: newDesc.trim(),
+        description: cleanDesc,
         collaborators: newCollab.trim() ? `Collaborate with ${newCollab.trim()}` : `Posted by ${currentUser.name}`,
         avatars: buildNoteAvatars(currentUser.name, newCollab),
       });
 
       setNotes((prev) => [created, ...prev.filter((n) => n.id !== created.id)]);
+      setSearch('');
+      setActiveTab('all');
       setSelectedNoteId(created.id);
       setIsModalOpen(false);
       setNewTitle('');
       setNewDesc('');
-      showToast('Team note saved and synced.');
+      setFormError(null);
+      showToast('Team note saved and synced.', 'success');
     } catch (err: any) {
-      showToast(err?.message || 'Unable to save team note.');
+      const msg = err?.message || 'Unable to save team note. Please try again.';
+      setFormError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -260,7 +286,10 @@ export const TeamNotesView: React.FC = () => {
         {currentUser.role !== 'VIEWER' && (
           <button
             type="button"
-            onClick={() => setIsModalOpen(true)}
+            onClick={() => {
+              setFormError(null);
+              setIsModalOpen(true);
+            }}
             className="px-3.5 py-2 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs border border-[#174EA6] transition active:scale-95 cursor-pointer min-h-[38px] shrink-0"
           >
             <Plus className="w-4 h-4 text-white stroke-[2.5]" />
@@ -301,13 +330,26 @@ export const TeamNotesView: React.FC = () => {
             </div>
 
             <form onSubmit={handleAddSubmit} className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+              {formError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
               <div>
                 <label className="block text-slate-800 font-bold mb-1">Title *</label>
                 <input
                   type="text"
                   required
                   value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
+                  onChange={(e) => {
+                    setNewTitle(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="e.g. Monthly Payroll Handover"
                   className="w-full p-2.5 rounded-xl border border-slate-200 text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none focus:border-[#174EA6]"
                 />
@@ -327,12 +369,15 @@ export const TeamNotesView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-slate-800 font-bold mb-1">Description</label>
+                <label className="block text-slate-800 font-bold mb-1">Description *</label>
                 <textarea
                   rows={3}
                   required
                   value={newDesc}
-                  onChange={(e) => setNewDesc(e.target.value)}
+                  onChange={(e) => {
+                    setNewDesc(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="Operational details..."
                   className="w-full p-2.5 rounded-xl border border-slate-200 text-slate-900 font-medium placeholder:text-slate-400 focus:outline-none focus:border-[#174EA6]"
                 />
@@ -352,16 +397,22 @@ export const TeamNotesView: React.FC = () => {
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-700 hover:bg-slate-50 font-bold cursor-pointer"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setFormError(null);
+                    setIsModalOpen(false);
+                  }}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-700 hover:bg-slate-50 font-bold cursor-pointer disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl transition shadow-xs cursor-pointer"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl transition shadow-xs cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
                 >
-                  Save Note
+                  {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isSubmitting ? 'Saving...' : 'Save Note'}</span>
                 </button>
               </div>
             </form>
@@ -369,8 +420,17 @@ export const TeamNotesView: React.FC = () => {
         </div>
       )}
       {toastMessage && (
-        <div role="status" className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 animate-fade-in">
-          <CheckCircle2 className="w-4 h-4 text-blue-100" />
+        <div
+          role={toastType === 'error' ? 'alert' : 'status'}
+          className={`fixed bottom-6 right-6 z-[60] text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 animate-fade-in ${
+            toastType === 'error' ? 'bg-rose-700' : 'bg-slate-900'
+          }`}
+        >
+          {toastType === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-rose-100 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-blue-100 shrink-0" />
+          )}
           <span>{toastMessage}</span>
         </div>
       )}

@@ -8,6 +8,7 @@ use App\Models\Entity;
 use App\Models\Timesheet;
 use App\Models\TimesheetActionLog;
 use App\Models\TimesheetItem;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -126,6 +127,22 @@ class TimesheetController extends Controller
     public function store(Request $request): JsonResponse
     {
         $user = $request->user();
+        if ($user && ! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $hadEmployee = RoleAuthorization::resolveEmployee($user) !== null;
+            $selfEmp = RoleAuthorization::resolveEmployee($user)
+                ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+            $reqEmpId = $request->input('employeeId');
+            if (
+                $selfEmp !== null
+                && (
+                    empty($reqEmpId)
+                    || (! Employee::query()->whereKey($reqEmpId)->exists() && ((string) $reqEmpId === (string) $user->id || ! $hadEmployee))
+                )
+            ) {
+                $request->merge(['employeeId' => $selfEmp->id]);
+            }
+        }
+
         $data = $request->validate([
             'employeeId' => ['required', 'exists:employees,id'],
             'periodStart' => ['required', 'date_format:Y-m-d'],

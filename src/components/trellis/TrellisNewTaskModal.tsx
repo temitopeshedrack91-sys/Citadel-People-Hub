@@ -31,6 +31,7 @@ export const TrellisNewTaskModal: React.FC = () => {
     currentUser,
     createTask,
     isApiMode,
+    canManageTasks,
   } = useTrellis();
 
   const [title, setTitle] = useState('');
@@ -164,16 +165,23 @@ export const TrellisNewTaskModal: React.FC = () => {
             <div>
               <label className="block text-slate-800 font-bold mb-1">Assignee *</label>
               <select
-                value={assigneeId}
+                value={isApiMode && !canManageTasks ? currentUser.id : assigneeId}
                 onChange={(e) => setAssigneeId(e.target.value)}
+                disabled={isApiMode && !canManageTasks}
                 data-testid="trellis-select-assignee"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 text-xs font-bold text-slate-900 bg-white cursor-pointer"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-900 text-xs font-bold text-slate-900 bg-white cursor-pointer disabled:bg-slate-50 disabled:text-slate-600 disabled:cursor-not-allowed"
               >
-                {teamMembers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.role})
+                {isApiMode && !canManageTasks ? (
+                  <option value={currentUser.id}>
+                    {currentUser.name} ({currentUser.role || 'Self'})
                   </option>
-                ))}
+                ) : (
+                  teamMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.role})
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 

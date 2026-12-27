@@ -10,6 +10,7 @@ use App\Models\Employee;
 use App\Models\Entity;
 use App\Models\ExpenseType;
 use App\Services\ClaimService;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -191,8 +192,16 @@ class ClaimController extends Controller
         $canonicalRole = RoleAuthorization::canonical($user->role);
         abort_if($canonicalRole === 'VIEWER', 403, 'View-only accounts cannot create claim requests.');
 
+        $isHr = RoleAuthorization::isGlobalHrOrAdmin($user);
+        if (! $isHr || ! $request->filled('employee_id')) {
+            $emp = $this->resolveUserEmployee($user)
+                ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+            abort_unless($emp !== null, 422, 'Your user account is not linked to an employee profile.');
+            $request->merge(['employee_id' => $emp->id]);
+        }
+
         $validated = $request->validate([
-            'employee_id' => ['sometimes', 'nullable', 'integer', 'exists:employees,id'],
+            'employee_id' => ['required', 'integer', 'exists:employees,id'],
             'claim_event_id' => ['required', 'integer', 'exists:claim_events,id'],
             'currency' => ['sometimes', 'string', 'max:10'],
             'description' => ['nullable', 'string', 'max:2000'],
@@ -205,13 +214,6 @@ class ClaimController extends Controller
             'expenses.*.note' => ['nullable', 'string', 'max:1000'],
             'expenses.*.receipt_url' => ['nullable', 'string', 'max:2000'],
         ]);
-
-        // Only HR/Admin may file claims on behalf of another employee; all other roles file strictly for themselves
-        if (empty($validated['employee_id']) || ! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $emp = $this->resolveUserEmployee($user);
-            abort_unless($emp !== null, 422, 'Your user account is not linked to an employee profile.');
-            $validated['employee_id'] = $emp->id;
-        }
 
         $claim = $this->claimService->createClaimRequest($validated, $user);
 
@@ -380,7 +382,8 @@ class ClaimController extends Controller
 
     private function resolveUserEmployee(\App\Models\User $user): ?Employee
     {
-        return RoleAuthorization::resolveEmployee($user);
+        return RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
     }
 
     private function authorizeClaimOwnershipOrHr(Request $request, ClaimRequest $claim): void

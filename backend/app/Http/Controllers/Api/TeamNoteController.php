@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\TeamNote;
+use App\Models\User;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -18,8 +20,18 @@ class TeamNoteController extends Controller
         $user = $request->user();
         $query = TeamNote::query();
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $query->where('entity_id', $user->entity_id ?? '')
-                ->where('department_id', $user->department_id ?? 0);
+            [$entityId, $departmentId] = $this->resolveScope($user);
+
+            $query->where(function ($q) use ($user, $entityId, $departmentId) {
+                $q->where('author_user_id', $user->id);
+
+                if ($entityId !== null && $entityId !== '' && $departmentId !== null) {
+                    $q->orWhere(function ($scope) use ($entityId, $departmentId) {
+                        $scope->where('entity_id', $entityId)
+                            ->where('department_id', $departmentId);
+                    });
+                }
+            });
         }
         $notes = $query
             ->orderByDesc('created_at')
@@ -41,15 +53,17 @@ class TeamNoteController extends Controller
         );
 
         $data = $request->validate([
-            'title' => ['required', 'string', 'min:2', 'max:180'],
+            'title' => ['required', 'string', 'min:1', 'max:180'],
             'category' => ['required', Rule::in(['Incoming', 'Ongoing', 'In Progress'])],
-            'description' => ['required', 'string', 'min:3', 'max:5000'],
+            'description' => ['required', 'string', 'min:1', 'max:5000'],
             'collaborators' => ['nullable', 'string', 'max:500'],
             'avatars' => ['nullable', 'array', 'max:6'],
             'avatars.*.initials' => ['required_with:avatars', 'string', 'max:4'],
             'avatars.*.bg' => ['required_with:avatars', 'string', 'max:40'],
-            'avatars.*.name' => ['required_with:avatars', 'string', 'max:120'],
+            'avatars.*.name' => ['required_with:avatars', 'string', 'max:180'],
         ]);
+
+        [$entityId, $departmentId] = $this->resolveScope($user);
 
         $note = TeamNote::create([
             'title' => trim($data['title']),
@@ -60,8 +74,8 @@ class TeamNoteController extends Controller
                 : "Created by {$user->name}",
             'author_user_id' => $user->id,
             'author_name' => $user->name,
-            'entity_id' => $user->entity_id ?? null,
-            'department_id' => $user->department_id ?? null,
+            'entity_id' => $entityId,
+            'department_id' => $departmentId,
             'avatars' => $data['avatars'] ?? [],
         ]);
 
@@ -107,6 +121,21 @@ class TeamNoteController extends Controller
         RealtimeEventService::publish('team_notes', 'DELETE', $id, ['id' => $id], (int) $user->id);
 
         return response()->json(['data' => ['deleted' => true, 'id' => (string) $id]]);
+    }
+
+    private function resolveScope(User $user): array
+    {
+        $employee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+
+        if ($employee !== null) {
+            $user->refresh();
+        }
+
+        $entityId = $user->entity_id ?: $employee?->entity_id;
+        $departmentId = $user->department_id ?: $employee?->department_id;
+
+        return [$entityId, $departmentId];
     }
 
     private function present(TeamNote $note): array

@@ -75,8 +75,10 @@ export interface BiometricImportBatchResult {
 
 export interface IEmployeeRepository {
   getAll(filter?: { entityId?: string; departmentId?: string; search?: string }): Promise<Employee[]>;
+  getDirectory?(filter?: { entityId?: string; departmentId?: string; search?: string }): Promise<Employee[]>;
   getById(id: string): Promise<Employee | null>;
   getHierarchy(id: string): Promise<EmployeeHierarchy | null>;
+  getDirectoryHierarchy?(id: string): Promise<EmployeeHierarchy | null>;
   create(employee: Omit<Employee, 'id'>): Promise<Employee>;
   update(id: string, updates: Partial<Employee>): Promise<Employee>;
   delete(id: string): Promise<boolean>;

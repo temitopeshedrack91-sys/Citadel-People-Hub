@@ -117,18 +117,25 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const loadEmployeeData = useCallback(async () => {
     setLoadError(null);
     try {
+      const fetchDir = (filter?: { departmentId?: string }) =>
+        employeeRepository.getDirectory
+          ? employeeRepository.getDirectory(filter)
+          : employeeRepository.getAll(filter);
+      const fetchHier = (id: string) =>
+        employeeRepository.getDirectoryHierarchy
+          ? employeeRepository.getDirectoryHierarchy(id)
+          : employeeRepository.getHierarchy(id);
+
       const [allLeaves, balData, empData, allEmpData, hierData, allExits, allReviews, allOnboarding, recentAttLogs] =
         await Promise.all([
           leaveRepository.getAll().catch(() => [] as LeaveRequest[]),
           leaveRepository.getBalances(actorEmployeeId || undefined).catch(() => [] as LeaveBalanceRecord[]),
-          employeeRepository
-            .getAll(
-              currentUser.departmentId ? { departmentId: currentUser.departmentId } : undefined
-            )
-            .catch(() => [] as Employee[]),
-          employeeRepository.getAll().catch(() => [] as Employee[]),
+          fetchDir(
+            currentUser.departmentId ? { departmentId: currentUser.departmentId } : undefined
+          ).catch(() => [] as Employee[]),
+          fetchDir().catch(() => [] as Employee[]),
           actorEmployeeId
-            ? employeeRepository.getHierarchy(actorEmployeeId).catch(() => null)
+            ? fetchHier(actorEmployeeId).catch(() => null)
             : Promise.resolve(null),
           offboardingRepository.getAll().catch(() => [] as ExitRequest[]),
           performanceRepository.getReviews().catch(() => [] as PerformanceReview[]),

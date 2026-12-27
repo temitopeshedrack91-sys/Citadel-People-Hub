@@ -19,6 +19,7 @@ use App\Models\PayrollImportBatch;
 use App\Models\PayrollImportRow;
 use App\Models\SalaryTemplate;
 use App\Services\PayrollService;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -565,17 +566,8 @@ class PayrollController extends Controller
 
     private function resolveUserEmployee(\App\Models\User $user): ?Employee
     {
-        if (! empty($user->staff_id)) {
-            $byStaff = Employee::query()->where('staff_id', $user->staff_id)->first();
-            if ($byStaff) {
-                return $byStaff;
-            }
-        }
-        if (! empty($user->email)) {
-            return Employee::query()->whereRaw('LOWER(email) = ?', [strtolower($user->email)])->first();
-        }
-
-        return null;
+        return RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
     }
 
     /**
@@ -647,7 +639,11 @@ class PayrollController extends Controller
 
         if (! $isHR) {
             abort_unless($selfEmployee !== null, 403, 'No employee record is linked to your account.');
-            if ($request->filled('employee_id') && (int) $request->input('employee_id') !== (int) $selfEmployee->id) {
+            $submittedEmpId = $request->input('employee_id');
+            $isStaleUserId = $submittedEmpId !== null
+                && (string) $submittedEmpId === (string) $user->id
+                && ! Employee::query()->whereKey($submittedEmpId)->exists();
+            if ($request->filled('employee_id') && ! $isStaleUserId && (int) $submittedEmpId !== (int) $selfEmployee->id) {
                 abort(403, 'You can only submit loan applications for your own employee record.');
             }
         }

@@ -10,6 +10,7 @@ use App\Models\LeavePolicy;
 use App\Models\LeaveRequest as LeaveRecord;
 use App\Repositories\EmployeeRepository;
 use App\Repositories\LeaveRepository;
+use App\Services\EmployeeProvisioningService;
 use App\Services\LeaveWorkflowService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
@@ -56,11 +57,13 @@ class LeaveController extends Controller
         $statusFilter = $filters['status'] ?? null;
         $search = $filters['search'] ?? null;
 
+        $selfEmp = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+        if ($selfEmp !== null) {
+            $user->refresh();
+        }
         $allowedEmployeeIds = RoleAuthorization::visibleLeaveEmployeeIds($user);
-        $viewerEmployeeId = $user->staff_id
-            ? $this->employees->findByStaffId($user->staff_id)?->id
-            : null;
-        $viewerId = $viewerEmployeeId ? (int) $viewerEmployeeId : null;
+        $viewerId = $selfEmp ? (int) $selfEmp->id : null;
         $rows = $this->leaves->listScopedRequests($allowedEmployeeIds, $limit + 1, $viewerId, $cursor, $statusFilter, $search);
         $hasMore = $rows->count() > $limit;
         $records = $hasMore ? $rows->slice(0, $limit)->values() : $rows;
@@ -113,20 +116,50 @@ class LeaveController extends Controller
             $resolvedEmp = $staffId
                 ? Employee::query()->where('staff_id', $staffId)->first()
                 : Employee::query()->whereRaw('LOWER(email) = ?', [strtolower((string) $request->user()->email)])->first();
+            if ($resolvedEmp === null && ! RoleAuthorization::isGlobalHrOrAdmin($request->user())) {
+                $resolvedEmp = EmployeeProvisioningService::ensureForEmployeeUserIfMissing($request->user());
+            }
             if ($resolvedEmp) {
                 $request->merge(['employeeId' => $resolvedEmp->id]);
             }
         } elseif (! is_numeric($empId)) {
             $resolvedEmp = Employee::query()->where('staff_id', (string) $empId)->first();
+            if ($resolvedEmp === null && ! RoleAuthorization::isGlobalHrOrAdmin($request->user())) {
+                $resolvedEmp = RoleAuthorization::resolveEmployee($request->user())
+                    ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($request->user());
+            }
             if ($resolvedEmp) {
                 $request->merge(['employeeId' => $resolvedEmp->id]);
             }
         } else {
             $resolvedEmp = Employee::query()->find($empId);
+            if (
+                $resolvedEmp === null
+                && ! RoleAuthorization::isGlobalHrOrAdmin($request->user())
+                && ((string) $empId === (string) $request->user()->id || RoleAuthorization::resolveEmployee($request->user()) === null)
+            ) {
+                $resolvedEmp = RoleAuthorization::resolveEmployee($request->user())
+                    ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($request->user());
+                if ($resolvedEmp !== null) {
+                    $request->merge(['employeeId' => $resolvedEmp->id]);
+                }
+            }
         }
 
-        if ($resolvedEmp && ! $request->filled('employeeStaffId')) {
-            $request->merge(['employeeStaffId' => $resolvedEmp->staff_id]);
+        if ($resolvedEmp) {
+            $resolvedEmp->loadMissing(['entity', 'department']);
+            if (! $request->filled('employeeStaffId')) {
+                $request->merge(['employeeStaffId' => $resolvedEmp->staff_id]);
+            }
+            if (! $request->filled('employeeName')) {
+                $request->merge(['employeeName' => $resolvedEmp->full_name]);
+            }
+            if (! $request->filled('entityName')) {
+                $request->merge(['entityName' => $resolvedEmp->entity?->name ?? 'Citadel']);
+            }
+            if (! $request->filled('departmentName')) {
+                $request->merge(['departmentName' => $resolvedEmp->department?->name ?? 'General Operations']);
+            }
         }
 
         if ($resolvedEmp && $request->filled('managerId') && (string) $request->input('managerId') === (string) $resolvedEmp->id) {
@@ -142,10 +175,10 @@ class LeaveController extends Controller
 
         $data = $request->validate([
             'employeeId' => ['required', 'exists:employees,id'],
-            'employeeStaffId' => ['sometimes', 'string', 'max:50'],
-            'employeeName' => ['sometimes', 'string', 'max:180'],
-            'entityName' => ['sometimes', 'string', 'max:180'],
-            'departmentName' => ['sometimes', 'string', 'max:180'],
+            'employeeStaffId' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'employeeName' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'entityName' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'departmentName' => ['sometimes', 'nullable', 'string', 'max:180'],
             'leaveType' => ['required', Rule::in($allowedTypes)],
             'startDate' => ['required', 'date_format:Y-m-d'],
             'endDate' => ['required', 'date_format:Y-m-d', 'after_or_equal:startDate'],
@@ -160,7 +193,10 @@ class LeaveController extends Controller
         if (! isset($data['totalDays'])) {
             $data['totalDays'] = (int) Carbon::parse($data['startDate'])->diffInDays(Carbon::parse($data['endDate'])) + 1;
         }
-        $data['employeeStaffId'] = $data['employeeStaffId'] ?? ($resolvedEmp?->staff_id ?? '');
+        $data['employeeStaffId'] = $data['employeeStaffId'] ?: ($resolvedEmp?->staff_id ?? '');
+        $data['employeeName'] = $data['employeeName'] ?: ($resolvedEmp?->full_name ?? $request->user()->name);
+        $data['entityName'] = $data['entityName'] ?: ($resolvedEmp?->entity?->name ?? 'Citadel');
+        $data['departmentName'] = $data['departmentName'] ?: ($resolvedEmp?->department?->name ?? 'General Operations');
 
         $record = $this->workflow->submit($request, $data);
 
@@ -497,10 +533,22 @@ class LeaveController extends Controller
         $user = $request->user();
         abort_unless(RoleAuthorization::canonical($user->role) !== 'VIEWER', 403, 'You are not authorized to access leave balances.');
 
+        $selfEmp = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+        if ($selfEmp !== null) {
+            $user->refresh();
+        }
+
         $query = EmployeeLeaveBalance::query()->with(['category', 'employee:id,staff_id,full_name']);
 
         if ($employeeId !== null) {
-            $employee = $this->employees->findById($employeeId) ?? abort(404, 'Employee not found.');
+            $employee = $this->employees->findById($employeeId);
+            if ($employee === null && $selfEmp !== null && ! RoleAuthorization::isGlobalHrOrAdmin($user) && (string) $employeeId === (string) $user->id) {
+                $employee = $selfEmp;
+            }
+            if ($employee === null) {
+                abort(404, 'Employee not found.');
+            }
             $this->ensureCanViewEmployeeLeave($request, $employee);
 
             return response()->json(['data' => $query->where('employee_id', $employee->id)->get()]);

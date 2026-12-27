@@ -17,7 +17,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { ListDetailLayout, ListItem } from '../common/ListDetailLayout';
 import { StatusPill } from '../common/StatusPill';
-import { filterEmployeesForUser, maskSensitiveEmployeeData } from '../../utils/rbac';
+import { maskSensitiveEmployeeData } from '../../utils/rbac';
 
 export const DirectoryView: React.FC = () => {
   const { currentUser, selectedEntityFilter } = useAuth();
@@ -85,24 +85,27 @@ export const DirectoryView: React.FC = () => {
   const fetchData = useCallback(async () => {
     try {
       setErrorMessage(null);
+      const directoryFilter = {
+        entityId: selectedEntityFilter === 'all' ? undefined : selectedEntityFilter,
+      };
       const [empList, entList, deptList] = await Promise.all([
-        employeeRepository.getAll({
-          entityId: selectedEntityFilter === 'all' ? undefined : selectedEntityFilter,
-        }),
+        employeeRepository.getDirectory
+          ? employeeRepository.getDirectory(directoryFilter)
+          : employeeRepository.getAll(directoryFilter),
         organizationRepository.getEntities(),
         organizationRepository.getDepartments(),
       ]);
-      const scopedEmps = filterEmployeesForUser(currentUser, empList).map((emp) =>
+      const publicDirectoryStaff = empList.map((emp) =>
         maskSensitiveEmployeeData(currentUser, emp)
       );
-      setEmployees(scopedEmps);
+      setEmployees(publicDirectoryStaff);
       setEntities(entList);
       setDepartments(deptList);
       setSelectedEmployeeId((prev) => {
-        if (prev && scopedEmps.some((e) => String(e.id) === String(prev))) {
+        if (prev && publicDirectoryStaff.some((e) => String(e.id) === String(prev))) {
           return prev;
         }
-        return scopedEmps.length > 0 ? String(scopedEmps[0].id) : null;
+        return publicDirectoryStaff.length > 0 ? String(publicDirectoryStaff[0].id) : null;
       });
     } catch (err: any) {
       setErrorMessage(err?.message || 'Unable to load directory records.');
@@ -114,13 +117,18 @@ export const DirectoryView: React.FC = () => {
   }, [fetchData]);
 
   const loadHierarchy = useCallback(async (employeeId: string | null) => {
-    if (!employeeId || !employeeRepository.getHierarchy) {
+    if (!employeeId) {
+      setHierarchy(null);
+      return;
+    }
+    const fetchHierarchy = employeeRepository.getDirectoryHierarchy ?? employeeRepository.getHierarchy;
+    if (!fetchHierarchy) {
       setHierarchy(null);
       return;
     }
     setHierarchyLoading(true);
     try {
-      const data = await employeeRepository.getHierarchy(String(employeeId));
+      const data = await fetchHierarchy.call(employeeRepository, String(employeeId));
       setHierarchy(data);
     } catch {
       setHierarchy(null);
@@ -149,14 +157,30 @@ export const DirectoryView: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  const matchesEntityTab = useCallback(
+    (emp: Employee, tabId: string): boolean => {
+      const empEnt = String(emp.entityId || '').trim().toLowerCase();
+      const tabLower = String(tabId || '').trim().toLowerCase();
+      if (empEnt && tabLower && (empEnt === tabLower || empEnt.includes(tabLower) || tabLower.includes(empEnt))) {
+        return true;
+      }
+      const entObj = entities.find((ent) => String(ent.id).toLowerCase() === tabLower);
+      if (!entObj) return false;
+      const empEntName = String(emp.entityName || '').trim().toLowerCase();
+      const entName = String(entObj.name || '').trim().toLowerCase();
+      const entCode = String(entObj.shortCode || '').trim().toLowerCase();
+      return Boolean(
+        (empEntName && entName && empEntName === entName) ||
+        (empEntName && entCode && empEntName.includes(entCode))
+      );
+    },
+    [entities]
+  );
+
   const filteredEmployees = useMemo(() => {
     return employees.filter((emp) => {
-      if (activeTab !== 'all') {
-        const empEnt = String(emp.entityId || '').toLowerCase();
-        const tabLower = activeTab.toLowerCase();
-        if (empEnt !== tabLower && !empEnt.includes(tabLower) && !tabLower.includes(empEnt)) {
-          return false;
-        }
+      if (activeTab !== 'all' && !matchesEntityTab(emp, activeTab)) {
+        return false;
       }
 
       if (search.trim()) {
@@ -170,16 +194,12 @@ export const DirectoryView: React.FC = () => {
       }
       return true;
     });
-  }, [employees, activeTab, search]);
+  }, [employees, activeTab, search, matchesEntityTab]);
 
   const filterTabs = useMemo(() => {
     const base = [{ id: 'all', label: 'All Staff', count: employees.length }];
     const entityTabs = entities.map((ent) => {
-      const entLower = String(ent.id).toLowerCase();
-      const count = employees.filter((e) => {
-        const ee = String(e.entityId || '').toLowerCase();
-        return ee === entLower || ee.includes(entLower) || entLower.includes(ee);
-      }).length;
+      const count = employees.filter((e) => matchesEntityTab(e, String(ent.id))).length;
       return {
         id: String(ent.id),
         label: ent.shortCode || ent.name,
@@ -187,7 +207,7 @@ export const DirectoryView: React.FC = () => {
       };
     });
     return [...base, ...entityTabs];
-  }, [employees, entities]);
+  }, [employees, entities, matchesEntityTab]);
 
   const resolveEntityCode = useCallback(
     (emp: Employee): string => {
@@ -211,7 +231,13 @@ export const DirectoryView: React.FC = () => {
     title: emp.fullName,
     subtitle: `${emp.jobTitle} · ${emp.departmentName || 'Unassigned'}`,
     timestamp: emp.staffId,
-    avatar: (
+    avatar: emp.profilePhoto ? (
+      <img
+        src={emp.profilePhoto}
+        alt={emp.fullName}
+        className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
+      />
+    ) : (
       <div className="w-9 h-9 rounded-full bg-[#174EA6] text-white font-semibold flex items-center justify-center text-xs shrink-0">
         {(emp.firstName?.[0] || emp.fullName?.[0] || 'C')}
         {(emp.lastName?.[0] || '')}
@@ -256,10 +282,18 @@ export const DirectoryView: React.FC = () => {
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100">
           <div className="flex items-center gap-4 min-w-0">
-            <div className="w-14 h-14 rounded-xl bg-[#174EA6] text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
-              {(emp.firstName?.[0] || emp.fullName?.[0] || 'C')}
-              {(emp.lastName?.[0] || '')}
-            </div>
+            {emp.profilePhoto ? (
+              <img
+                src={emp.profilePhoto}
+                alt={emp.fullName}
+                className="w-14 h-14 rounded-xl object-cover border border-slate-200 shrink-0"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-xl bg-[#174EA6] text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
+                {(emp.firstName?.[0] || emp.fullName?.[0] || 'C')}
+                {(emp.lastName?.[0] || '')}
+              </div>
+            )}
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-display text-lg font-bold text-slate-900 tracking-tight">{emp.fullName}</h3>

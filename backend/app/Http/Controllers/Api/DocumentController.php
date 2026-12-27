@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\Entity;
 use App\Models\HubDocument;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -36,6 +37,14 @@ class DocumentController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        if ($request->user()) {
+            $healed = EmployeeProvisioningService::ensureForEmployeeUserIfMissing($request->user());
+            if ($healed !== null) {
+                $request->user()->refresh();
+            }
+            $request->user()->loadMissing(['entity', 'department']);
+        }
+
         $documents = HubDocument::query()
             ->when($request->filled('category'), fn ($query) => $query->where('category', $request->category))
             ->when($request->filled('accessLevel'), fn ($query) => $query->where('access_level', $request->accessLevel))
@@ -421,7 +430,8 @@ class DocumentController extends Controller
             return $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id;
         }
 
-        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        $selfEmployee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
         if ($selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id) {
             return true;
         }
@@ -457,7 +467,8 @@ class DocumentController extends Controller
         }
 
         if (in_array($role, ['EMPLOYEE', 'MANAGER'], true)) {
-            $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            $selfEmployee = RoleAuthorization::resolveEmployee($user)
+                ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
 
             return $selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id;
         }

@@ -8,6 +8,7 @@ use App\Models\Employee;
 use App\Models\Holiday;
 use App\Models\HrmSetting;
 use App\Models\LeaveRequest;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -508,6 +509,41 @@ class AttendanceController extends Controller
      */
     public function clockIn(Request $request): JsonResponse
     {
+        $user = $request->user();
+        if ($user && ! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $hadEmployee = RoleAuthorization::resolveEmployee($user) !== null;
+            $selfEmp = RoleAuthorization::resolveEmployee($user)
+                ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+
+            if ($selfEmp !== null) {
+                $selfEmp->loadMissing(['entity', 'department']);
+                $reqEmpId = $request->input('employeeId');
+                $shouldAutoResolveId = empty($reqEmpId)
+                    || (! Employee::query()->whereKey($reqEmpId)->exists()
+                        && ((string) $reqEmpId === (string) $user->id || ! $hadEmployee));
+
+                $overrides = [];
+                if ($shouldAutoResolveId) {
+                    $overrides['employeeId'] = $selfEmp->id;
+                }
+                if (! $request->filled('employeeName')) {
+                    $overrides['employeeName'] = $selfEmp->full_name;
+                }
+                if (! $request->filled('staffId')) {
+                    $overrides['staffId'] = $selfEmp->staff_id;
+                }
+                if (! $request->filled('entity')) {
+                    $overrides['entity'] = $selfEmp->entity?->name ?? 'Citadel Global Community Church (CGCC)';
+                }
+                if (! $request->filled('department')) {
+                    $overrides['department'] = $selfEmp->department?->name ?? 'General Operations';
+                }
+                if ($overrides !== []) {
+                    $request->merge($overrides);
+                }
+            }
+        }
+
         $data = $request->validate([
             'employeeId' => ['required', 'exists:employees,id'],
             'employeeName' => ['required', 'string', 'max:180'],
@@ -617,7 +653,8 @@ class AttendanceController extends Controller
             return;
         }
 
-        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        $selfEmployee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
         if ($selfEmployee === null) {
             $query->whereRaw('1 = 0');
 
@@ -631,9 +668,13 @@ class AttendanceController extends Controller
     {
         $user = $request->user();
         $canManageWithinScope = RoleAuthorization::canManageEmployee($user, $employee);
+        $resolvedSelf = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
         $canClockForSelf = RoleAuthorization::canonical($user->role) !== 'VIEWER'
-            && $user->staff_id !== null
-            && $user->staff_id === $employee->staff_id;
+            && (
+                ($resolvedSelf !== null && (int) $resolvedSelf->id === (int) $employee->id)
+                || ($user->staff_id !== null && $user->staff_id === $employee->staff_id)
+            );
         abort_unless($canManageWithinScope || $canClockForSelf, 403, 'You are not authorized to record attendance for this employee.');
     }
 

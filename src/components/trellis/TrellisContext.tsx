@@ -66,6 +66,7 @@ interface TrellisContextType {
   clearApiError: () => void;
   canUndo: boolean;
   canManageTasks: boolean;
+  canCreateTasks: boolean;
   isEditMode: boolean;
   setIsEditMode: (val: boolean) => void;
   assignTask: (taskId: string, newAssigneeId: string) => void;
@@ -104,7 +105,9 @@ export const TrellisProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const isApiMode = import.meta.env.PROD || isLaravelApiConfigured();
   const authContext = useContext(AuthContext);
   const authenticatedUser = authContext?.isAuthenticated ? authContext.currentUser : null;
-  const canManageTasks = !isApiMode || ['ADMIN', 'HR_STAFF'].includes(normalizeRole(authContext?.currentRole) || '');
+  const canonicalRole = normalizeRole(authContext?.currentRole) || '';
+  const canManageTasks = !isApiMode || ['ADMIN', 'HR_STAFF'].includes(canonicalRole);
+  const canCreateTasks = !isApiMode || ['ADMIN', 'HR_STAFF', 'MANAGER', 'EMPLOYEE'].includes(canonicalRole);
   const [tasks, setTasks] = useState<TrellisTask[]>(isApiMode ? [] : initialTasks);
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>(isApiMode ? [] : initialTeamMembers);
   const [employeeRecords, setEmployeeRecords] = useState<Employee[]>([]);
@@ -185,7 +188,11 @@ export const TrellisProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setTeamMembers([]);
     setEmployeeRecords([]);
     setSelectedTaskId(null);
-    Promise.allSettled([listLaravelTasks(), employeeRepository.getAll()]).then(([taskResult, employeeResult]) => {
+    const fetchDirectoryOrAll = () =>
+      employeeRepository.getDirectory
+        ? employeeRepository.getDirectory()
+        : employeeRepository.getAll();
+    Promise.allSettled([listLaravelTasks(), fetchDirectoryOrAll()]).then(([taskResult, employeeResult]) => {
       if (!active) return;
       const errors: string[] = [];
       if (taskResult.status === 'fulfilled') setTasks(taskResult.value);
@@ -606,6 +613,7 @@ export const TrellisProvider: React.FC<{ children: React.ReactNode }> = ({ child
         clearApiError,
         canUndo,
         canManageTasks,
+        canCreateTasks,
         isEditMode,
         setIsEditMode,
         assignTask,

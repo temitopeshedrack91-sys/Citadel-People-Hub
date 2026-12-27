@@ -108,6 +108,29 @@ export class LaravelEmployeeRepository implements IEmployeeRepository {
       : [];
   }
 
+  async getDirectory(filter?: { entityId?: string; departmentId?: string; search?: string }): Promise<Employee[]> {
+    const params = new URLSearchParams();
+    if (filter?.entityId && filter.entityId.toLowerCase() !== 'all') params.set('entityId', filter.entityId);
+    if (filter?.departmentId && filter.departmentId.toLowerCase() !== 'all') params.set('departmentId', filter.departmentId);
+    if (filter?.search?.trim()) params.set('search', filter.search.trim());
+    try {
+      const rows = await requestLaravelData<Employee[]>(`/directory${params.size ? `?${params}` : ''}`);
+      return Array.isArray(rows)
+        ? rows.map((emp) => ({
+            ...emp,
+            id: String(emp.id),
+            departmentId: emp.departmentId ? String(emp.departmentId) : '',
+            managerId: emp.managerId ? String(emp.managerId) : undefined,
+          }))
+        : [];
+    } catch (error) {
+      if (error instanceof LaravelApiError && error.status === 404) {
+        return this.getAll(filter);
+      }
+      throw error;
+    }
+  }
+
   async getById(id: string): Promise<Employee | null> {
     try {
       const emp = await requestLaravelData<Employee>(`/employees/${encodeURIComponent(id)}`);
@@ -130,6 +153,17 @@ export class LaravelEmployeeRepository implements IEmployeeRepository {
       return await requestLaravelData(`/employees/${encodeURIComponent(id)}/hierarchy`);
     } catch (error) {
       if (error instanceof LaravelApiError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async getDirectoryHierarchy(id: string): Promise<EmployeeHierarchy | null> {
+    try {
+      return await requestLaravelData(`/directory/${encodeURIComponent(id)}/hierarchy`);
+    } catch (error) {
+      if (error instanceof LaravelApiError && error.status === 404) {
+        return this.getHierarchy(id);
+      }
       throw error;
     }
   }

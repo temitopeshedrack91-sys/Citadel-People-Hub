@@ -12,6 +12,7 @@ use App\Models\Task;
 use App\Repositories\EmployeeRepository;
 use App\Repositories\LeaveRepository;
 use App\Services\EmployeeHierarchyService;
+use App\Services\EmployeeProvisioningService;
 use App\Support\RoleAuthorization;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -35,10 +36,13 @@ class DashboardController extends Controller
     public function summary(Request $request): JsonResponse
     {
         $user = $request->user();
+        $selfEmployee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+        if ($selfEmployee !== null) {
+            $user->refresh();
+            $selfEmployee->loadMissing(['entity', 'department', 'supervisor']);
+        }
         $effectiveRole = RoleAuthorization::effectiveDashboardRole($user);
-        $selfEmployee = $user->staff_id
-            ? $this->employees->findByStaffId($user->staff_id, ['entity', 'department', 'supervisor'])
-            : null;
 
         $myBalances = $selfEmployee
             ? EmployeeLeaveBalance::query()

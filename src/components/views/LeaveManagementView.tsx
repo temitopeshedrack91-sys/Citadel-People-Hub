@@ -186,7 +186,9 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
       const [balRes, catRes, empRes] = await Promise.allSettled([
         leaveRepository.getBalances(currentActorId || undefined),
         leaveRepository.getCategories(),
-        employeeRepository.getAll(),
+        employeeRepository.getDirectory
+          ? employeeRepository.getDirectory()
+          : employeeRepository.getAll(),
       ]);
       if (!isMountedRef.current) return;
 

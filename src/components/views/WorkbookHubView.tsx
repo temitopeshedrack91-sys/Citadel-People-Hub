@@ -108,6 +108,12 @@ export const WorkbookHubView: React.FC = () => {
   const { currentUser } = useAuth();
   const actorWorkbookRole = mapAppRoleToWorkbookRole(currentUser.role);
   const isHrAdmin = actorWorkbookRole === 'SUPER_ADMIN_HR';
+  const canInitiateLifecycle =
+    isHrAdmin ||
+    actorWorkbookRole === 'BUSINESS_HEAD' ||
+    actorWorkbookRole === 'DEPARTMENT_HEAD' ||
+    Boolean(currentUser.isSupervisor);
+  const isRegularEmployee = !canInitiateLifecycle;
 
   const [activeTab, setActiveTab] = useState<HubTab>('approvals');
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -614,13 +620,18 @@ export const WorkbookHubView: React.FC = () => {
       <div className="border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1">
         <nav role="tablist" aria-label="Governance Hub Sections" className="flex items-center gap-1">
           {(
-            [
-              { id: 'approvals', label: 'Master Data & Lifecycle', count: pendingApprovalsCount },
-              { id: 'org', label: 'Org & Role Governance', count: WORKBOOK_DEPARTMENTS.length },
-              { id: 'recruitment', label: '10-Stage Hiring Gate' },
-              { id: 'migration', label: 'Migration & Reports' },
-              { id: 'readiness', label: 'V1 Readiness & Audit', count: openDecisionsCount },
-            ] as Array<{ id: HubTab; label: string; count?: number }>
+            (isRegularEmployee
+              ? [
+                  { id: 'approvals', label: 'My Bio-Data & Lifecycle', count: pendingApprovalsCount },
+                  { id: 'org', label: 'Org & Reporting Structure', count: WORKBOOK_DEPARTMENTS.length },
+                ]
+              : [
+                  { id: 'approvals', label: 'Master Data & Lifecycle', count: pendingApprovalsCount },
+                  { id: 'org', label: 'Org & Role Governance', count: WORKBOOK_DEPARTMENTS.length },
+                  { id: 'recruitment', label: '10-Stage Hiring Gate' },
+                  { id: 'migration', label: 'Migration & Reports' },
+                  { id: 'readiness', label: 'V1 Readiness & Audit', count: openDecisionsCount },
+                ]) as Array<{ id: HubTab; label: string; count?: number }>
           ).map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -723,13 +734,15 @@ export const WorkbookHubView: React.FC = () => {
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="HR / Super Admin Only (Locked for Staff — 13 Fields)">
-                      {hrOnlyFields.map((f) => (
-                        <option key={f.key} value={f.key}>
-                          {f.label} [HR Only]
-                        </option>
-                      ))}
-                    </optgroup>
+                    {!isRegularEmployee && (
+                      <optgroup label="HR / Super Admin Only (Locked for Staff — 13 Fields)">
+                        {hrOnlyFields.map((f) => (
+                          <option key={f.key} value={f.key}>
+                            {f.label} [HR Only]
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -899,18 +912,21 @@ export const WorkbookHubView: React.FC = () => {
             </div>
           </section>
 
-          {/* Right 5 Cols: Employee Lifecycle Engine */}
+          {/* Right 5 Cols: Employee Lifecycle Engine (HR/Supervisors) or Personal Employment Status (Employees) */}
           <section className="xl:col-span-5 bg-white rounded-xl border border-slate-200 overflow-hidden">
             <div className="p-5 border-b border-slate-100">
               <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <UserCheck className="w-4 h-4 text-[#174EA6]" />
-                <span>Employee Lifecycle Transitions</span>
+                <span>{canInitiateLifecycle ? 'Employee Lifecycle Transitions' : 'My Employment & Lifecycle Status'}</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                Process confirmations (unlocks full leave eligibility), promotions, entity/department transfers, and suspensions.
+                {canInitiateLifecycle
+                  ? 'Process confirmations (unlocks full leave eligibility), promotions, entity/department transfers, and suspensions.'
+                  : 'Your current employment placement, confirmation status, and HR-recorded lifecycle milestones.'}
               </p>
             </div>
 
+            {canInitiateLifecycle ? (
             <form onSubmit={handleExecuteLifecycle} className="p-5 space-y-4 text-xs">
               <div>
                 <label htmlFor="lc-emp" className="block font-semibold text-slate-700 mb-1.5">
@@ -993,6 +1009,31 @@ export const WorkbookHubView: React.FC = () => {
                     : 'Submit Lifecycle Request'}
               </button>
             </form>
+            ) : (
+              <div className="p-5 space-y-3 text-xs">
+                <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Staff ID</dt>
+                    <dd className="font-mono font-semibold text-slate-900 mt-0.5">{selfEmployee?.staffId || currentUser.staffId || 'Assigned'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Employment Status</dt>
+                    <dd className="font-semibold text-[#174EA6] mt-0.5">{selfEmployee?.status || 'Active'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Entity</dt>
+                    <dd className="font-medium text-slate-900 mt-0.5">{selfEmployee?.entityName || currentUser.entityName || 'Citadel'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Department</dt>
+                    <dd className="font-medium text-slate-900 mt-0.5">{selfEmployee?.departmentName || currentUser.departmentName || 'General'}</dd>
+                  </div>
+                </dl>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Confirmations, promotions, and entity transfers are initiated by your Line Manager or PCCM (HR) and appear below once recorded.
+                </p>
+              </div>
+            )}
 
             <div className="px-5 py-4 border-t border-slate-200 bg-slate-50/40 space-y-2.5">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">

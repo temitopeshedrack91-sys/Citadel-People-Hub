@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\Overtime;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -70,6 +71,21 @@ class OvertimeController extends Controller
         $input = $request->all();
         if (array_key_exists('employee_id', $input) && ! array_key_exists('employeeId', $input)) {
             $input['employeeId'] = $input['employee_id'];
+        }
+        if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
+            $hadEmployee = RoleAuthorization::resolveEmployee($user) !== null;
+            $selfEmp = RoleAuthorization::resolveEmployee($user)
+                ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+            $reqEmpId = $input['employeeId'] ?? null;
+            if (
+                $selfEmp !== null
+                && (
+                    empty($reqEmpId)
+                    || (! Employee::query()->whereKey($reqEmpId)->exists() && ((string) $reqEmpId === (string) $user->id || ! $hadEmployee))
+                )
+            ) {
+                $input['employeeId'] = $selfEmp->id;
+            }
         }
         $request->replace($input);
 

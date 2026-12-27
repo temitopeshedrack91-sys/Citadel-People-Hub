@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\EmployeeTraining;
 use App\Models\TrainingCourse;
 use App\Models\TrainingSession;
+use App\Services\EmployeeProvisioningService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
@@ -109,7 +110,9 @@ class TrainingController extends Controller
         abort_if($role === null || $role === 'VIEWER', 403, 'Unauthorized access to training sessions.');
 
         $isHrOrAdmin = RoleAuthorization::isGlobalHrOrAdmin($user);
-        $selfEmployee = ! $isHrOrAdmin ? RoleAuthorization::resolveEmployee($user) : null;
+        $selfEmployee = ! $isHrOrAdmin
+            ? (RoleAuthorization::resolveEmployee($user) ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user))
+            : null;
         $selfEmployeeId = $selfEmployee?->id;
 
         $query = TrainingSession::query()->with(['course', 'enrollments.employee:id,staff_id,full_name']);

@@ -38,6 +38,7 @@ export const TrellisHeader: React.FC = () => {
     switchUser,
     isApiMode,
     canManageTasks,
+    canCreateTasks,
     unreadNotificationCount,
     setIsInboxOpen,
     setIsNewTaskModalOpen,
@@ -171,7 +172,7 @@ export const TrellisHeader: React.FC = () => {
           </button>
 
           {/* + New task Button */}
-          {canManageTasks && <button
+          {(canManageTasks || canCreateTasks) && <button
             onClick={() => setIsNewTaskModalOpen(true)}
             data-testid="trellis-new-task-btn"
             className="px-3.5 py-2 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs transition active:scale-95 cursor-pointer min-h-[40px] sm:min-h-[36px]"

@@ -8,6 +8,7 @@ use App\Models\Kpi;
 use App\Models\PerformanceReview;
 use App\Models\ReviewRating;
 use App\Services\EmployeeHierarchyService;
+use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -153,7 +154,8 @@ class PerformanceController extends Controller
         ]);
 
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
-            $employee = RoleAuthorization::resolveEmployee($user);
+            $employee = RoleAuthorization::resolveEmployee($user)
+                ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
 
             if (RoleAuthorization::isSupervisor($user)) {
                 $teamIds = $employee
@@ -479,7 +481,8 @@ class PerformanceController extends Controller
     public function submitSelfReflection(Request $request, PerformanceReview $performanceReview): JsonResponse
     {
         $user = $request->user();
-        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        $selfEmployee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
         abort_unless(
             $selfEmployee !== null && (int) $selfEmployee->id === (int) $performanceReview->employee_id,
             403,
@@ -599,7 +602,8 @@ class PerformanceController extends Controller
             return;
         }
 
-        $employee = RoleAuthorization::resolveEmployee($user);
+        $employee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
         if ($employee && ($employee->id === $review->employee_id || $employee->id === $review->reviewer_id)) {
             return;
         }

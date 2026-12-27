@@ -259,6 +259,15 @@ export class MockEmployeeRepository implements IEmployeeRepository {
     return result;
   }
 
+  async getDirectory(filter?: { entityId?: string; departmentId?: string; search?: string }): Promise<Employee[]> {
+    const all = await this.getAll(filter);
+    return all.filter((e) => e.status !== 'Terminated');
+  }
+
+  async getDirectoryHierarchy(id: string): Promise<EmployeeHierarchy | null> {
+    return this.getHierarchy(id);
+  }
+
   async getById(id: string): Promise<Employee | null> {
     await sleep();
     employees = loadStorage('employees', employees);
