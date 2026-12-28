@@ -134,6 +134,7 @@ final class PayrollCalculator
                 StatutoryContributionRule::BASE_BHT => $effectiveBht,
                 StatutoryContributionRule::BASE_BASIC => $proratedBasic,
                 StatutoryContributionRule::BASE_GROSS => $totalGross,
+                StatutoryContributionRule::BASE_PERIOD_GROSS => $proratedGross,
                 default => Money::zero($currency),
             };
 

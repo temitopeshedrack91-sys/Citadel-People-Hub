@@ -88,6 +88,8 @@ export interface PayrollRun {
   title?: string;
   entity_id?: string | null;
   run_type?: 'regular' | 'adjustment';
+  calculation_mode?: 'citadel_template' | 'legacy';
+  days_in_month?: number | null;
   parent_run_id?: string | null;
   pay_frequency?: 'monthly' | 'weekly';
   payroll_year?: number;
@@ -175,6 +177,19 @@ export interface PayrollItem {
     termination_date?: string | null;
   };
   pay_frequency?: 'monthly' | 'weekly';
+  salary_assignment_id?: string | null;
+  basic_monthly?: number;
+  housing_monthly?: number;
+  transport_monthly?: number;
+  other_monthly_allowance?: number;
+  monthly_gross?: number;
+  days_in_month?: number;
+  days_worked?: number;
+  earning_per_day?: number;
+  month_gross?: number;
+  leave_allowance?: number;
+  leave_request_id?: string | null;
+  total_gross_with_leave?: number;
   basic_salary: number;
   allowance_total: number;
   gross_salary?: number;
@@ -185,9 +200,14 @@ export interface PayrollItem {
   work_duration_hours?: number;
   leave_days?: number;
   loan_deduction?: number;
+  development_levy_deduction?: number;
   other_deduction?: number;
   provident_fund_deduction?: number;
+  voluntary_pension_deduction?: number;
+  paye_etr?: number | null;
   employer_pf_contribution?: number;
+  nsitf_contribution?: number;
+  nhf_deduction?: number;
   tax_deduction?: number;
   total_deduction: number;
   deduction_total?: number;
@@ -197,6 +217,12 @@ export interface PayrollItem {
   provident_fund_amount?: number;
   loan_repayment_amount?: number;
   attendance_penalty?: number;
+  calculation_status?: 'calculated' | 'incomplete' | 'invalid' | string;
+  has_qualifying_leave?: boolean;
+  qualifying_leave_id?: string | null;
+  qualifying_leave_type?: string | null;
+  qualifying_leave_dates?: string | null;
+  snapshot_payload?: Record<string, any> | null;
   payment_status: 'unpaid' | 'paid' | 'pending';
   payment_method?: string;
   payment_reference?: string | null;
@@ -602,3 +628,23 @@ export type PayrollFieldKey =
   | 'staff_id' | 'employee_id' | 'email' | 'full_name'
   | 'basic_salary' | 'house_rent' | 'medical_allowance' | 'conveyance_allowance' | 'other_allowance' | 'leave_allowance' | 'bonus' | 'overtime'
   | 'tax_deduction' | 'provident_fund_deduction' | 'loan_deduction' | 'other_deduction' | 'attendance_penalty';
+
+export interface PayrollEmployeeOverrideInput {
+  employee_id: string | number;
+  days_in_month?: number;
+  days_worked?: number;
+  leave_allowance?: number;
+  paye_etr?: number | null;
+  voluntary_pension_deduction?: number;
+  development_levy_deduction?: number;
+}
+
+export interface UpdatePayrollRunItemPayload {
+  days_in_month?: number;
+  days_worked?: number;
+  leave_allowance?: number;
+  paye_etr?: number | null;
+  voluntary_pension_deduction?: number;
+  development_levy_deduction?: number;
+  loan_deduction?: number;
+}

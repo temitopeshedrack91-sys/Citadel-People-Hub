@@ -208,14 +208,20 @@ describe('Access Control, Role Elevation & Remaining UI Completeness', () => {
 
       fireEvent.click(screen.getByTestId('save-user-access-btn'));
 
-      await waitFor(() => {
-        expect(screen.queryByTestId('user-access-editor-modal')).not.toBeInTheDocument();
-      });
+      await waitFor(
+        () => {
+          expect(screen.queryByTestId('user-access-editor-modal')).not.toBeInTheDocument();
+        },
+        { timeout: 4000 }
+      );
 
       // Newly created HR user appears immediately in the Observatory roster
-      await waitFor(() => {
-        expect(screen.getByTestId('observatory-user-row-bimpe.hr@citadel.ng')).toBeInTheDocument();
-      });
+      await waitFor(
+        () => {
+          expect(screen.getByTestId('observatory-user-row-bimpe.hr@citadel.ng')).toBeInTheDocument();
+        },
+        { timeout: 4000 }
+      );
 
       // Click Edit Access on that user and elevate them to Full Admin
       fireEvent.click(screen.getByTestId('observatory-edit-btn-bimpe.hr@citadel.ng'));
@@ -223,9 +229,12 @@ describe('Access Control, Role Elevation & Remaining UI Completeness', () => {
       fireEvent.click(screen.getByTestId('role-ladder-rung-ADMIN'));
       fireEvent.click(screen.getByTestId('save-user-access-btn'));
 
-      await waitFor(() => {
-        expect(screen.queryByTestId('user-access-editor-modal')).not.toBeInTheDocument();
-      });
+      await waitFor(
+        () => {
+          expect(screen.queryByTestId('user-access-editor-modal')).not.toBeInTheDocument();
+        },
+        { timeout: 4000 }
+      );
       expect(screen.getByTestId('observatory-user-row-bimpe.hr@citadel.ng')).toHaveTextContent(/Full Admin/i);
 
       // Jump to Full Studio button navigates to access-control

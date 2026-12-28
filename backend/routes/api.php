@@ -147,6 +147,9 @@ Route::prefix('v1')->group(function () {
             Route::get('/runs/{run}', [PayrollController::class, 'showRun']);
             Route::patch('/runs/{run}', [PayrollController::class, 'updateRun'])->middleware('throttle:mutations');
             Route::delete('/runs/{run}', [PayrollController::class, 'destroyRun'])->middleware('throttle:mutations');
+            Route::post('/runs/{run}/items', [PayrollController::class, 'addRunItem'])->middleware('throttle:mutations');
+            Route::patch('/runs/{run}/items/{item}', [PayrollController::class, 'updateRunItem'])->middleware('throttle:mutations');
+            Route::delete('/runs/{run}/items/{item}', [PayrollController::class, 'removeRunItem'])->middleware('throttle:mutations');
             Route::post('/runs/{run}/submit', [PayrollController::class, 'submitRun'])->middleware('throttle:mutations');
             Route::post('/runs/{run}/approve', [PayrollController::class, 'approveRun'])->middleware('throttle:mutations');
             Route::post('/runs/{run}/reject', [PayrollController::class, 'rejectRun'])->middleware('throttle:mutations');

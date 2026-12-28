@@ -59,6 +59,7 @@ import {
   lookupStaffBankDetails,
 } from '../../services/payrollStorage';
 import { isLaravelApiConfigured } from '../../services/laravelClient';
+import { CitadelPayrollScheduleModal } from '../payroll/CitadelPayrollScheduleModal';
 import {
   payrollRepository,
   employeeRepository,
@@ -209,8 +210,11 @@ export const PayrollView: React.FC = () => {
     period_start: `${new Date().getFullYear()}-11-01`,
     period_end: `${new Date().getFullYear()}-11-30`,
     pay_date: `${new Date().getFullYear()}-11-28`,
+    days_in_month: 30,
     notes: 'Standard monthly executive, academic, and administrative payroll cycle.',
   });
+  const [wizardExcludedIds, setWizardExcludedIds] = useState<string[]>([]);
+  const [wizardCustomDaysWorked, setWizardCustomDaysWorked] = useState<Record<string, number>>({});
 
   // Structure Form State
   const [structureForm, setStructureForm] = useState<{
@@ -464,16 +468,28 @@ export const PayrollView: React.FC = () => {
     };
   }, [runs, templates, assignments, loans, providentFunds, employees.length]);
 
+  const wizardEligibleEmployees = useMemo(() => {
+    const activeAssignedIds = new Set(
+      assignments.filter((a) => a.is_active !== false).map((a) => String(a.employee_id))
+    );
+    return employees.filter((e) => activeAssignedIds.has(String(e.id)));
+  }, [employees, assignments]);
+
+  const wizardSelectedEmployees = useMemo(() => {
+    const excluded = new Set(wizardExcludedIds.map(String));
+    return wizardEligibleEmployees.filter((e) => !excluded.has(String(e.id)));
+  }, [wizardEligibleEmployees, wizardExcludedIds]);
+
   const wizardSummary = useMemo(
     () =>
       calculatePayrollDraftSummary({
-        employees,
+        employees: wizardSelectedEmployees.length > 0 || wizardExcludedIds.length > 0 ? wizardSelectedEmployees : employees,
         assignments,
         templates,
         loans,
         deductions,
       }),
-    [employees, assignments, templates, loans, deductions]
+    [employees, wizardSelectedEmployees, wizardExcludedIds.length, assignments, templates, loans, deductions]
   );
 
   // Stepper Items for Pay Run Modal
@@ -487,14 +503,37 @@ export const PayrollView: React.FC = () => {
   // Handle Pay Run Draft Generation
   const handleGeneratePayRun = async () => {
     try {
+      const daysInMonth = Math.max(1, Math.min(31, Number(wizardData.days_in_month) || 30));
+      const hasCustomSelection = wizardExcludedIds.length > 0 && wizardEligibleEmployees.length > 0;
+      const selectedEmployeeIds = hasCustomSelection
+        ? wizardSelectedEmployees.map((e) => e.id)
+        : undefined;
+
+      const employeeOverrides = Object.entries(wizardCustomDaysWorked)
+        .filter(([empId, dw]) => {
+          if (selectedEmployeeIds && !selectedEmployeeIds.map(String).includes(String(empId))) {
+            return false;
+          }
+          return Number.isFinite(dw) && dw >= 0 && dw <= daysInMonth && dw !== daysInMonth;
+        })
+        .map(([empId, dw]) => ({
+          employee_id: empId,
+          days_in_month: daysInMonth,
+          days_worked: Math.round(dw),
+        }));
+
       const created = await payrollRepository.generatePayrollRun({
         title: wizardData.title,
         period_label: wizardData.title,
         pay_frequency: 'monthly',
+        calculation_mode: 'citadel_template',
+        days_in_month: daysInMonth,
         period_start: wizardData.period_start,
         period_end: wizardData.period_end,
         pay_date: wizardData.pay_date,
         notes: wizardData.notes,
+        ...(selectedEmployeeIds && selectedEmployeeIds.length > 0 ? { employee_ids: selectedEmployeeIds } : {}),
+        ...(employeeOverrides.length > 0 ? { employee_overrides: employeeOverrides } : {}),
       });
 
       await auditRepository.logAction({
@@ -510,6 +549,8 @@ export const PayrollView: React.FC = () => {
 
       setIsPayRunModalOpen(false);
       setWizardStep(1);
+      setWizardExcludedIds([]);
+      setWizardCustomDaysWorked({});
       showNotification(`Pay run ${created.run_number} draft successfully created!`);
       loadData();
     } catch (err: any) {
@@ -568,13 +609,16 @@ export const PayrollView: React.FC = () => {
   };
 
   // Handle Pay Run Return to Draft (Pending Approval -> Draft)
-  const handleRejectRun = async (runId: string) => {
+  const handleRejectRun = async (runId: string, customReason?: string) => {
     if (!('rejectPayrollRun' in payrollRepository) || typeof payrollRepository.rejectPayrollRun !== 'function') {
       showError('Pay run rejection is unavailable in this adapter.');
       return;
     }
     try {
-      const returned = await payrollRepository.rejectPayrollRun(runId, 'Returned for payroll verification before approval');
+      const returned = await payrollRepository.rejectPayrollRun(
+        runId,
+        customReason || 'Returned for payroll verification before approval'
+      );
       await auditRepository.logAction({
         userId: currentUser?.id || 'sys-admin',
         userName: currentUser?.name || 'Administrator',
@@ -585,6 +629,9 @@ export const PayrollView: React.FC = () => {
         recordAffectedTitle: `Returned pay run ${returned.run_number || returned.id} to draft`,
         severity: 'Warning',
       });
+      if (selectedRun?.id === runId) {
+        setSelectedRun((prev) => (prev ? { ...prev, ...returned } : prev));
+      }
       showNotification(`Pay run ${returned.run_number || returned.id} returned to draft.`);
       loadData();
     } catch (err: any) {
@@ -817,19 +864,82 @@ export const PayrollView: React.FC = () => {
     }
   };
 
-  // Open Run Breakdown Modal (itemized overtime, attendance, leave & net pay)
+  // Open Run Breakdown Modal (Citadel 18-Column Editable Payroll Schedule)
   const handleOpenRunBreakdown = async (run: PayrollRun) => {
     setSelectedRun(run);
     setLoadingRunPayslips(true);
     try {
-      const items = await payrollRepository.getPayslips({ payroll_run_id: run.id });
-      setRunPayslips(Array.isArray(items) ? items : []);
+      const [detailedRun, fallbackItems] = await Promise.all([
+        typeof payrollRepository.getPayrollRun === 'function'
+          ? payrollRepository.getPayrollRun(run.id).catch(() => null)
+          : Promise.resolve(null),
+        payrollRepository.getPayslips({ payroll_run_id: run.id }).catch(() => []),
+      ]);
+      if (detailedRun) {
+        setSelectedRun(detailedRun);
+      }
+      const items =
+        Array.isArray(detailedRun?.items) && detailedRun.items.length > 0
+          ? detailedRun.items
+          : Array.isArray(fallbackItems)
+            ? fallbackItems
+            : [];
+      setRunPayslips(items);
     } catch (err: any) {
       showError(`Failed to load run items: ${err?.message || 'Unknown error'}`);
       setRunPayslips([]);
     } finally {
       setLoadingRunPayslips(false);
     }
+  };
+
+  // Persist HR-edited Citadel Schedule row (days worked, leave allowance, ETR, voluntary pension, dev levy)
+  const handleSaveScheduleItem = async (
+    runId: string,
+    itemId: string,
+    payload: import('../../types/payroll').UpdatePayrollRunItemPayload
+  ) => {
+    if (!payrollRepository.updatePayrollRunItem) {
+      throw new Error('Payroll schedule item editing is unavailable in this adapter.');
+    }
+    const res = await payrollRepository.updatePayrollRunItem(runId, itemId, payload);
+    setRunPayslips((prev) => prev.map((it) => (it.id === itemId ? { ...it, ...res.item } : it)));
+    if (res.run) {
+      setSelectedRun((prev) => (prev && prev.id === runId ? { ...prev, ...res.run } : prev));
+      setRuns((prev) => prev.map((r) => (r.id === runId ? { ...r, ...res.run } : r)));
+    }
+    return res;
+  };
+
+  // Add an eligible employee into a draft payroll run
+  const handleAddScheduleEmployee = async (
+    runId: string,
+    payload: { employee_id: string; days_worked?: number; days_in_month?: number }
+  ) => {
+    if (!payrollRepository.addPayrollRunItem) {
+      throw new Error('Adding employees to a draft run is unavailable in this adapter.');
+    }
+    const res = await payrollRepository.addPayrollRunItem(runId, payload);
+    setRunPayslips((prev) => [...prev, res.item]);
+    if (res.run) {
+      setSelectedRun((prev) => (prev && prev.id === runId ? { ...prev, ...res.run } : prev));
+      setRuns((prev) => prev.map((r) => (r.id === runId ? { ...r, ...res.run } : r)));
+    }
+    return res;
+  };
+
+  // Remove an employee from a draft payroll run
+  const handleRemoveScheduleItem = async (runId: string, itemId: string) => {
+    if (!payrollRepository.removePayrollRunItem) {
+      throw new Error('Removing employees from a draft run is unavailable in this adapter.');
+    }
+    const res = await payrollRepository.removePayrollRunItem(runId, itemId);
+    setRunPayslips((prev) => prev.filter((it) => it.id !== itemId));
+    if (res.run) {
+      setSelectedRun((prev) => (prev && prev.id === runId ? { ...prev, ...res.run } : prev));
+      setRuns((prev) => prev.map((r) => (r.id === runId ? { ...r, ...res.run } : r)));
+    }
+    return res;
   };
 
   // Mark individual payroll item paid
@@ -859,8 +969,11 @@ export const PayrollView: React.FC = () => {
       period_start: `${y}-${String(m).padStart(2, '0')}-01`,
       period_end: `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
       pay_date: `${y}-${String(m).padStart(2, '0')}-${String(Math.min(28, lastDay)).padStart(2, '0')}`,
+      days_in_month: lastDay,
       notes: 'Standard monthly payroll cycle including approved overtime & attendance accruals.',
     });
+    setWizardExcludedIds([]);
+    setWizardCustomDaysWorked({});
     setWizardStep(1);
     setIsPayRunModalOpen(true);
   };
@@ -3340,6 +3453,53 @@ export const PayrollView: React.FC = () => {
             {/* Step 1: Select Period & Parameters */}
             {wizardStep === 1 && (
               <div className="space-y-4 animate-fade-in text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Payroll Month &amp; Year</label>
+                    <input
+                      type="month"
+                      aria-label="Payroll Month and Year"
+                      value={wizardData.period_start.slice(0, 7)}
+                      onChange={(e) => {
+                        const [yStr, mStr] = e.target.value.split('-');
+                        const y = Number(yStr);
+                        const m = Number(mStr);
+                        if (!y || !m) return;
+                        const lastDay = new Date(y, m, 0).getDate();
+                        const label = new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+                        setWizardData({
+                          ...wizardData,
+                          title: `${label} Monthly Payroll Run`,
+                          period_start: `${y}-${String(m).padStart(2, '0')}-01`,
+                          period_end: `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+                          pay_date: `${y}-${String(m).padStart(2, '0')}-${String(Math.min(28, lastDay)).padStart(2, '0')}`,
+                          days_in_month: lastDay,
+                        });
+                      }}
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-[#174EA6]/25"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Number of Days in the Month
+                    </label>
+                    <input
+                      type="number"
+                      aria-label="Number of Days in the Month"
+                      min={1}
+                      max={31}
+                      value={wizardData.days_in_month}
+                      onChange={(e) =>
+                        setWizardData({
+                          ...wizardData,
+                          days_in_month: Math.max(1, Math.min(31, Number(e.target.value) || 30)),
+                        })
+                      }
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white font-mono"
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Pay Run Cycle Title</label>
                   <input
@@ -3356,7 +3516,16 @@ export const PayrollView: React.FC = () => {
                     <input
                       type="date"
                       value={wizardData.period_start}
-                      onChange={(e) => setWizardData({ ...wizardData, period_start: e.target.value })}
+                      onChange={(e) => {
+                        const nextStart = e.target.value;
+                        const s = Date.parse(nextStart);
+                        const end = Date.parse(wizardData.period_end);
+                        const span =
+                          Number.isFinite(s) && Number.isFinite(end) && end >= s
+                            ? Math.max(1, Math.min(31, Math.round((end - s) / 86400000) + 1))
+                            : wizardData.days_in_month;
+                        setWizardData({ ...wizardData, period_start: nextStart, days_in_month: span });
+                      }}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
                     />
                   </div>
@@ -3365,7 +3534,16 @@ export const PayrollView: React.FC = () => {
                     <input
                       type="date"
                       value={wizardData.period_end}
-                      onChange={(e) => setWizardData({ ...wizardData, period_end: e.target.value })}
+                      onChange={(e) => {
+                        const nextEnd = e.target.value;
+                        const s = Date.parse(wizardData.period_start);
+                        const end = Date.parse(nextEnd);
+                        const span =
+                          Number.isFinite(s) && Number.isFinite(end) && end >= s
+                            ? Math.max(1, Math.min(31, Math.round((end - s) / 86400000) + 1))
+                            : wizardData.days_in_month;
+                        setWizardData({ ...wizardData, period_end: nextEnd, days_in_month: span });
+                      }}
                       className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
                     />
                   </div>
@@ -3389,8 +3567,8 @@ export const PayrollView: React.FC = () => {
                 <div className="p-4 bg-emerald-50/70 border border-emerald-200/80 rounded-xl text-emerald-900">
                   <div className="font-bold">Active Staff Eligibility Check</div>
                   <p className="mt-1 text-slate-600 leading-relaxed">
-                    All active employees assigned to compensation structures will be computed.
-                    Unassigned staff are flagged for review.
+                    All active employees assigned to compensation structures are selected by default.
+                    Uncheck staff to exclude them, run an individual employee, or set custom days worked before generating.
                   </p>
                 </div>
 
@@ -3417,6 +3595,81 @@ export const PayrollView: React.FC = () => {
                     </span>
                   </div>
                 </div>
+
+                {wizardEligibleEmployees.length > 0 && (
+                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                      <span className="font-bold text-slate-700">
+                        Included Employees ({wizardSelectedEmployees.length} of {wizardEligibleEmployees.length})
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setWizardExcludedIds([])}
+                          className="text-[11px] font-semibold text-[#174EA6] hover:underline cursor-pointer"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-slate-300">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setWizardExcludedIds(wizardEligibleEmployees.slice(1).map((e) => e.id))}
+                          className="text-[11px] font-semibold text-slate-600 hover:underline cursor-pointer"
+                        >
+                          Single Staff Mode
+                        </button>
+                      </div>
+                    </div>
+                    <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
+                      {wizardEligibleEmployees.map((emp) => {
+                        const isIncluded = !wizardExcludedIds.includes(emp.id);
+                        const daysVal = wizardCustomDaysWorked[emp.id] ?? wizardData.days_in_month;
+                        return (
+                          <div key={emp.id} className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-50">
+                            <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isIncluded}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setWizardExcludedIds((prev) => prev.filter((id) => id !== emp.id));
+                                  } else {
+                                    setWizardExcludedIds((prev) => [...prev, emp.id]);
+                                  }
+                                }}
+                                className="rounded border-slate-300 text-[#174EA6]"
+                              />
+                              <span className="font-semibold text-slate-800 truncate">
+                                {emp.lastName}, {emp.firstName}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-400">{emp.staffId}</span>
+                            </label>
+                            {isIncluded && (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="text-[10px] text-slate-500">Days worked:</span>
+                                <input
+                                  type="number"
+                                  aria-label={`Initial days worked for ${emp.lastName}, ${emp.firstName}`}
+                                  min={0}
+                                  max={wizardData.days_in_month}
+                                  value={daysVal}
+                                  onChange={(e) =>
+                                    setWizardCustomDaysWorked((prev) => ({
+                                      ...prev,
+                                      [emp.id]: Math.max(0, Math.min(wizardData.days_in_month, Number(e.target.value) || 0)),
+                                    }))
+                                  }
+                                  className="w-14 px-1.5 py-0.5 bg-blue-50/70 border border-blue-200 rounded text-right font-mono text-[11px] text-slate-900"
+                                />
+                                <span className="text-[10px] text-slate-400">/ {wizardData.days_in_month}</span>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -3531,37 +3784,59 @@ export const PayrollView: React.FC = () => {
                   {structureFormError}
                 </div>
               )}
-              {/* Quick Load CGCC Standard Preset */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-3">
+              {/* Quick Load Citadel / CGCC Standard Presets */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#174EA6] shrink-0" />
                   <span className="text-[11px] font-medium text-slate-700">
-                    Load CGCC standard 40/25/15/10/10 structure.
+                    Quick-load approved Citadel 40/30/30 or CGCC 40/25/15/10/10 split.
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStructureForm({
-                      name: 'CGCC Standard Structure (40/25/15/10/10)',
-                      basic_salary: 300000,
-                      description: 'CGCC standard breakdown: Basic (40%), Housing (25%), Transport (15%), Utility/Medical (10%), Other/Meal (10%), Statutory PAYE, Pension (8% EE / 10% ER).',
-                      allowances: [
-                        { name: 'Housing Allowance (25%)', amount: 187500 },
-                        { name: 'Transport Allowance (15%)', amount: 112500 },
-                        { name: 'Utility & Medical Allowance (10%)', amount: 75000 },
-                        { name: 'Other / Meal Allowance (10%)', amount: 75000 },
-                      ],
-                      deductions: [
-                        { name: 'Statutory PAYE Tax (10%)', amount: 10, is_percentage: true },
-                        { name: 'Employee Pension Contribution (8%)', amount: 8, is_percentage: true },
-                      ],
-                    });
-                  }}
-                  className="px-2.5 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-lg text-[10px] shrink-0 cursor-pointer shadow-xs transition"
-                >
-                  Load CGCC Preset
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStructureForm({
+                        name: 'Citadel Standard Structure (40/30/30)',
+                        basic_salary: 120000,
+                        description: 'Approved Citadel Payroll Template split: Basic (40%), Housing (30%), Transport (30%), Employee Pension (8% BHT), Employer Pension (10% BHT), NSITF (1% Month Gross).',
+                        allowances: [
+                          { name: 'Housing Allowance (30%)', amount: 90000 },
+                          { name: 'Transport Allowance (30%)', amount: 90000 },
+                        ],
+                        deductions: [
+                          { name: 'Employee Pension Contribution (8%)', amount: 8, is_percentage: true },
+                        ],
+                      });
+                    }}
+                    className="px-2.5 py-1.5 bg-[#0B1F3A] hover:bg-slate-800 text-white font-bold rounded-lg text-[10px] shrink-0 cursor-pointer shadow-xs transition"
+                  >
+                    Citadel 40/30/30 Preset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStructureForm({
+                        name: 'CGCC Standard Structure (40/25/15/10/10)',
+                        basic_salary: 300000,
+                        description: 'CGCC standard breakdown: Basic (40%), Housing (25%), Transport (15%), Utility/Medical (10%), Other/Meal (10%), Statutory PAYE, Pension (8% EE / 10% ER).',
+                        allowances: [
+                          { name: 'Housing Allowance (25%)', amount: 187500 },
+                          { name: 'Transport Allowance (15%)', amount: 112500 },
+                          { name: 'Utility & Medical Allowance (10%)', amount: 75000 },
+                          { name: 'Other / Meal Allowance (10%)', amount: 75000 },
+                        ],
+                        deductions: [
+                          { name: 'Statutory PAYE Tax (10%)', amount: 10, is_percentage: true },
+                          { name: 'Employee Pension Contribution (8%)', amount: 8, is_percentage: true },
+                        ],
+                      });
+                    }}
+                    className="px-2.5 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-lg text-[10px] shrink-0 cursor-pointer shadow-xs transition"
+                  >
+                    Load CGCC Preset
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -3857,159 +4132,59 @@ export const PayrollView: React.FC = () => {
       )}
 
       {/* =========================================================================
-          MODAL: PAY RUN ITEMIZED BREAKDOWN (OVERTIME, ATTENDANCE & NET PAYSLIPS)
+          MODAL: APPROVED 18-COLUMN CITADEL PAYROLL SCHEDULE + EMPLOYER BENEFITS
          ========================================================================= */}
       {selectedRun && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
-          <div className="bg-white rounded-2xl max-w-5xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] flex flex-col">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0 gap-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Pay Run Breakdown — {selectedRun.run_number}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {selectedRun.title || selectedRun.period_label} ({selectedRun.period_start} → {selectedRun.period_end})
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleExportBankDisbursementCsv(selectedRun, runPayslips)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white rounded-lg text-xs font-semibold cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export Bank CSV</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Close pay run breakdown"
-                  onClick={() => setSelectedRun(null)}
-                  className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="overflow-y-auto flex-1 border border-slate-200 rounded-xl">
-              {loadingRunPayslips ? (
-                <div className="py-12 text-center text-xs text-slate-500">
-                  Loading itemized payroll breakdown...
-                </div>
-              ) : runPayslips.length === 0 ? (
-                <div className="py-12 text-center text-xs text-slate-500">
-                  No itemized payroll records found for this pay run.
-                </div>
-              ) : (
-                <table className="w-full text-left text-xs text-slate-600">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-400 uppercase tracking-wider sticky top-0">
-                    <tr>
-                      <th className="py-3 px-3.5">Employee</th>
-                      <th className="py-3 px-3.5 text-right">Basic</th>
-                      <th className="py-3 px-3.5 text-right">Allowances</th>
-                      <th className="py-3 px-3.5 text-right">Overtime</th>
-                      <th className="py-3 px-3.5 text-right">Attendance / Leave</th>
-                      <th className="py-3 px-3.5 text-right">Gross</th>
-                      <th className="py-3 px-3.5 text-right">Deductions</th>
-                      <th className="py-3 px-3.5 text-right">Net Payout</th>
-                      <th className="py-3 px-3.5 text-center">Payment</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {runPayslips.map((item) => (
-                      <tr key={item.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-3.5">
-                          <div className="font-bold text-slate-900">
-                            {item.employee?.full_name ||
-                              item.employee?.name ||
-                              `${item.employee?.first_name || ''} ${item.employee?.last_name || ''}`.trim() ||
-                              item.employee_id}
-                          </div>
-                          {item.employee?.staff_id && (
-                            <div className="text-[10px] text-slate-400">{item.employee.staff_id}</div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-slate-800">
-                          {formatMoney(item.basic_salary)}
-                        </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-emerald-700">
-                          +{formatMoney(item.allowance_total)}
-                        </td>
-                        <td className="py-3 px-3.5 text-right font-bold text-[#174EA6]">
-                          {Number(item.overtime_hours || 0).toFixed(1)}h ({formatMoney(item.overtime_amount)})
-                        </td>
-                        <td className="py-3 px-3.5 text-right text-slate-600">
-                          {item.attendance_days ?? 0}d ({Number(item.work_duration_hours || 0).toFixed(1)}h) / {item.leave_days ?? 0}d leave
-                        </td>
-                        <td className="py-3 px-3.5 text-right font-semibold text-slate-900">
-                          {formatMoney(item.gross_salary)}
-                        </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-rose-600">
-                          -{formatMoney(item.total_deduction ?? item.deduction_total ?? 0)}
-                        </td>
-                        <td className="py-3 px-3.5 text-right font-black text-emerald-700">
-                          {formatMoney(item.net_salary ?? item.net_payable ?? 0)}
-                        </td>
-                        <td className="py-3 px-3.5 text-center">
-                          <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setViewingPayslip({
-                                  ...item,
-                                  payroll_run: item.payroll_run ?? {
-                                    id: selectedRun.id,
-                                    run_number: selectedRun.run_number,
-                                    title: selectedRun.title,
-                                    period_label: selectedRun.period_label || selectedRun.title,
-                                    pay_date: selectedRun.pay_date,
-                                    period_start: selectedRun.period_start,
-                                    period_end: selectedRun.period_end,
-                                    status: selectedRun.status,
-                                  },
-                                })
-                              }
-                              className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[10px] font-semibold cursor-pointer"
-                            >
-                              Payslip
-                            </button>
-                            {item.payment_status === 'paid' ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                                Paid
-                              </span>
-                            ) : selectedRun.status !== 'draft' ? (
-                              <button
-                                type="button"
-                                onClick={() => handleMarkPayslipPaid(item.id)}
-                                className="px-2 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white rounded-md text-[10px] font-bold cursor-pointer"
-                              >
-                                Mark Paid
-                              </button>
-                            ) : (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
-                                {item.payment_status}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-
-            <div className="flex justify-end pt-2 border-t border-slate-100 shrink-0">
-              <button
-                type="button"
-                onClick={() => setSelectedRun(null)}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+        <CitadelPayrollScheduleModal
+          run={selectedRun}
+          items={runPayslips}
+          loading={loadingRunPayslips}
+          employees={employees}
+          assignments={assignments}
+          currentUserId={currentUser?.id}
+          useMakerCheckerFlow={
+            'submitPayrollRun' in payrollRepository && typeof payrollRepository.submitPayrollRun === 'function'
+          }
+          onClose={() => setSelectedRun(null)}
+          onSaveItem={handleSaveScheduleItem}
+          onAddEmployee={typeof payrollRepository.addPayrollRunItem === 'function' ? handleAddScheduleEmployee : undefined}
+          onRemoveItem={typeof payrollRepository.removePayrollRunItem === 'function' ? handleRemoveScheduleItem : undefined}
+          onSubmitRun={async (runId) => {
+            await handleSubmitRun(runId);
+            const refreshed = await payrollRepository.getPayrollRun(runId).catch(() => null);
+            if (refreshed) {
+              setSelectedRun(refreshed);
+              if (Array.isArray(refreshed.items)) setRunPayslips(refreshed.items);
+            }
+          }}
+          onApproveRun={async (runId) => {
+            await handleApproveRun(runId);
+            const refreshed = await payrollRepository.getPayrollRun(runId).catch(() => null);
+            if (refreshed) {
+              setSelectedRun(refreshed);
+              if (Array.isArray(refreshed.items)) setRunPayslips(refreshed.items);
+            }
+          }}
+          onRejectRun={async (runId, reason) => {
+            await handleRejectRun(runId, reason);
+            const refreshed = await payrollRepository.getPayrollRun(runId).catch(() => null);
+            if (refreshed) {
+              setSelectedRun(refreshed);
+              if (Array.isArray(refreshed.items)) setRunPayslips(refreshed.items);
+            }
+          }}
+          onFinalizeRun={async (runId) => {
+            await handleFinalizeRun(runId);
+            const refreshed = await payrollRepository.getPayrollRun(runId).catch(() => null);
+            if (refreshed) {
+              setSelectedRun(refreshed);
+              if (Array.isArray(refreshed.items)) setRunPayslips(refreshed.items);
+            }
+          }}
+          onMarkPaid={handleMarkPayslipPaid}
+          onViewPayslip={(item) => setViewingPayslip(item)}
+          onExportBankCsv={handleExportBankDisbursementCsv}
+        />
       )}
 
       {/* MODAL: ADD CUSTOM DEDUCTION */}

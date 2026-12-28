@@ -61,7 +61,7 @@ final class PayrollInputValidator
             if (! preg_match('/^\d+(\.\d+)?$/', $rule->rate) || bccomp($rule->rate, '1', 6) > 0) {
                 $errors["rule_set.statutory_rules.{$i}.rate"][] = "Statutory rule {$rule->code} rate must be between 0 and 1.";
             }
-            if (! in_array($rule->base, [StatutoryContributionRule::BASE_BHT, StatutoryContributionRule::BASE_BASIC, StatutoryContributionRule::BASE_GROSS], true)) {
+            if (! in_array($rule->base, [StatutoryContributionRule::BASE_BHT, StatutoryContributionRule::BASE_BASIC, StatutoryContributionRule::BASE_GROSS, StatutoryContributionRule::BASE_PERIOD_GROSS], true)) {
                 $errors["rule_set.statutory_rules.{$i}.base"][] = "Unsupported statutory base: {$rule->base}.";
             }
             if (! in_array($rule->side, [StatutoryContributionRule::SIDE_EMPLOYEE, StatutoryContributionRule::SIDE_EMPLOYER], true)) {

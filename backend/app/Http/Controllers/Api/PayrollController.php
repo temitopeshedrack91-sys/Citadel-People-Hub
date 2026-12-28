@@ -355,7 +355,19 @@ class PayrollController extends Controller
             'period_label' => ['nullable', 'string', 'max:100'],
             'pay_date' => ['nullable', 'date_format:Y-m-d'],
             'payroll_week' => ['nullable', 'integer', 'min:1', 'max:53'],
+            'calculation_mode' => ['nullable', Rule::in(['citadel_template', 'legacy'])],
+            'days_in_month' => ['nullable', 'integer', 'min:1', 'max:31'],
             'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
+            'employee_ids' => ['nullable', 'array', 'min:1'],
+            'employee_ids.*' => ['integer', 'exists:employees,id'],
+            'employee_overrides' => ['nullable', 'array'],
+            'employee_overrides.*.employee_id' => ['sometimes', 'integer', 'exists:employees,id'],
+            'employee_overrides.*.days_in_month' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:31'],
+            'employee_overrides.*.days_worked' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:31'],
+            'employee_overrides.*.leave_allowance' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'employee_overrides.*.paye_etr' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'employee_overrides.*.voluntary_pension_deduction' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'employee_overrides.*.development_levy_deduction' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'entity_id' => ['nullable', 'string'],
             'department_id' => ['nullable', 'integer'],
             'tax_rule_set' => ['nullable', 'string', 'max:64'],
@@ -389,14 +401,145 @@ class PayrollController extends Controller
         $this->authorizeRole($request, self::HR_ROLES);
 
         $run->load([
-            'items.employee:id,staff_id,full_name,entity_id,department_id,job_title',
+            'items.employee:id,staff_id,first_name,last_name,full_name,entity_id,department_id,job_title',
             'items.employee.entity:id,name,short_code',
             'items.employee.department:id,name',
             'items.deductions',
             'processor:id,name,email',
         ]);
 
+        $this->attachQualifyingLeaveMetadata($run->items, $run);
+
         return response()->json(['data' => $run]);
+    }
+
+    /**
+     * Update editable Citadel schedule inputs (days worked, leave allowance, ETR,
+     * voluntary pension, development levy) for one employee inside a draft payroll run
+     * and return the server-recalculated item & updated run totals.
+     *
+     * PATCH /api/v1/payroll/runs/{run}/items/{item}
+     */
+    public function updateRunItem(Request $request, PayrollRun $run, PayrollItem $item): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $validated = $request->validate([
+            'days_in_month' => ['sometimes', 'integer', 'min:1', 'max:31'],
+            'days_worked' => ['sometimes', 'integer', 'min:0', 'max:31'],
+            'leave_allowance' => ['sometimes', 'numeric', 'min:0'],
+            'paye_etr' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'voluntary_pension_deduction' => ['sometimes', 'numeric', 'min:0'],
+            'development_levy_deduction' => ['sometimes', 'numeric', 'min:0'],
+            'loan_deduction' => ['sometimes', 'numeric', 'min:0'],
+        ]);
+
+        try {
+            $updated = $this->payrollService->updateDraftPayrollItem($run, $item, $validated);
+            $freshRun = $run->fresh();
+            $this->attachQualifyingLeaveMetadata(collect([$updated]), $freshRun);
+
+            AuditLogger::record(
+                $request,
+                'Payroll',
+                'Updated draft payroll schedule item',
+                (string) $updated->id,
+                "Run {$freshRun->run_number} · Employee #{$updated->employee_id}",
+                null,
+                sprintf(
+                    'Days: %d/%d, Leave Allow: %.2f, ETR: %.4f%%, Net: %.2f',
+                    (int) $updated->days_worked,
+                    (int) $updated->days_in_month,
+                    (float) $updated->leave_allowance,
+                    (float) ($updated->paye_etr ?? 0),
+                    (float) $updated->net_payable
+                )
+            );
+            RealtimeEventService::publish('payroll_items', 'UPDATE', $updated->id, ['payroll_run_id' => $freshRun->id], (int) $request->user()->id);
+            RealtimeEventService::publish('payroll_runs', 'UPDATE', $freshRun->id, ['status' => $freshRun->status], (int) $request->user()->id);
+
+            return response()->json([
+                'data' => $updated,
+                'run' => $freshRun,
+            ]);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+                'errors' => ['payroll' => [$e->getMessage()]],
+            ], 422);
+        }
+    }
+
+    /**
+     * Add an individual active employee to a draft payroll run with optional partial-month/ETR inputs.
+     *
+     * POST /api/v1/payroll/runs/{run}/items
+     */
+    public function addRunItem(Request $request, PayrollRun $run): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $validated = $request->validate([
+            'employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'days_in_month' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:31'],
+            'days_worked' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:31'],
+            'leave_allowance' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'paye_etr' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:100'],
+            'voluntary_pension_deduction' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'development_levy_deduction' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+        ]);
+
+        try {
+            $item = $this->payrollService->addEmployeeToDraftRun($run, (int) $validated['employee_id'], $validated);
+            $freshRun = $run->fresh();
+            $this->attachQualifyingLeaveMetadata(collect([$item]), $freshRun);
+
+            AuditLogger::record($request, 'Payroll', 'Added employee to draft payroll run', (string) $item->id, "Run {$freshRun->run_number} · Employee #{$item->employee_id}", null, 'Added');
+            RealtimeEventService::publish('payroll_items', 'INSERT', $item->id, ['payroll_run_id' => $freshRun->id], (int) $request->user()->id);
+
+            return response()->json([
+                'data' => $item,
+                'run' => $freshRun,
+            ], 201);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+                'errors' => ['payroll' => [$e->getMessage()]],
+            ], 422);
+        }
+    }
+
+    /**
+     * Remove an employee row from a draft payroll run and refresh run totals.
+     *
+     * DELETE /api/v1/payroll/runs/{run}/items/{item}
+     */
+    public function removeRunItem(Request $request, PayrollRun $run, PayrollItem $item): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        try {
+            $removedId = $item->id;
+            $empId = $item->employee_id;
+            $this->payrollService->removeEmployeeFromDraftRun($run, $item);
+            $freshRun = $run->fresh();
+
+            AuditLogger::record($request, 'Payroll', 'Removed employee from draft payroll run', (string) $removedId, "Run {$freshRun->run_number} · Employee #{$empId}", 'Included', 'Removed');
+            RealtimeEventService::publish('payroll_items', 'DELETE', $removedId, ['payroll_run_id' => $freshRun->id], (int) $request->user()->id);
+
+            return response()->json([
+                'message' => 'Employee removed from draft payroll run.',
+                'run' => $freshRun,
+            ]);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+                'errors' => ['payroll' => [$e->getMessage()]],
+            ], 422);
+        }
     }
 
     /**
@@ -780,7 +923,7 @@ class PayrollController extends Controller
         $query = PayrollItem::query()
             ->with([
                 'payrollRun',
-                'employee:id,staff_id,full_name,job_title,entity_id,department_id',
+                'employee:id,staff_id,first_name,last_name,full_name,job_title,entity_id,department_id',
                 'employee.entity:id,name',
                 'employee.department:id,name',
                 'deductions',
@@ -804,7 +947,44 @@ class PayrollController extends Controller
 
         $items = $request->boolean('paginate') ? $query->paginate(50) : $query->limit(200)->get();
 
+        if ($isHR && $request->filled('payroll_run_id') && ! $request->boolean('paginate')) {
+            $targetRun = PayrollRun::query()->find($request->input('payroll_run_id'));
+            if ($targetRun) {
+                $this->attachQualifyingLeaveMetadata($items, $targetRun);
+            }
+        }
+
         return response()->json(['data' => $items]);
+    }
+
+    /**
+     * Attach qualifying leave eligibility metadata to payroll items for a given run period
+     * so HR knows which employees qualify for a leave allowance input in that payroll month.
+     *
+     * @param  iterable<int, PayrollItem>  $items
+     */
+    private function attachQualifyingLeaveMetadata(iterable $items, PayrollRun $run): void
+    {
+        $list = collect($items);
+        if ($list->isEmpty()) {
+            return;
+        }
+
+        $empIds = $list->pluck('employee_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $periodStart = \Carbon\CarbonImmutable::parse($run->period_start);
+        $periodEnd = \Carbon\CarbonImmutable::parse($run->period_end);
+        $qualifyingMap = $this->payrollService->qualifyingLeaveMap($empIds, $periodStart, $periodEnd);
+
+        foreach ($list as $item) {
+            $leave = $qualifyingMap[(int) $item->employee_id] ?? null;
+            $item->setAttribute('has_qualifying_leave', $leave !== null);
+            $item->setAttribute('qualifying_leave_id', $leave?->id);
+            $item->setAttribute('qualifying_leave_type', $leave?->leave_type);
+            $item->setAttribute(
+                'qualifying_leave_dates',
+                $leave ? "{$leave->start_date} → {$leave->end_date} ({$leave->total_days}d)" : null
+            );
+        }
     }
 
     /**

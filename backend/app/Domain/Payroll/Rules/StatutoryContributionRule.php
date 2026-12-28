@@ -16,6 +16,7 @@ final readonly class StatutoryContributionRule
     public const BASE_BHT = 'bht';
     public const BASE_BASIC = 'basic';
     public const BASE_GROSS = 'gross';
+    public const BASE_PERIOD_GROSS = 'period_gross';
 
     public const SIDE_EMPLOYEE = 'employee';
     public const SIDE_EMPLOYER = 'employer';

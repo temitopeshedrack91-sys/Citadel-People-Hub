@@ -21,6 +21,7 @@ final readonly class PayPeriod
         public DateTimeImmutable $endDate,
         public PayFrequency $frequency = PayFrequency::Monthly,
         public string $prorationBasis = self::BASIS_CALENDAR_DAYS,
+        public ?int $explicitPeriodDays = null,
     ) {
         if ($this->endDate < $this->startDate) {
             throw new InvalidArgumentException('Pay period end date cannot precede start date.');
@@ -28,6 +29,10 @@ final readonly class PayPeriod
 
         if (! in_array($this->prorationBasis, [self::BASIS_CALENDAR_DAYS, self::BASIS_WORKING_DAYS, self::BASIS_FIXED_30], true)) {
             throw new InvalidArgumentException("Unsupported proration basis: {$this->prorationBasis}");
+        }
+
+        if ($this->explicitPeriodDays !== null && ($this->explicitPeriodDays < 1 || $this->explicitPeriodDays > 31)) {
+            throw new InvalidArgumentException('Number of days in the period must be between 1 and 31.');
         }
     }
 
@@ -58,6 +63,10 @@ final readonly class PayPeriod
 
     public function denominatorDays(): int
     {
+        if ($this->explicitPeriodDays !== null) {
+            return $this->explicitPeriodDays;
+        }
+
         return match ($this->prorationBasis) {
             self::BASIS_FIXED_30 => 30,
             self::BASIS_WORKING_DAYS => max(1, $this->workingDays()),

@@ -48,6 +48,7 @@ import {
   calculateLoanRepayment,
   calculateNigerianStatutoryDeductions,
 } from '../domain/payroll/statutoryCalculator';
+import { computeCitadelScheduleItemPreview } from '../domain/payroll/citadelWorkbook';
 import { loadStatutoryRates } from './payrollStorage';
 import {
   Employee,
@@ -1743,43 +1744,343 @@ export class MockPayrollRepository implements IPayrollRepository {
   async getPayrollRun(id: string): Promise<PayrollRun> {
     await sleep();
     const match = payrollRuns.find((r) => r.id === id);
-    if (match) return match;
-    throw new Error(`Payroll run ${id} not found.`);
+    if (!match) throw new Error(`Payroll run ${id} not found.`);
+    return this.enrichRunWithCitadelMetadata(match);
+  }
+
+  private findQualifyingLeave(employeeId: string, periodStart: string, periodEnd: string): LeaveRequest | undefined {
+    return leaveRequests.find((lr) => {
+      if (String(lr.employeeId) !== String(employeeId)) return false;
+      const statusLower = String(lr.status || '').toLowerCase();
+      if (statusLower !== 'approved') return false;
+      const start = String(lr.startDate || '').slice(0, 10);
+      const end = String(lr.endDate || '').slice(0, 10);
+      if (!start || !end) return false;
+      return start <= periodEnd && end >= periodStart;
+    });
+  }
+
+  private resolveComponentSplitForMock(assignment: EmployeeSalaryAssignment | undefined, tpl: SalaryTemplate | undefined, fallbackBasic: number, fallbackAllowances: number) {
+    const basic = Number(assignment?.override_basic_salary ?? assignment?.basic_salary ?? tpl?.basic_salary ?? fallbackBasic ?? 0);
+    let housing = Number(assignment?.house_rent ?? tpl?.house_rent ?? 0);
+    let transport = Number(assignment?.conveyance_allowance ?? tpl?.conveyance_allowance ?? 0);
+    let other = Number(assignment?.medical_allowance ?? tpl?.medical_allowance ?? 0) + Number(assignment?.other_allowance ?? tpl?.other_allowance ?? 0);
+
+    const allowanceList = assignment?.custom_allowances ?? tpl?.allowances ?? [];
+    if (housing === 0 && transport === 0 && other === 0 && Array.isArray(allowanceList) && allowanceList.length > 0) {
+      for (const a of allowanceList) {
+        const label = String(a.name || '').toLowerCase();
+        const amt = a.is_percentage ? Math.round((basic * Number(a.amount || 0)) / 100) : Number(a.amount || 0);
+        if (label.includes('hous') || label.includes('rent')) housing += amt;
+        else if (label.includes('trans') || label.includes('convey')) transport += amt;
+        else other += amt;
+      }
+    }
+
+    // If still unsplit, default to 30% Housing / 30% Transport split of fallback allowances
+    if (housing === 0 && transport === 0 && other === 0 && fallbackAllowances > 0) {
+      housing = Math.round(fallbackAllowances * 0.5 * 100) / 100;
+      transport = Math.round((fallbackAllowances - housing) * 100) / 100;
+    }
+
+    return { basic, housing, transport, other };
+  }
+
+  private buildCitadelMockItem(
+    run: PayrollRun,
+    employee: Employee,
+    assignment: EmployeeSalaryAssignment | undefined,
+    tpl: SalaryTemplate | undefined,
+    overrides: {
+      days_in_month?: number;
+      days_worked?: number;
+      leave_allowance?: number;
+      leave_request_id?: string | null;
+      paye_etr?: number | null;
+      voluntary_pension_deduction?: number;
+      development_levy_deduction?: number;
+      loan_deduction?: number;
+    },
+    existingId?: string
+  ): PayrollItem {
+    const startMs = Date.parse(run.period_start);
+    const endMs = Date.parse(run.period_end);
+    const periodDays = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+      ? Math.max(1, Math.min(31, Math.round((endMs - startMs) / 86400000) + 1))
+      : 30;
+    const daysInMonth = Math.max(1, Math.min(31, Number(overrides.days_in_month ?? run.days_in_month ?? periodDays)));
+    const daysWorked = Math.max(0, Math.min(daysInMonth, Number(overrides.days_worked ?? daysInMonth)));
+
+    const split = this.resolveComponentSplitForMock(assignment, tpl, Number(assignment?.basic_salary ?? 0), 0);
+    const activeLoan = employeeLoans.find((l) => String(l.employee_id) === String(employee.id) && l.status === 'active');
+    const loanDeduction = overrides.loan_deduction !== undefined
+      ? Math.max(0, Number(overrides.loan_deduction))
+      : Number(activeLoan?.monthly_installment ?? activeLoan?.installment_amount ?? 0);
+
+    const defaultEtr = Number(assignment?.tax_percent ?? tpl?.tax_percent ?? 0);
+    const payeEtr = overrides.paye_etr !== undefined && overrides.paye_etr !== null
+      ? Number(overrides.paye_etr)
+      : defaultEtr;
+
+    const qualifyingLeave = this.findQualifyingLeave(employee.id, run.period_start, run.period_end);
+    const leaveAllowance = Math.max(0, Number(overrides.leave_allowance ?? 0));
+    const voluntaryPension = Math.max(0, Number(overrides.voluntary_pension_deduction ?? 0));
+    const developmentLevy = Math.max(0, Number(overrides.development_levy_deduction ?? 0));
+
+    const calc = computeCitadelScheduleItemPreview({
+      basicMonthly: split.basic,
+      housingMonthly: split.housing,
+      transportMonthly: split.transport,
+      otherMonthlyAllowance: split.other,
+      daysInMonth,
+      daysWorked,
+      leaveAllowance,
+      payeEtr,
+      voluntaryPension,
+      loanDeduction,
+      developmentLevy,
+    });
+
+    const prorationRatio = daysInMonth > 0 ? daysWorked / daysInMonth : 1;
+    const proratedBasic = Math.round(split.basic * prorationRatio * 100) / 100;
+    const proratedAllowances = Math.round((calc.monthGross - proratedBasic) * 100) / 100;
+
+    return {
+      id: existingId || `item-${run.id}-${employee.id}-${Date.now()}`,
+      payroll_run_id: run.id,
+      employee_id: employee.id,
+      salary_assignment_id: assignment?.id ?? null,
+      employee: {
+        id: employee.id,
+        first_name: employee.firstName,
+        last_name: employee.lastName,
+        name: `${employee.firstName} ${employee.lastName}`.trim(),
+        full_name: `${employee.firstName} ${employee.lastName}`.trim(),
+        staff_id: employee.staffId,
+        department_name: employee.departmentName,
+        position: employee.jobTitle,
+      },
+      basic_monthly: split.basic,
+      housing_monthly: split.housing,
+      transport_monthly: split.transport,
+      other_monthly_allowance: split.other,
+      monthly_gross: calc.monthlyGross,
+      days_in_month: daysInMonth,
+      days_worked: daysWorked,
+      earning_per_day: calc.earningPerDay,
+      month_gross: calc.monthGross,
+      leave_allowance: calc.leaveAllowance,
+      leave_request_id: calc.leaveAllowance > 0 ? (overrides.leave_request_id ?? qualifyingLeave?.id ?? null) : null,
+      total_gross_with_leave: calc.totalGrossWithLeave,
+      basic_salary: proratedBasic,
+      allowance_total: Math.max(0, proratedAllowances),
+      gross_salary: calc.totalGrossWithLeave,
+      provident_fund_deduction: calc.pensionContribution,
+      provident_fund_amount: calc.pensionContribution,
+      voluntary_pension_deduction: calc.voluntaryPensionContribution,
+      paye_etr: calc.payeEtr,
+      tax_deduction: calc.payeTax,
+      tax_amount: calc.payeTax,
+      loan_deduction: calc.loanDeduction,
+      loan_repayment_amount: calc.loanDeduction,
+      development_levy_deduction: calc.developmentLevy,
+      other_deduction: 0,
+      employer_pf_contribution: calc.employerPension,
+      nsitf_contribution: calc.nsitf,
+      nhf_deduction: 0,
+      total_deduction: calc.totalDeductions,
+      deduction_total: calc.totalDeductions,
+      net_payable: calc.monthlyNetPay,
+      net_salary: calc.monthlyNetPay,
+      calculation_status: 'calculated',
+      has_qualifying_leave: Boolean(qualifyingLeave),
+      qualifying_leave_id: qualifyingLeave?.id ?? null,
+      qualifying_leave_type: qualifyingLeave?.leaveType ?? null,
+      qualifying_leave_dates: qualifyingLeave ? `${qualifyingLeave.startDate} to ${qualifyingLeave.endDate}` : null,
+      payment_status: 'unpaid',
+      payment_method: 'Direct Bank Transfer',
+    };
+  }
+
+  private enrichRunWithCitadelMetadata(run: PayrollRun): PayrollRun {
+    const startMs = Date.parse(run.period_start);
+    const endMs = Date.parse(run.period_end);
+    const inferredDays = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+      ? Math.max(1, Math.min(31, Math.round((endMs - startMs) / 86400000) + 1))
+      : 30;
+    const runDays = Number(run.days_in_month || inferredDays);
+    const items = (run.items || []).map((item) => {
+      const emp = employees.find((e) => String(e.id) === String(item.employee_id));
+      const assignment = payrollAssignments.find((a) => String(a.employee_id) === String(item.employee_id) && a.is_active);
+      const tpl = assignment ? salaryTemplates.find((t) => String(t.id) === String(assignment.salary_template_id)) : undefined;
+      const split = this.resolveComponentSplitForMock(assignment, tpl, Number(item.basic_salary || 0), Number(item.allowance_total || 0));
+      const qualifyingLeave = this.findQualifyingLeave(item.employee_id, run.period_start, run.period_end);
+
+      const basicMonthly = item.basic_monthly ?? split.basic;
+      const housingMonthly = item.housing_monthly ?? split.housing;
+      const transportMonthly = item.transport_monthly ?? split.transport;
+      const otherMonthly = item.other_monthly_allowance ?? split.other;
+      const monthlyGross = item.monthly_gross ?? Math.round((basicMonthly + housingMonthly + transportMonthly + otherMonthly) * 100) / 100;
+      const daysInMonth = item.days_in_month ?? runDays;
+      const daysWorked = item.days_worked ?? daysInMonth;
+      const earningPerDay = item.earning_per_day ?? (daysInMonth > 0 ? Math.round((monthlyGross / daysInMonth) * 100) / 100 : 0);
+      const monthGross = item.month_gross ?? Math.round((Number(item.basic_salary || 0) + Number(item.allowance_total || 0)) * 100) / 100;
+      const leaveAllowance = Number(item.leave_allowance ?? 0);
+      const totalGrossWithLeave = item.total_gross_with_leave ?? Math.round((monthGross + leaveAllowance) * 100) / 100;
+      const tax = Number(item.tax_deduction ?? item.tax_amount ?? 0);
+      const etr = item.paye_etr !== undefined && item.paye_etr !== null
+        ? Number(item.paye_etr)
+        : (totalGrossWithLeave > 0 ? Number(((tax / totalGrossWithLeave) * 100).toFixed(4)) : 0);
+      const proratedBht = Math.round(((basicMonthly + housingMonthly + transportMonthly) * (daysWorked / Math.max(1, daysInMonth))) * 100) / 100;
+
+      return {
+        ...item,
+        employee: item.employee ? {
+          ...item.employee,
+          first_name: item.employee.first_name ?? emp?.firstName,
+          last_name: item.employee.last_name ?? emp?.lastName,
+        } : undefined,
+        basic_monthly: basicMonthly,
+        housing_monthly: housingMonthly,
+        transport_monthly: transportMonthly,
+        other_monthly_allowance: otherMonthly,
+        monthly_gross: monthlyGross,
+        days_in_month: daysInMonth,
+        days_worked: daysWorked,
+        earning_per_day: earningPerDay,
+        month_gross: monthGross,
+        leave_allowance: leaveAllowance,
+        total_gross_with_leave: totalGrossWithLeave,
+        provident_fund_deduction: Number(item.provident_fund_deduction ?? item.provident_fund_amount ?? 0),
+        voluntary_pension_deduction: Number(item.voluntary_pension_deduction ?? 0),
+        paye_etr: etr,
+        tax_deduction: tax,
+        loan_deduction: Number(item.loan_deduction ?? item.loan_repayment_amount ?? 0),
+        development_levy_deduction: Number(item.development_levy_deduction ?? 0),
+        employer_pf_contribution: item.employer_pf_contribution ?? Math.round(proratedBht * 0.1 * 100) / 100,
+        nsitf_contribution: item.nsitf_contribution ?? Math.round(monthGross * 0.01 * 100) / 100,
+        has_qualifying_leave: Boolean(qualifyingLeave),
+        qualifying_leave_id: qualifyingLeave?.id ?? null,
+        qualifying_leave_type: qualifyingLeave?.leaveType ?? null,
+        qualifying_leave_dates: qualifyingLeave ? `${qualifyingLeave.startDate} to ${qualifyingLeave.endDate}` : null,
+      };
+    });
+
+    return { ...run, days_in_month: runDays, items };
+  }
+
+  private recalcMockRunTotals(run: PayrollRun): void {
+    const items = run.items || [];
+    const totalBasic = Math.round(items.reduce((acc, i) => acc + Number(i.basic_salary || 0), 0) * 100) / 100;
+    const totalAllowance = Math.round(items.reduce((acc, i) => acc + Number(i.allowance_total || 0), 0) * 100) / 100;
+    const totalGross = Math.round(items.reduce((acc, i) => acc + Number(i.total_gross_with_leave ?? i.gross_salary ?? 0), 0) * 100) / 100;
+    const totalDeduction = Math.round(items.reduce((acc, i) => acc + Number(i.total_deduction ?? i.deduction_total ?? 0), 0) * 100) / 100;
+    const totalNet = Math.round(items.reduce((acc, i) => acc + Number(i.net_payable ?? i.net_salary ?? 0), 0) * 100) / 100;
+    run.total_basic = totalBasic;
+    run.total_allowance = totalAllowance;
+    run.total_gross = totalGross;
+    run.gross_total = totalGross;
+    run.total_deduction = totalDeduction;
+    run.deduction_total = totalDeduction;
+    run.total_net = totalNet;
+    run.net_total = totalNet;
   }
 
   async generatePayrollRun(data: {
     title?: string;
+    period_label?: string;
+    pay_frequency?: string;
+    calculation_mode?: 'citadel_template' | 'legacy';
+    days_in_month?: number;
     period_start: string;
     period_end: string;
     pay_date?: string;
     notes?: string;
+    employee_id?: string | number;
+    employee_ids?: Array<string | number>;
+    employee_overrides?: import('../types/payroll').PayrollEmployeeOverrideInput[];
   }): Promise<PayrollRun> {
     await sleep();
     const runId = `run-${Date.now()}`;
-    const summary = calculatePayrollDraftSummary({
-      employees,
-      assignments: payrollAssignments,
-      templates: salaryTemplates,
-      loans: employeeLoans,
-      deductions: employeeDeductions,
-    });
+    const startMs = Date.parse(data.period_start);
+    const endMs = Date.parse(data.period_end);
+    const inferredDays = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs
+      ? Math.max(1, Math.min(31, Math.round((endMs - startMs) / 86400000) + 1))
+      : 30;
+    const daysInMonth = Math.max(1, Math.min(31, Number(data.days_in_month ?? inferredDays)));
+
+    const requestedIds = Array.isArray(data.employee_ids) && data.employee_ids.length > 0
+      ? data.employee_ids.map(String)
+      : data.employee_id
+        ? [String(data.employee_id)]
+        : null;
+
+    if (requestedIds && new Set(requestedIds).size !== requestedIds.length) {
+      throw new Error('Duplicate employee entries are not permitted in the same payroll run.');
+    }
+
+    const overridesByEmp = new Map<string, import('../types/payroll').PayrollEmployeeOverrideInput>();
+    for (const ov of data.employee_overrides || []) {
+      overridesByEmp.set(String(ov.employee_id), ov);
+    }
+
+    const activeAssignments = payrollAssignments.filter((a) => a.is_active);
+    const targetEmployees = requestedIds
+      ? employees.filter((e) => requestedIds.includes(String(e.id)))
+      : employees.filter((e) => activeAssignments.some((a) => String(a.employee_id) === String(e.id)));
+
     const newRun: PayrollRun = {
       id: runId,
       run_number: `PR-${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${Math.floor(100 + Math.random() * 900)}`,
-      title: data.title || `Payroll Run for ${data.period_start} to ${data.period_end}`,
+      title: data.title || data.period_label || `Payroll Run for ${data.period_start} to ${data.period_end}`,
+      period_label: data.period_label || data.title || `Payroll Run for ${data.period_start} to ${data.period_end}`,
+      calculation_mode: data.calculation_mode || 'citadel_template',
+      days_in_month: daysInMonth,
       period_start: data.period_start,
       period_end: data.period_end,
       pay_date: data.pay_date || new Date().toISOString().split('T')[0],
       status: 'draft',
       currency: 'NGN',
-      total_basic: summary.totalBasic,
-      total_allowance: summary.totalAllowances,
-      total_gross: summary.totalGross,
-      total_deduction: summary.totalDeductions,
-      total_net: summary.totalNet,
+      total_basic: 0,
+      total_allowance: 0,
+      total_gross: 0,
+      total_deduction: 0,
+      total_net: 0,
       notes: data.notes,
       created_at: new Date().toISOString(),
-      items: summary.items.map((item, idx) => ({
+      items: [],
+    };
+
+    if (targetEmployees.length > 0) {
+      newRun.items = targetEmployees.map((emp) => {
+        const assignment = activeAssignments.find((a) => String(a.employee_id) === String(emp.id));
+        if (!assignment) {
+          throw new Error(`Cannot generate payroll: ${emp.firstName} ${emp.lastName} has no active salary structure assignment.`);
+        }
+        const tpl = salaryTemplates.find((t) => String(t.id) === String(assignment.salary_template_id));
+        const ov = overridesByEmp.get(String(emp.id));
+        const ovLeave = Number(ov?.leave_allowance ?? 0);
+        if (ovLeave > 0 && !this.findQualifyingLeave(emp.id, data.period_start, data.period_end)) {
+          throw new Error(`Leave allowance cannot be applied to ${emp.firstName} ${emp.lastName}: no approved qualifying leave record in this period.`);
+        }
+        return this.buildCitadelMockItem(newRun, emp, assignment, tpl, {
+          days_in_month: ov?.days_in_month ?? daysInMonth,
+          days_worked: ov?.days_worked ?? daysInMonth,
+          leave_allowance: ovLeave,
+          paye_etr: ov?.paye_etr ?? null,
+          voluntary_pension_deduction: ov?.voluntary_pension_deduction ?? 0,
+          development_levy_deduction: ov?.development_levy_deduction ?? 0,
+        });
+      });
+    } else {
+      const summary = calculatePayrollDraftSummary({
+        employees,
+        assignments: payrollAssignments,
+        templates: salaryTemplates,
+        loans: employeeLoans,
+        deductions: employeeDeductions,
+      });
+      newRun.items = summary.items.map((item, idx) => ({
         id: `item-${runId}-${idx + 1}`,
         payroll_run_id: runId,
         employee_id: item.employee_id,
@@ -1797,11 +2098,206 @@ export class MockPayrollRepository implements IPayrollRepository {
         net_payable: item.net_salary,
         payment_status: 'unpaid',
         payment_method: 'Direct Bank Transfer',
-      })),
-    };
+      }));
+    }
+
+    this.recalcMockRunTotals(newRun);
     payrollRuns = [newRun, ...payrollRuns];
     saveStorage('payroll_runs', payrollRuns);
-    return newRun;
+    return this.enrichRunWithCitadelMetadata(newRun);
+  }
+
+  async updatePayrollRunItem(
+    runId: string,
+    itemId: string,
+    payload: import('../types/payroll').UpdatePayrollRunItemPayload
+  ): Promise<{ item: PayrollItem; run?: PayrollRun }> {
+    await sleep();
+    const run = payrollRuns.find((r) => String(r.id) === String(runId));
+    if (!run) throw new Error(`Payroll run ${runId} not found.`);
+    if (run.status !== 'draft') {
+      throw new Error('Only draft payroll runs can be modified. Submitted, approved, or finalized payroll records are immutable.');
+    }
+
+    const items = run.items || [];
+    const idx = items.findIndex((i) => String(i.id) === String(itemId));
+    if (idx < 0) throw new Error(`Payroll item ${itemId} not found.`);
+    const current = items[idx];
+
+    const daysInMonth = Number(payload.days_in_month ?? current.days_in_month ?? run.days_in_month ?? 30);
+    if (!Number.isFinite(daysInMonth) || daysInMonth < 1 || daysInMonth > 31) {
+      throw new Error('Number of days in the month must be between 1 and 31.');
+    }
+    const daysWorked = payload.days_worked !== undefined ? Number(payload.days_worked) : Number(current.days_worked ?? daysInMonth);
+    if (!Number.isFinite(daysWorked) || daysWorked < 0 || daysWorked > daysInMonth) {
+      throw new Error(`Days worked (${daysWorked}) cannot be negative or exceed ${daysInMonth} days in the period.`);
+    }
+    const payeEtr = payload.paye_etr !== undefined
+      ? (payload.paye_etr === null ? 0 : Number(payload.paye_etr))
+      : Number(current.paye_etr ?? 0);
+    if (!Number.isFinite(payeEtr) || payeEtr < 0 || payeEtr > 100) {
+      throw new Error('Effective Tax Rate (ETR) must be between 0% and 100%.');
+    }
+    const leaveAllowance = payload.leave_allowance !== undefined ? Number(payload.leave_allowance) : Number(current.leave_allowance ?? 0);
+    if (!Number.isFinite(leaveAllowance) || leaveAllowance < 0) {
+      throw new Error('Leave allowance cannot be negative.');
+    }
+
+    const qualifyingLeave = this.findQualifyingLeave(current.employee_id, run.period_start, run.period_end);
+    if (leaveAllowance > 0) {
+      if (!qualifyingLeave) {
+        throw new Error('Leave allowance cannot be applied: employee has no approved qualifying leave record in this payroll month.');
+      }
+      const periodYM = run.period_start.slice(0, 7);
+      const duplicate = payrollRuns.some(
+        (otherRun) =>
+          otherRun.status !== 'cancelled' &&
+          otherRun.status !== 'rejected' &&
+          (otherRun.items || []).some(
+            (otherItem) =>
+              String(otherItem.id) !== String(current.id) &&
+              String(otherItem.employee_id) === String(current.employee_id) &&
+              Number(otherItem.leave_allowance ?? 0) > 0 &&
+              (String(otherItem.leave_request_id || '') === String(qualifyingLeave.id) ||
+                otherRun.period_start.slice(0, 7) === periodYM)
+          )
+      );
+      if (duplicate) {
+        throw new Error('Duplicate leave allowance blocked: employee already received leave allowance for this leave/month.');
+      }
+    }
+
+    const emp = employees.find((e) => String(e.id) === String(current.employee_id));
+    const assignment = payrollAssignments.find((a) => String(a.employee_id) === String(current.employee_id) && a.is_active);
+    const tpl = assignment ? salaryTemplates.find((t) => String(t.id) === String(assignment.salary_template_id)) : undefined;
+
+    const updated = emp
+      ? this.buildCitadelMockItem(
+          run,
+          emp,
+          assignment,
+          tpl,
+          {
+            days_in_month: daysInMonth,
+            days_worked: daysWorked,
+            leave_allowance: leaveAllowance,
+            leave_request_id: leaveAllowance > 0 ? qualifyingLeave?.id ?? null : null,
+            paye_etr: payeEtr,
+            voluntary_pension_deduction:
+              payload.voluntary_pension_deduction !== undefined
+                ? Number(payload.voluntary_pension_deduction)
+                : Number(current.voluntary_pension_deduction ?? 0),
+            development_levy_deduction:
+              payload.development_levy_deduction !== undefined
+                ? Number(payload.development_levy_deduction)
+                : Number(current.development_levy_deduction ?? 0),
+            loan_deduction:
+              payload.loan_deduction !== undefined
+                ? Number(payload.loan_deduction)
+                : Number(current.loan_deduction ?? current.loan_repayment_amount ?? 0),
+          },
+          current.id
+        )
+      : { ...current };
+
+    items[idx] = updated;
+    run.items = items;
+    this.recalcMockRunTotals(run);
+    saveStorage('payroll_runs', payrollRuns);
+    return { item: updated, run: this.enrichRunWithCitadelMetadata(run) };
+  }
+
+  async addPayrollRunItem(
+    runId: string,
+    payload: {
+      employee_id: string | number;
+      days_in_month?: number;
+      days_worked?: number;
+      leave_allowance?: number;
+      paye_etr?: number | null;
+      voluntary_pension_deduction?: number;
+      development_levy_deduction?: number;
+    }
+  ): Promise<{ item: PayrollItem; run?: PayrollRun }> {
+    await sleep();
+    const run = payrollRuns.find((r) => String(r.id) === String(runId));
+    if (!run) throw new Error(`Payroll run ${runId} not found.`);
+    if (run.status !== 'draft') {
+      throw new Error('Only draft payroll runs can be modified.');
+    }
+    const items = run.items || [];
+    if (items.some((i) => String(i.employee_id) === String(payload.employee_id))) {
+      throw new Error('This employee is already included in this payroll run.');
+    }
+    const emp = employees.find((e) => String(e.id) === String(payload.employee_id));
+    if (!emp) throw new Error('Employee not found.');
+    const assignment = payrollAssignments.find((a) => String(a.employee_id) === String(emp.id) && a.is_active);
+    if (!assignment) {
+      throw new Error(`Cannot add ${emp.firstName} ${emp.lastName}: no active salary structure assignment found.`);
+    }
+    const tpl = salaryTemplates.find((t) => String(t.id) === String(assignment.salary_template_id));
+    const item = this.buildCitadelMockItem(run, emp, assignment, tpl, {
+      days_in_month: payload.days_in_month ?? run.days_in_month ?? 30,
+      days_worked: payload.days_worked ?? run.days_in_month ?? 30,
+      leave_allowance: payload.leave_allowance ?? 0,
+      paye_etr: payload.paye_etr ?? null,
+      voluntary_pension_deduction: payload.voluntary_pension_deduction ?? 0,
+      development_levy_deduction: payload.development_levy_deduction ?? 0,
+    });
+    run.items = [...items, item];
+    this.recalcMockRunTotals(run);
+    saveStorage('payroll_runs', payrollRuns);
+    return { item, run: this.enrichRunWithCitadelMetadata(run) };
+  }
+
+  async removePayrollRunItem(runId: string, itemId: string): Promise<{ run?: PayrollRun }> {
+    await sleep();
+    const run = payrollRuns.find((r) => String(r.id) === String(runId));
+    if (!run) throw new Error(`Payroll run ${runId} not found.`);
+    if (run.status !== 'draft') {
+      throw new Error('Only draft payroll runs can be modified.');
+    }
+    run.items = (run.items || []).filter((i) => String(i.id) !== String(itemId));
+    this.recalcMockRunTotals(run);
+    saveStorage('payroll_runs', payrollRuns);
+    return { run: this.enrichRunWithCitadelMetadata(run) };
+  }
+
+  async submitPayrollRun(id: string): Promise<PayrollRun> {
+    await sleep();
+    const run = payrollRuns.find((r) => String(r.id) === String(id));
+    if (!run) throw new Error(`Payroll run ${id} not found.`);
+    if (run.status !== 'draft') throw new Error('Only draft payroll runs can be submitted for approval.');
+    if (!run.items || run.items.length === 0) throw new Error('Cannot submit an empty payroll run.');
+    run.status = 'pending_approval';
+    run.submitted_at = new Date().toISOString();
+    saveStorage('payroll_runs', payrollRuns);
+    return this.enrichRunWithCitadelMetadata(run);
+  }
+
+  async approvePayrollRun(id: string): Promise<PayrollRun> {
+    await sleep();
+    const run = payrollRuns.find((r) => String(r.id) === String(id));
+    if (!run) throw new Error(`Payroll run ${id} not found.`);
+    if (run.status !== 'pending_approval') throw new Error('Only pending payroll runs can be approved.');
+    run.status = 'approved';
+    run.approved_at = new Date().toISOString();
+    saveStorage('payroll_runs', payrollRuns);
+    return this.enrichRunWithCitadelMetadata(run);
+  }
+
+  async rejectPayrollRun(id: string, reason: string): Promise<PayrollRun> {
+    await sleep();
+    const run = payrollRuns.find((r) => String(r.id) === String(id));
+    if (!run) throw new Error(`Payroll run ${id} not found.`);
+    if (run.status !== 'pending_approval' && run.status !== 'approved') {
+      throw new Error('Only pending or approved payroll runs can be returned to draft.');
+    }
+    run.status = 'draft';
+    run.rejection_reason = reason;
+    run.rejected_at = new Date().toISOString();
+    saveStorage('payroll_runs', payrollRuns);
+    return this.enrichRunWithCitadelMetadata(run);
   }
 
   async finalizePayrollRun(id: string): Promise<PayrollRun> {
@@ -1810,11 +2306,11 @@ export class MockPayrollRepository implements IPayrollRepository {
     if (!match) {
       throw new Error(`Payroll run ${id} not found.`);
     }
-    if (match.status !== 'draft') {
+    if (match.status !== 'draft' && match.status !== 'approved') {
       throw new Error(`Payroll run ${match.run_number || id} is already ${match.status}.`);
     }
 
-    match.status = 'approved';
+    match.status = match.status === 'approved' ? 'processed' : 'approved';
 
     // Deduct monthly loan repayments and update remaining balances on active loans
     for (const loan of employeeLoans) {
@@ -1906,8 +2402,9 @@ export class MockPayrollRepository implements IPayrollRepository {
 
   async getPayslips(filter?: { employee_id?: string; payroll_run_id?: string }): Promise<PayrollItem[]> {
     await sleep();
-    let allItems = payrollRuns.flatMap((r) =>
-      (r.items || []).map((item) => ({
+    let allItems = payrollRuns.flatMap((rawRun) => {
+      const r = this.enrichRunWithCitadelMetadata(rawRun);
+      return (r.items || []).map((item) => ({
         ...item,
         payroll_run: item.payroll_run ?? {
           id: r.id,
@@ -1919,8 +2416,8 @@ export class MockPayrollRepository implements IPayrollRepository {
           pay_date: r.pay_date,
           status: r.status,
         },
-      }))
-    );
+      }));
+    });
     if (filter?.employee_id) {
       allItems = allItems.filter((i) => String(i.employee_id) === String(filter.employee_id));
     }

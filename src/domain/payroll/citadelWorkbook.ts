@@ -73,6 +73,7 @@ export interface CitadelPayrollRow {
   totalGrossWithLeave: number;
   // DEDUCTIONS (V..AB)
   monthlyPension: number;
+  voluntaryPension: number;
   payeEtr: number; // Percentage with 4 decimals, e.g. 14.9071
   monthlyTax: number;
   loanDeduction: number;
@@ -160,7 +161,7 @@ export function recalculateCitadelPayrollRow(
     firstName: string;
   },
   rates: StatutoryRateSettings = DEFAULT_NIGERIAN_STATUTORY_RATES,
-  options?: { preserveExplicitTax?: boolean }
+  options?: { preserveExplicitTax?: boolean; useExplicitEtr?: boolean }
 ): CitadelPayrollRow {
   const basic = round2(Math.max(0, Number(input.basic) || 0));
   const housing = round2(Math.max(0, Number(input.housing) || 0));
@@ -221,23 +222,34 @@ export function recalculateCitadelPayrollRow(
       ? round2(Math.max(0, Number(input.nhf)))
       : statutory.nhfDeduction;
 
+  const voluntaryPension = round2(Math.max(0, Number(input.voluntaryPension) || 0));
+
+  const explicitEtrValue =
+    options?.useExplicitEtr && input.payeEtr !== undefined && Number.isFinite(Number(input.payeEtr))
+      ? Math.max(0, Math.min(100, Number(input.payeEtr)))
+      : null;
+
   const monthlyTax =
-    options?.preserveExplicitTax && input.monthlyTax !== undefined && Number.isFinite(Number(input.monthlyTax))
-      ? round2(Math.max(0, Number(input.monthlyTax)))
-      : statutory.payeTax;
+    explicitEtrValue !== null
+      ? round2(totalGrossWithLeave * (explicitEtrValue / 100))
+      : options?.preserveExplicitTax && input.monthlyTax !== undefined && Number.isFinite(Number(input.monthlyTax))
+        ? round2(Math.max(0, Number(input.monthlyTax)))
+        : statutory.payeTax;
 
   const payeEtr =
-    totalGrossWithLeave > 0
-      ? Number(((monthlyTax / totalGrossWithLeave) * 100).toFixed(4))
-      : 0;
+    explicitEtrValue !== null
+      ? Number(explicitEtrValue.toFixed(4))
+      : totalGrossWithLeave > 0
+        ? Number(((monthlyTax / totalGrossWithLeave) * 100).toFixed(4))
+        : 0;
 
   const loanDeduction = round2(Math.max(0, Number(input.loanDeduction) || 0));
   const developmentLevy = round2(Math.max(0, Number(input.developmentLevy) || 0));
   const attendancePenalty = round2(Math.max(0, Number(input.attendancePenalty) || 0));
 
-  // Include NHF in totalDeductions whenever NHF > 0 so double-entry accounting balances identically with PayrollCalculator
+  // Include NHF and Voluntary Pension in totalDeductions so double-entry accounting balances identically with PayrollCalculator
   const totalDeductions = round2(
-    monthlyPension + monthlyTax + nhf + loanDeduction + developmentLevy + attendancePenalty
+    monthlyPension + voluntaryPension + monthlyTax + nhf + loanDeduction + developmentLevy + attendancePenalty
   );
   const monthlyNetSalary = round2(Math.max(0, totalGrossWithLeave - totalDeductions));
 
@@ -275,6 +287,7 @@ export function recalculateCitadelPayrollRow(
     leaveAllowance,
     totalGrossWithLeave,
     monthlyPension,
+    voluntaryPension,
     payeEtr,
     monthlyTax,
     loanDeduction,
@@ -303,7 +316,7 @@ export function computeCitadelPayrollSummary(rows: CitadelPayrollRow[]): Citadel
   const totalEmployerPension = sum((r) => r.employerPension);
   const totalMonthlyTax = sum((r) => r.monthlyTax);
   const totalPensionAndTax = round2(totalEmployeePension + totalMonthlyTax + totalEmployerPension);
-  const totalOtherDeductions = sum((r) => r.nhf + r.loanDeduction + r.developmentLevy + r.attendancePenalty);
+  const totalOtherDeductions = sum((r) => r.voluntaryPension + r.nhf + r.loanDeduction + r.developmentLevy + r.attendancePenalty);
   const nsitf = sum((r) => r.nsitf);
   const totalGrosspay = round2(totalNetpay + totalPensionAndTax + totalOtherDeductions + nsitf);
 
@@ -836,6 +849,287 @@ export function exportCitadelPayrollXlsx(
   XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary');
   XLSX.utils.book_append_sheet(wb, detailSheet, detailSheetName);
 
+  const raw = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer | Uint8Array;
+  return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+}
+
+/**
+ * Live UI preview helper implementing the exact Citadel December Payroll Template formulas
+ * (matches backend `PayrollCalculator` in `citadel_template` mode).
+ *
+ * NOTE: Backend `PayrollCalculator` remains the authoritative source of truth on save.
+ */
+export interface CitadelSchedulePreviewInput {
+  basicMonthly: number;
+  housingMonthly: number;
+  transportMonthly: number;
+  otherMonthlyAllowance?: number;
+  daysInMonth: number;
+  daysWorked: number;
+  leaveAllowance: number;
+  payeEtr: number;
+  voluntaryPension: number;
+  loanDeduction: number;
+  developmentLevy: number;
+  otherDeduction?: number;
+  employeePensionRatePercent?: number;
+  employerPensionRatePercent?: number;
+  nsitfRatePercent?: number;
+}
+
+export interface CitadelSchedulePreviewResult {
+  monthlyGross: number;
+  daysInMonth: number;
+  daysWorked: number;
+  earningPerDay: number;
+  monthGross: number;
+  leaveAllowance: number;
+  totalGrossWithLeave: number;
+  pensionContribution: number;
+  voluntaryPensionContribution: number;
+  payeEtr: number;
+  payeTax: number;
+  loanDeduction: number;
+  developmentLevy: number;
+  totalDeductions: number;
+  monthlyNetPay: number;
+  employerPension: number;
+  nsitf: number;
+  totalBenefits: number;
+  shortfall: number;
+}
+
+export function computeCitadelScheduleItemPreview(
+  input: CitadelSchedulePreviewInput
+): CitadelSchedulePreviewResult {
+  const basic = round2(Math.max(0, Number(input.basicMonthly) || 0));
+  const housing = round2(Math.max(0, Number(input.housingMonthly) || 0));
+  const transport = round2(Math.max(0, Number(input.transportMonthly) || 0));
+  const other = round2(Math.max(0, Number(input.otherMonthlyAllowance) || 0));
+  const monthlyGross = round2(basic + housing + transport + other);
+
+  const daysInMonth = Math.max(1, Math.min(31, Math.round(Number(input.daysInMonth) || 30)));
+  const daysWorked = Math.max(0, Math.min(daysInMonth, Math.round(Number(input.daysWorked) || 0)));
+
+  // Exact Excel formulas: N = K / L, O = prorated component sum (matches PayrollCalculator integer-kobo math)
+  const earningPerDay = round2(monthlyGross / daysInMonth);
+  const proratedBasic = round2((basic * daysWorked) / daysInMonth);
+  const proratedHousing = round2((housing * daysWorked) / daysInMonth);
+  const proratedTransport = round2((transport * daysWorked) / daysInMonth);
+  const proratedOther = round2((other * daysWorked) / daysInMonth);
+  const proratedBht = round2(proratedBasic + proratedHousing + proratedTransport);
+  const monthGross = round2(proratedBht + proratedOther);
+
+  const leaveAllowance = round2(Math.max(0, Number(input.leaveAllowance) || 0));
+  // Col U = O + T
+  const totalGrossWithLeave = round2(monthGross + leaveAllowance);
+
+  const eeRate = (input.employeePensionRatePercent ?? 8) / 100;
+  const erRate = (input.employerPensionRatePercent ?? 10) / 100;
+  const nsitfRate = (input.nsitfRatePercent ?? 1) / 100;
+
+  // Col V = (Basic + Housing + Transport prorated) * 8%
+  const pensionContribution = round2(proratedBht * eeRate);
+  const voluntaryPensionContribution = round2(Math.max(0, Number(input.voluntaryPension) || 0));
+
+  // Col X = U * W / 100
+  const payeEtr = Math.max(0, Math.min(100, Number(input.payeEtr) || 0));
+  const payeTax = round2(totalGrossWithLeave * (payeEtr / 100));
+
+  const loanDeduction = round2(Math.max(0, Number(input.loanDeduction) || 0));
+  const developmentLevy = round2(Math.max(0, Number(input.developmentLevy) || 0));
+  const otherDeduction = round2(Math.max(0, Number(input.otherDeduction) || 0));
+
+  // Col AA = Pension + Voluntary Pension + PAYE + Loan + Dev Levy (+ any recurring other deduction)
+  const rawTotalDeductions = round2(
+    pensionContribution + voluntaryPensionContribution + payeTax + loanDeduction + developmentLevy + otherDeduction
+  );
+  const rawNet = round2(totalGrossWithLeave - rawTotalDeductions);
+  const shortfall = rawNet < 0 ? round2(-rawNet) : 0;
+  const totalDeductions = rawNet < 0 ? totalGrossWithLeave : rawTotalDeductions;
+  const monthlyNetPay = rawNet < 0 ? 0 : rawNet;
+
+  // Employer benefits (NEVER included in employee deductions):
+  // Col AC = BHT * 10%, Col AD = Month Gross (O) * 1%
+  const employerPension = round2(proratedBht * erRate);
+  const nsitf = round2(monthGross * nsitfRate);
+  const totalBenefits = round2(employerPension + nsitf);
+
+  return {
+    monthlyGross,
+    daysInMonth,
+    daysWorked,
+    earningPerDay,
+    monthGross,
+    leaveAllowance,
+    totalGrossWithLeave,
+    pensionContribution,
+    voluntaryPensionContribution,
+    payeEtr: Number(payeEtr.toFixed(4)),
+    payeTax,
+    loanDeduction,
+    developmentLevy,
+    totalDeductions,
+    monthlyNetPay,
+    employerPension,
+    nsitf,
+    totalBenefits,
+    shortfall,
+  };
+}
+
+/**
+ * Formats an employee name as `Surname, Name` per Sussan's approved 18-column schedule.
+ */
+export function formatCitadelSurnameFirst(employee?: {
+  first_name?: string;
+  last_name?: string;
+  full_name?: string;
+  name?: string;
+}): string {
+  if (!employee) return 'Employee';
+  const last = (employee.last_name || '').trim();
+  const first = (employee.first_name || '').trim();
+  if (last && first) return `${last}, ${first}`;
+  const combined = (employee.full_name || employee.name || '').trim();
+  if (!combined) return 'Employee';
+  const parts = combined.split(/\s+/);
+  if (parts.length >= 2) {
+    const surname = parts[parts.length - 1];
+    const given = parts.slice(0, -1).join(' ');
+    return `${surname}, ${given}`;
+  }
+  return combined;
+}
+
+/**
+ * Export the exact 18-column Approved Citadel Payroll Schedule + separate Employer Benefits
+ * (Employer Pension & NSITF) to `.xlsx` with live Excel formulas.
+ */
+export function exportApprovedCitadelScheduleXlsx(
+  items: Array<{
+    employeeName: string;
+    basic: number;
+    housing: number;
+    transport: number;
+    monthlyGross: number;
+    daysInMonth: number;
+    daysWorked: number;
+    earningPerDay: number;
+    monthGross: number;
+    leaveAllowance: number;
+    totalGrossWithLeave: number;
+    pensionContribution: number;
+    voluntaryPension: number;
+    payeEtr: number;
+    payeTax: number;
+    loanDeduction: number;
+    developmentLevy: number;
+    totalDeductions: number;
+    monthlyNetPay: number;
+    employerPension: number;
+    nsitf: number;
+  }>,
+  options: { title?: string; periodLabel?: string } = {}
+): Uint8Array {
+  const wb = XLSX.utils.book_new();
+  const firstDataRow = 5;
+  const lastDataRow = firstDataRow + Math.max(1, items.length) - 1;
+  const totalRow = lastDataRow + 1;
+
+  const sheetAoA: unknown[][] = [
+    [options.title || 'CITADEL PEOPLE HUB — APPROVED PAYROLL SCHEDULE'],
+    [`Period: ${options.periodLabel || 'Current Payroll Period'}`],
+    [],
+    [
+      'Employee Name (Surname, Name)',
+      'Basic',
+      'Housing',
+      'Transport',
+      'Total Monthly Gross Emolument',
+      'Number of Days in the Month',
+      'Number of Days Worked',
+      'Earning per Day',
+      'Month Gross',
+      'Leave Allowance',
+      'Total Gross Emolument with Leave',
+      'Pension Contribution',
+      'Voluntary Pension Contribution',
+      'ETR (%)',
+      'PAYE at Effective Tax Rate (ETR)',
+      'Loan Deduction',
+      'Development Levy',
+      'Total Deductions',
+      'Monthly Net Pay',
+      'Employer Pension (Benefit — Not Deducted)',
+      'NSITF (Benefit — Not Deducted)',
+    ],
+  ];
+
+  items.forEach((row, idx) => {
+    const r = firstDataRow + idx;
+    sheetAoA.push([
+      row.employeeName,
+      row.basic,
+      row.housing,
+      row.transport,
+      { f: `B${r}+C${r}+D${r}`, v: row.monthlyGross },
+      row.daysInMonth,
+      row.daysWorked,
+      { f: `IF(F${r}>0,E${r}/F${r},0)`, v: row.earningPerDay },
+      { f: `H${r}*G${r}`, v: row.monthGross },
+      row.leaveAllowance,
+      { f: `I${r}+J${r}`, v: row.totalGrossWithLeave },
+      { f: `IF(F${r}>0,(B${r}+C${r}+D${r})*(G${r}/F${r})*0.08,0)`, v: row.pensionContribution },
+      row.voluntaryPension,
+      row.payeEtr,
+      { f: `K${r}*N${r}/100`, v: row.payeTax },
+      row.loanDeduction,
+      row.developmentLevy,
+      { f: `L${r}+M${r}+O${r}+P${r}+Q${r}`, v: row.totalDeductions },
+      { f: `K${r}-R${r}`, v: row.monthlyNetPay },
+      { f: `IF(F${r}>0,(B${r}+C${r}+D${r})*(G${r}/F${r})*0.1,0)`, v: row.employerPension },
+      { f: `I${r}*0.01`, v: row.nsitf },
+    ]);
+  });
+
+  const sumCol = (colLetter: string, fn: (row: (typeof items)[number]) => number) => ({
+    f: `SUM(${colLetter}${firstDataRow}:${colLetter}${lastDataRow})`,
+    v: round2(items.reduce((acc, row) => acc + fn(row), 0)),
+  });
+
+  sheetAoA.push([
+    'TOTAL',
+    sumCol('B', (r) => r.basic),
+    sumCol('C', (r) => r.housing),
+    sumCol('D', (r) => r.transport),
+    sumCol('E', (r) => r.monthlyGross),
+    '',
+    '',
+    sumCol('H', (r) => r.earningPerDay),
+    sumCol('I', (r) => r.monthGross),
+    sumCol('J', (r) => r.leaveAllowance),
+    sumCol('K', (r) => r.totalGrossWithLeave),
+    sumCol('L', (r) => r.pensionContribution),
+    sumCol('M', (r) => r.voluntaryPension),
+    '',
+    sumCol('O', (r) => r.payeTax),
+    sumCol('P', (r) => r.loanDeduction),
+    sumCol('Q', (r) => r.developmentLevy),
+    sumCol('R', (r) => r.totalDeductions),
+    sumCol('S', (r) => r.monthlyNetPay),
+    sumCol('T', (r) => r.employerPension),
+    sumCol('U', (r) => r.nsitf),
+  ]);
+
+  const ws = XLSX.utils.aoa_to_sheet(sheetAoA);
+  ws['!cols'] = [
+    { wch: 28 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 18 },
+    { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 }, { wch: 15 },
+    { wch: 18 }, { wch: 16 }, { wch: 16 }, { wch: 10 }, { wch: 16 },
+    { wch: 14 }, { wch: 15 }, { wch: 16 }, { wch: 16 }, { wch: 18 }, { wch: 16 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, 'Payroll Schedule');
   const raw = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer | Uint8Array;
   return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
 }

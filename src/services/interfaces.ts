@@ -253,11 +253,34 @@ export interface IPayrollRepository {
     title?: string;
     period_label?: string;
     pay_frequency?: string;
+    calculation_mode?: 'citadel_template' | 'legacy';
+    days_in_month?: number;
     period_start: string;
     period_end: string;
     pay_date?: string;
     notes?: string;
+    employee_id?: string | number;
+    employee_ids?: Array<string | number>;
+    employee_overrides?: import('../types/payroll').PayrollEmployeeOverrideInput[];
   }): Promise<PayrollRun>;
+  updatePayrollRunItem?(
+    runId: string,
+    itemId: string,
+    payload: import('../types/payroll').UpdatePayrollRunItemPayload
+  ): Promise<{ item: PayrollItem; run?: PayrollRun }>;
+  addPayrollRunItem?(
+    runId: string,
+    payload: {
+      employee_id: string | number;
+      days_in_month?: number;
+      days_worked?: number;
+      leave_allowance?: number;
+      paye_etr?: number | null;
+      voluntary_pension_deduction?: number;
+      development_levy_deduction?: number;
+    }
+  ): Promise<{ item: PayrollItem; run?: PayrollRun }>;
+  removePayrollRunItem?(runId: string, itemId: string): Promise<{ run?: PayrollRun }>;
   updatePayrollRun?(id: string, data: {
     title?: string;
     period_label?: string;

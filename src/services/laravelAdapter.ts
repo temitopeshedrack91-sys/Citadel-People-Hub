@@ -821,17 +821,67 @@ function mapPayrollItem(item: any): PayrollItem {
   const basic = Number(item.basic_salary ?? 0);
   const allowance = Number(item.allowance_total ?? 0);
   const bonus = Number(item.bonus_total ?? 0);
-  const gross = Number(item.gross_salary ?? (basic + allowance + bonus));
+  const leaveAllowance = Number(item.leave_allowance ?? 0);
+  const totalGrossWithLeave =
+    item.total_gross_with_leave !== undefined && item.total_gross_with_leave !== null
+      ? Number(item.total_gross_with_leave)
+      : Number(item.gross_salary ?? (basic + allowance + leaveAllowance + bonus));
+  const gross = Number(item.gross_salary ?? totalGrossWithLeave);
   const deduction = Number(item.deduction_total ?? item.total_deduction ?? 0);
-  const net = Number(item.net_salary ?? item.net_payable ?? (gross - deduction));
+  const net = Number(item.net_salary ?? item.net_payable ?? Math.max(0, gross - deduction));
   const empName = item.employee?.full_name || item.employee?.name || `${item.employee?.first_name || ''} ${item.employee?.last_name || ''}`.trim();
+  const basicMonthly = Number(item.basic_monthly ?? item.basic_salary ?? 0);
+  const housingMonthly = Number(item.housing_monthly ?? 0);
+  const transportMonthly = Number(item.transport_monthly ?? 0);
+  const otherMonthlyAllowance = Number(item.other_monthly_allowance ?? 0);
+  const monthlyGross = Number(
+    item.monthly_gross ?? (basicMonthly + housingMonthly + transportMonthly + otherMonthlyAllowance || basic + allowance)
+  );
+  const daysInMonth = Number(item.days_in_month ?? 30);
+  const daysWorked = item.days_worked !== undefined && item.days_worked !== null ? Number(item.days_worked) : daysInMonth;
+  const earningPerDay =
+    item.earning_per_day !== undefined && item.earning_per_day !== null
+      ? Number(item.earning_per_day)
+      : daysInMonth > 0
+        ? Math.round((monthlyGross / daysInMonth) * 100) / 100
+        : 0;
+  const monthGross =
+    item.month_gross !== undefined && item.month_gross !== null
+      ? Number(item.month_gross)
+      : Number(basic + allowance);
+
   return {
     ...item,
     id: String(item.id),
+    payroll_run_id: String(item.payroll_run_id ?? ''),
+    employee_id: String(item.employee_id ?? ''),
+    salary_assignment_id: item.salary_assignment_id !== undefined && item.salary_assignment_id !== null ? String(item.salary_assignment_id) : null,
+    basic_monthly: basicMonthly,
+    housing_monthly: housingMonthly,
+    transport_monthly: transportMonthly,
+    other_monthly_allowance: otherMonthlyAllowance,
+    monthly_gross: monthlyGross,
+    days_in_month: daysInMonth,
+    days_worked: daysWorked,
+    earning_per_day: earningPerDay,
+    month_gross: monthGross,
+    leave_allowance: leaveAllowance,
+    leave_request_id: item.leave_request_id !== undefined && item.leave_request_id !== null ? String(item.leave_request_id) : null,
+    total_gross_with_leave: totalGrossWithLeave,
     basic_salary: basic,
     allowance_total: allowance,
     bonus_total: bonus,
     gross_salary: gross,
+    provident_fund_deduction: Number(item.provident_fund_deduction ?? item.provident_fund_amount ?? 0),
+    voluntary_pension_deduction: Number(item.voluntary_pension_deduction ?? 0),
+    paye_etr: item.paye_etr !== undefined && item.paye_etr !== null ? Number(item.paye_etr) : null,
+    tax_deduction: Number(item.tax_deduction ?? item.tax_amount ?? 0),
+    loan_deduction: Number(item.loan_deduction ?? item.loan_repayment_amount ?? 0),
+    development_levy_deduction: Number(item.development_levy_deduction ?? 0),
+    employer_pf_contribution: Number(item.employer_pf_contribution ?? 0),
+    nsitf_contribution: Number(item.nsitf_contribution ?? 0),
+    nhf_deduction: Number(item.nhf_deduction ?? 0),
+    other_deduction: Number(item.other_deduction ?? 0),
     total_deduction: deduction,
     deduction_total: deduction,
     tax_amount: Number(item.tax_amount ?? item.tax_deduction ?? 0),
@@ -839,10 +889,17 @@ function mapPayrollItem(item: any): PayrollItem {
     loan_repayment_amount: Number(item.loan_repayment_amount ?? item.loan_deduction ?? 0),
     net_salary: net,
     net_payable: net,
+    calculation_status: item.calculation_status || 'calculated',
+    has_qualifying_leave: Boolean(item.has_qualifying_leave),
+    qualifying_leave_id: item.qualifying_leave_id !== undefined && item.qualifying_leave_id !== null ? String(item.qualifying_leave_id) : null,
+    qualifying_leave_type: item.qualifying_leave_type ?? null,
+    qualifying_leave_dates: item.qualifying_leave_dates ?? null,
     payment_status: item.payment_status || 'unpaid',
     employee: item.employee ? {
       ...item.employee,
       id: String(item.employee.id),
+      first_name: item.employee.first_name,
+      last_name: item.employee.last_name,
       name: empName,
       full_name: empName,
       staff_id: item.employee.staff_id,
@@ -864,6 +921,8 @@ function mapPayrollRun(r: any): PayrollRun {
     run_number: r.run_number || `PR-${r.payroll_year || new Date().getFullYear()}-${String(r.id).padStart(3, '0')}`,
     title: r.title || r.period_label || `Payroll Run (${r.period_start} - ${r.period_end})`,
     period_label: r.period_label || r.title,
+    calculation_mode: r.calculation_mode || 'citadel_template',
+    days_in_month: r.days_in_month !== undefined && r.days_in_month !== null ? Number(r.days_in_month) : null,
     total_gross: gross,
     gross_total: gross,
     total_deduction: deduction,
@@ -1090,10 +1149,16 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     notes?: string;
     pay_frequency?: string;
     period_label?: string;
+    calculation_mode?: 'citadel_template' | 'legacy';
+    days_in_month?: number;
+    employee_id?: string | number;
+    employee_ids?: Array<string | number>;
+    employee_overrides?: import('../types/payroll').PayrollEmployeeOverrideInput[];
   }): Promise<PayrollRun> {
     const payload = {
       pay_frequency: data.pay_frequency || 'monthly',
       period_label: data.period_label || data.title,
+      calculation_mode: data.calculation_mode || 'citadel_template',
       ...data,
     };
     const res = await requestLaravelData('/payroll/runs', {
@@ -1101,6 +1166,52 @@ export class LaravelPayrollRepository implements IPayrollRepository {
       body: JSON.stringify(payload),
     });
     return mapPayrollRun(res);
+  }
+
+  async updatePayrollRunItem(
+    runId: string,
+    itemId: string,
+    payload: import('../types/payroll').UpdatePayrollRunItemPayload
+  ): Promise<{ item: PayrollItem; run?: PayrollRun }> {
+    const res = await requestLaravel<any>(`/payroll/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    return {
+      item: mapPayrollItem(res?.data ?? res),
+      run: res?.run ? mapPayrollRun(res.run) : undefined,
+    };
+  }
+
+  async addPayrollRunItem(
+    runId: string,
+    payload: {
+      employee_id: string | number;
+      days_in_month?: number;
+      days_worked?: number;
+      leave_allowance?: number;
+      paye_etr?: number | null;
+      voluntary_pension_deduction?: number;
+      development_levy_deduction?: number;
+    }
+  ): Promise<{ item: PayrollItem; run?: PayrollRun }> {
+    const res = await requestLaravel<any>(`/payroll/runs/${encodeURIComponent(runId)}/items`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      item: mapPayrollItem(res?.data ?? res),
+      run: res?.run ? mapPayrollRun(res.run) : undefined,
+    };
+  }
+
+  async removePayrollRunItem(runId: string, itemId: string): Promise<{ run?: PayrollRun }> {
+    const res = await requestLaravel<any>(`/payroll/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}`, {
+      method: 'DELETE',
+    });
+    return {
+      run: res?.run ? mapPayrollRun(res.run) : undefined,
+    };
   }
 
   async submitPayrollRun(id: string): Promise<PayrollRun> {

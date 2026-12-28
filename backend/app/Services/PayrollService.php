@@ -7,6 +7,7 @@ use App\Domain\Payroll\DTO\EmployeePeriodInput;
 use App\Domain\Payroll\DTO\PayrollLineItem;
 use App\Domain\Payroll\DTO\PayslipSnapshot;
 use App\Domain\Payroll\Engine\PayrollCalculator;
+use App\Domain\Payroll\Rules\StatutoryContributionRule;
 use App\Domain\Payroll\Rules\TaxRuleSet;
 use App\Domain\Payroll\ValueObjects\Money;
 use App\Domain\Payroll\ValueObjects\PayFrequency;
@@ -465,9 +466,35 @@ class PayrollService
             $resolvedEntityId = ! empty($payload['entity_id']) ? Entity::resolveStoredEntityId((string) $payload['entity_id']) : null;
             $explicitTaxRuleCode = ! empty($payload['tax_rule_set']) ? trim((string) $payload['tax_rule_set']) : null;
             $fxRates = is_array($payload['fx_rates'] ?? null) ? $payload['fx_rates'] : [];
+            $calendarPeriodDays = max(1, (int) $periodStart->diffInDays($periodEnd) + 1);
+            $explicitDaysInMonth = isset($payload['days_in_month']) && $payload['days_in_month'] !== null && $payload['days_in_month'] !== ''
+                ? (int) $payload['days_in_month']
+                : null;
+            if ($explicitDaysInMonth !== null && ($explicitDaysInMonth < 1 || $explicitDaysInMonth > 31)) {
+                throw ValidationException::withMessages([
+                    'days_in_month' => ['Number of days in the month must be between 1 and 31.'],
+                ]);
+            }
+            $effectiveDaysInMonth = $explicitDaysInMonth ?? min(31, $calendarPeriodDays);
+
+            $rawEmployeeOverrides = is_array($payload['employee_overrides'] ?? null) ? $payload['employee_overrides'] : [];
+            $overridesByEmployeeId = $this->normalizeEmployeeOverrides($rawEmployeeOverrides);
+
+            $requestedMode = isset($payload['calculation_mode']) ? trim((string) $payload['calculation_mode']) : '';
+            $calculationMode = $requestedMode !== ''
+                ? $requestedMode
+                : (($explicitDaysInMonth !== null || $overridesByEmployeeId !== []) ? 'citadel_template' : 'legacy');
 
             $query = $this->eligibleEmployeesQuery($periodStart, $periodEnd)->with('entity');
-            if (! empty($payload['employee_id'])) {
+            if (! empty($payload['employee_ids']) && is_array($payload['employee_ids'])) {
+                $requestedIds = array_map('intval', $payload['employee_ids']);
+                if (count($requestedIds) !== count(array_unique($requestedIds))) {
+                    throw ValidationException::withMessages([
+                        'employee_ids' => ['Duplicate employees cannot be included in the same payroll run.'],
+                    ]);
+                }
+                $query->whereIn('id', $requestedIds);
+            } elseif (! empty($payload['employee_id'])) {
                 $query->where('id', (int) $payload['employee_id']);
             }
             if ($entityMatches !== []) {
@@ -478,7 +505,7 @@ class PayrollService
                 $query->where('department_id', $normalizedDept);
             }
 
-            $employees = $query->orderBy('full_name')->get();
+            $employees = $query->orderBy('last_name')->orderBy('first_name')->orderBy('full_name')->get();
             if ($employees->isEmpty()) {
                 throw new RuntimeException('No active or mid-period exiting employees found matching the payroll scope.');
             }
@@ -555,9 +582,11 @@ class PayrollService
                     'pay_frequency' => $payFrequency,
                     'entity_id' => $resolvedEntityId,
                     'currency' => $runCurrency,
-                    'tax_rule_code' => $resolvedRunRuleModel?->code,
-                    'tax_rule_hash' => $resolvedRunRuleModel?->rule_hash,
+                    'tax_rule_code' => $calculationMode === 'citadel_template' ? "CITADEL-TEMPLATE-ETR-{$runCurrency}" : $resolvedRunRuleModel?->code,
+                    'tax_rule_hash' => $calculationMode === 'citadel_template' ? null : $resolvedRunRuleModel?->rule_hash,
                     'run_type' => 'regular',
+                    'calculation_mode' => $calculationMode,
+                    'days_in_month' => $effectiveDaysInMonth,
                     'period_start' => $periodStart->toDateString(),
                     'period_end' => $periodEnd->toDateString(),
                     'created_by' => $processedBy,
@@ -571,8 +600,10 @@ class PayrollService
             $run->update([
                 'entity_id' => $resolvedEntityId,
                 'currency' => $runCurrency,
-                'tax_rule_code' => $resolvedRunRuleModel?->code,
-                'tax_rule_hash' => $resolvedRunRuleModel?->rule_hash,
+                'tax_rule_code' => $calculationMode === 'citadel_template' ? "CITADEL-TEMPLATE-ETR-{$runCurrency}" : $resolvedRunRuleModel?->code,
+                'tax_rule_hash' => $calculationMode === 'citadel_template' ? null : $resolvedRunRuleModel?->rule_hash,
+                'calculation_mode' => $calculationMode,
+                'days_in_month' => $effectiveDaysInMonth,
                 'payroll_year' => $periodStart->year,
                 'payroll_month' => $periodStart->month,
                 'payroll_week' => $payload['payroll_week'] ?? null,
@@ -649,6 +680,8 @@ class PayrollService
                 ->get()
                 ->groupBy('employee_id');
 
+            $qualifyingLeavesByEmployee = $this->qualifyingLeaveMap($employeeIds, $periodStart, $periodEnd);
+
             $preloaded = [
                 'assignments' => $allAssignments,
                 'providentFunds' => $providentFundsByEmployee,
@@ -661,6 +694,10 @@ class PayrollService
                 'attendanceStats' => $attendanceStatsByEmployee,
                 'penaltyRules' => $penaltyRules,
                 'prorations' => $prorationsByEmployee,
+                'qualifyingLeaves' => $qualifyingLeavesByEmployee,
+                'calculationMode' => $calculationMode,
+                'daysInMonth' => $effectiveDaysInMonth,
+                'employeeOverrides' => $overridesByEmployeeId,
             ];
 
             foreach ($employees as $employee) {
@@ -671,6 +708,353 @@ class PayrollService
 
             return $run->refresh()->load('items.employee');
         });
+    }
+
+    /**
+     * Update HR-editable Citadel schedule inputs on a draft payroll item and immediately
+     * recalculate every dependent figure via the authoritative `PayrollCalculator` engine.
+     *
+     * Blocked on submitted, approved, processed, or paid runs to guarantee historical immutability.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function updateDraftPayrollItem(PayrollRun $run, PayrollItem $item, array $payload): PayrollItem
+    {
+        return DB::transaction(function () use ($run, $item, $payload): PayrollItem {
+            $lockedRun = PayrollRun::query()->lockForUpdate()->findOrFail($run->id);
+            if ($lockedRun->status !== 'draft') {
+                throw new RuntimeException('Only draft payroll runs can be modified. Submitted, approved, or finalized payroll records are immutable.');
+            }
+
+            $lockedItem = PayrollItem::query()
+                ->where('payroll_run_id', $lockedRun->id)
+                ->lockForUpdate()
+                ->findOrFail($item->id);
+
+            $employee = Employee::query()->with('entity')->findOrFail($lockedItem->employee_id);
+            $periodStart = CarbonImmutable::parse($lockedRun->period_start);
+            $periodEnd = CarbonImmutable::parse($lockedRun->period_end);
+
+            $daysInMonth = array_key_exists('days_in_month', $payload) && $payload['days_in_month'] !== null
+                ? (int) $payload['days_in_month']
+                : (int) ($lockedItem->days_in_month ?: $lockedRun->days_in_month ?: ((int) $periodStart->diffInDays($periodEnd) + 1));
+
+            if ($daysInMonth < 1 || $daysInMonth > 31) {
+                throw ValidationException::withMessages([
+                    'days_in_month' => ['Number of days in the month must be between 1 and 31.'],
+                ]);
+            }
+
+            $daysWorked = array_key_exists('days_worked', $payload) && $payload['days_worked'] !== null
+                ? (int) $payload['days_worked']
+                : (int) ($lockedItem->days_worked ?? $daysInMonth);
+
+            if ($daysWorked < 0 || $daysWorked > $daysInMonth) {
+                throw ValidationException::withMessages([
+                    'days_worked' => ["Days worked ({$daysWorked}) cannot be negative or exceed {$daysInMonth} days in the period."],
+                ]);
+            }
+
+            $leaveAllowance = array_key_exists('leave_allowance', $payload) && $payload['leave_allowance'] !== null
+                ? round((float) $payload['leave_allowance'], 2)
+                : round((float) ($lockedItem->leave_allowance ?? 0), 2);
+
+            if ($leaveAllowance < 0) {
+                throw ValidationException::withMessages([
+                    'leave_allowance' => ['Leave allowance cannot be negative.'],
+                ]);
+            }
+
+            $payeEtr = array_key_exists('paye_etr', $payload)
+                ? ($payload['paye_etr'] === null || $payload['paye_etr'] === '' ? null : (float) $payload['paye_etr'])
+                : ($lockedItem->paye_etr !== null ? (float) $lockedItem->paye_etr : null);
+
+            if ($payeEtr !== null && ($payeEtr < 0 || $payeEtr > 100)) {
+                throw ValidationException::withMessages([
+                    'paye_etr' => ['Effective Tax Rate (ETR) must be between 0% and 100%.'],
+                ]);
+            }
+
+            $voluntaryPension = array_key_exists('voluntary_pension_deduction', $payload) && $payload['voluntary_pension_deduction'] !== null
+                ? round((float) $payload['voluntary_pension_deduction'], 2)
+                : round((float) ($lockedItem->voluntary_pension_deduction ?? 0), 2);
+
+            if ($voluntaryPension < 0) {
+                throw ValidationException::withMessages([
+                    'voluntary_pension_deduction' => ['Voluntary pension contribution cannot be negative.'],
+                ]);
+            }
+
+            $developmentLevy = array_key_exists('development_levy_deduction', $payload) && $payload['development_levy_deduction'] !== null
+                ? round((float) $payload['development_levy_deduction'], 2)
+                : round((float) ($lockedItem->development_levy_deduction ?? 0), 2);
+
+            if ($developmentLevy < 0) {
+                throw ValidationException::withMessages([
+                    'development_levy_deduction' => ['Development levy cannot be negative.'],
+                ]);
+            }
+
+            $qualifyingLeave = $this->validateLeaveAllowanceEligibility(
+                employee: $employee,
+                run: $lockedRun,
+                periodStart: $periodStart,
+                periodEnd: $periodEnd,
+                leaveAllowance: $leaveAllowance,
+                excludeItemId: (int) $lockedItem->id,
+            );
+
+            $assignment = $lockedItem->salary_assignment_id
+                ? EmployeeSalaryTemplate::query()->find($lockedItem->salary_assignment_id)
+                : null;
+            $assignment ??= $this->activeSalaryAssignment($employee->id, $periodEnd);
+            if (! $assignment) {
+                throw new RuntimeException("No effective salary structure assignment exists for {$employee->full_name}.");
+            }
+
+            $loanDeduction = array_key_exists('loan_deduction', $payload) && $payload['loan_deduction'] !== null
+                ? max(0.0, round((float) $payload['loan_deduction'], 2))
+                : round((float) ($lockedItem->loan_deduction ?? 0), 2);
+
+            $overrides = [
+                'days_in_month' => $daysInMonth,
+                'days_worked' => $daysWorked,
+                'leave_allowance' => $leaveAllowance,
+                'leave_request_id' => $leaveAllowance > 0 ? $qualifyingLeave?->id : null,
+                'paye_etr' => $payeEtr,
+                'voluntary_pension_deduction' => $voluntaryPension,
+                'development_levy_deduction' => $developmentLevy,
+                'loan_deduction_override' => $loanDeduction,
+            ];
+
+            // Editing any Citadel schedule field recalculates under the authoritative Citadel template formulas
+            $mode = 'citadel_template';
+            if ($lockedRun->calculation_mode !== 'citadel_template') {
+                $lockedRun->update([
+                    'calculation_mode' => 'citadel_template',
+                    'days_in_month' => $daysInMonth,
+                ]);
+            }
+
+            $updatedItem = $this->createPayrollItem(
+                run: $lockedRun,
+                employee: $employee,
+                periodStart: $periodStart,
+                periodEnd: $periodEnd,
+                preloaded: [
+                    'calculationMode' => $mode,
+                    'daysInMonth' => $daysInMonth,
+                    'employeeOverrides' => [$employee->id => $overrides],
+                    'qualifyingLeaves' => $qualifyingLeave !== null ? [$employee->id => $qualifyingLeave] : [],
+                ],
+                existingItem: $lockedItem,
+            );
+
+            $this->refreshRunTotals($lockedRun);
+
+            return $updatedItem->refresh()->load([
+                'employee:id,staff_id,first_name,last_name,full_name,entity_id,department_id,job_title',
+                'employee.entity:id,name,short_code',
+                'employee.department:id,name',
+                'deductions',
+            ]);
+        });
+    }
+
+    /**
+     * Add an eligible employee into an existing draft payroll run (prevents duplicates & missing assignments).
+     *
+     * @param  array<string, mixed>  $overrides
+     */
+    public function addEmployeeToDraftRun(PayrollRun $run, int $employeeId, array $overrides = []): PayrollItem
+    {
+        return DB::transaction(function () use ($run, $employeeId, $overrides): PayrollItem {
+            $lockedRun = PayrollRun::query()->lockForUpdate()->findOrFail($run->id);
+            if ($lockedRun->status !== 'draft') {
+                throw new RuntimeException('Only draft payroll runs can be modified.');
+            }
+
+            $exists = PayrollItem::query()
+                ->where('payroll_run_id', $lockedRun->id)
+                ->where('employee_id', $employeeId)
+                ->exists();
+            if ($exists) {
+                throw ValidationException::withMessages([
+                    'employee_id' => ['This employee is already included in this payroll run.'],
+                ]);
+            }
+
+            $employee = Employee::query()->with('entity')->findOrFail($employeeId);
+            $periodStart = CarbonImmutable::parse($lockedRun->period_start);
+            $periodEnd = CarbonImmutable::parse($lockedRun->period_end);
+
+            $assignment = $this->activeSalaryAssignment($employee->id, $periodEnd);
+            if (! $assignment) {
+                throw ValidationException::withMessages([
+                    'employee_id' => ["Cannot add {$employee->full_name}: no effective salary structure assignment found for this period."],
+                ]);
+            }
+
+            $daysInMonth = (int) ($overrides['days_in_month'] ?? $lockedRun->days_in_month ?: ((int) $periodStart->diffInDays($periodEnd) + 1));
+            $mode = $lockedRun->calculation_mode ?: 'citadel_template';
+            $qualifyingLeaves = $this->qualifyingLeaveMap([$employee->id], $periodStart, $periodEnd);
+
+            $item = $this->createPayrollItem(
+                run: $lockedRun,
+                employee: $employee,
+                periodStart: $periodStart,
+                periodEnd: $periodEnd,
+                preloaded: [
+                    'calculationMode' => $mode,
+                    'daysInMonth' => $daysInMonth,
+                    'employeeOverrides' => $overrides !== [] ? [$employee->id => $overrides] : [],
+                    'qualifyingLeaves' => $qualifyingLeaves,
+                ],
+            );
+
+            $this->refreshRunTotals($lockedRun);
+
+            return $item->refresh()->load([
+                'employee:id,staff_id,first_name,last_name,full_name,entity_id,department_id,job_title',
+                'employee.entity:id,name,short_code',
+                'employee.department:id,name',
+                'deductions',
+            ]);
+        });
+    }
+
+    /**
+     * Remove an employee item from a draft payroll run and recalculate totals.
+     */
+    public function removeEmployeeFromDraftRun(PayrollRun $run, PayrollItem $item): void
+    {
+        DB::transaction(function () use ($run, $item): void {
+            $lockedRun = PayrollRun::query()->lockForUpdate()->findOrFail($run->id);
+            if ($lockedRun->status !== 'draft') {
+                throw new RuntimeException('Only draft payroll runs can be modified. Submitted, approved, or finalized runs are immutable.');
+            }
+
+            $lockedItem = PayrollItem::query()
+                ->where('payroll_run_id', $lockedRun->id)
+                ->lockForUpdate()
+                ->findOrFail($item->id);
+
+            $lockedItem->deductions()->delete();
+            $lockedItem->delete();
+            $this->refreshRunTotals($lockedRun);
+        });
+    }
+
+    /**
+     * Resolve approved qualifying leave requests overlapping [periodStart, periodEnd] keyed by employee_id.
+     *
+     * @param  array<int, int>  $employeeIds
+     * @return array<int, LeaveRequest>
+     */
+    public function qualifyingLeaveMap(array $employeeIds, CarbonImmutable $periodStart, CarbonImmutable $periodEnd): array
+    {
+        if ($employeeIds === []) {
+            return [];
+        }
+
+        $leaves = LeaveRequest::query()
+            ->whereIn('employee_id', $employeeIds)
+            ->whereIn('status', ['Approved', 'approved'])
+            ->whereDate('start_date', '<=', $periodEnd->toDateString())
+            ->whereDate('end_date', '>=', $periodStart->toDateString())
+            ->orderByDesc('total_days')
+            ->orderBy('id')
+            ->get();
+
+        $map = [];
+        foreach ($leaves as $leave) {
+            $empId = (int) $leave->employee_id;
+            if (! isset($map[$empId])) {
+                $map[$empId] = $leave;
+            }
+        }
+
+        return $map;
+    }
+
+    /**
+     * Validate that an employee qualifies for leave allowance in the payroll month
+     * and has not already received duplicate leave allowance for that leave/month.
+     */
+    private function validateLeaveAllowanceEligibility(
+        Employee $employee,
+        PayrollRun $run,
+        CarbonImmutable $periodStart,
+        CarbonImmutable $periodEnd,
+        float $leaveAllowance,
+        ?int $excludeItemId = null,
+        ?LeaveRequest $preloadedQualifyingLeave = null,
+    ): ?LeaveRequest {
+        $qualifyingLeave = $preloadedQualifyingLeave
+            ?? ($this->qualifyingLeaveMap([$employee->id], $periodStart, $periodEnd)[$employee->id] ?? null);
+
+        if ($leaveAllowance <= 0) {
+            return $qualifyingLeave;
+        }
+
+        if ($qualifyingLeave === null) {
+            throw ValidationException::withMessages([
+                'leave_allowance' => [
+                    "Leave allowance cannot be applied to {$employee->full_name}: no approved qualifying leave record exists for {$periodStart->format('F Y')}.",
+                ],
+            ]);
+        }
+
+        // Prevent duplicate leave allowance for the same leave request or same employee + payroll month in another active run
+        $duplicateQuery = PayrollItem::query()
+            ->join('payroll_runs', 'payroll_items.payroll_run_id', '=', 'payroll_runs.id')
+            ->where('payroll_items.employee_id', $employee->id)
+            ->where('payroll_items.leave_allowance', '>', 0)
+            ->whereNotIn('payroll_runs.status', ['cancelled', 'rejected'])
+            ->where(function ($q) use ($qualifyingLeave, $periodStart): void {
+                $q->where('payroll_items.leave_request_id', $qualifyingLeave->id)
+                    ->orWhere(function ($sameMonth) use ($periodStart): void {
+                        $sameMonth->where('payroll_runs.payroll_year', $periodStart->year)
+                            ->where('payroll_runs.payroll_month', $periodStart->month);
+                    });
+            });
+
+        if ($excludeItemId !== null) {
+            $duplicateQuery->where('payroll_items.id', '!=', $excludeItemId);
+        }
+
+        if ($duplicateQuery->exists()) {
+            throw ValidationException::withMessages([
+                'leave_allowance' => [
+                    "Duplicate leave allowance blocked: {$employee->full_name} already has a leave allowance applied for this qualifying leave / payroll month.",
+                ],
+            ]);
+        }
+
+        return $qualifyingLeave;
+    }
+
+    /**
+     * Normalize employee_overrides passed either as a map keyed by employee_id or as a list of objects.
+     *
+     * @param  array<mixed>  $raw
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeEmployeeOverrides(array $raw): array
+    {
+        $normalized = [];
+        foreach ($raw as $key => $entry) {
+            if (! is_array($entry)) {
+                continue;
+            }
+            $empId = isset($entry['employee_id']) ? (int) $entry['employee_id'] : (is_numeric($key) ? (int) $key : 0);
+            if ($empId <= 0) {
+                continue;
+            }
+            $normalized[$empId] = $entry;
+        }
+
+        return $normalized;
     }
 
     /**
@@ -686,6 +1070,28 @@ class PayrollService
             }
             if ($lockedRun->items->isEmpty()) {
                 throw new RuntimeException('Cannot submit an empty payroll run with no payslips.');
+            }
+
+            $periodStart = CarbonImmutable::parse($lockedRun->period_start);
+            $periodEnd = CarbonImmutable::parse($lockedRun->period_end);
+            $qualifyingLeaves = $this->qualifyingLeaveMap(
+                $lockedRun->items->pluck('employee_id')->map(fn ($id) => (int) $id)->all(),
+                $periodStart,
+                $periodEnd
+            );
+
+            foreach ($lockedRun->items as $item) {
+                $daysInMonth = (int) ($item->days_in_month ?: $lockedRun->days_in_month ?: 30);
+                $daysWorked = (int) ($item->days_worked ?? $daysInMonth);
+                if ($daysInMonth < 1 || $daysInMonth > 31 || $daysWorked < 0 || $daysWorked > $daysInMonth) {
+                    throw new RuntimeException("Invalid working days on employee #{$item->employee_id}: {$daysWorked} of {$daysInMonth}. Correct before submission.");
+                }
+                if ($item->paye_etr !== null && ((float) $item->paye_etr < 0 || (float) $item->paye_etr > 100)) {
+                    throw new RuntimeException("Invalid Effective Tax Rate (ETR) on employee #{$item->employee_id}. Correct before submission.");
+                }
+                if ((float) ($item->leave_allowance ?? 0) > 0 && ! isset($qualifyingLeaves[(int) $item->employee_id])) {
+                    throw new RuntimeException("Employee #{$item->employee_id} has a leave allowance without a qualifying approved leave record in this period.");
+                }
             }
 
             $lockedRun->update([
@@ -935,8 +1341,14 @@ class PayrollService
      *
      * @param  array<string, mixed>  $preloaded
      */
-    private function createPayrollItem(PayrollRun $run, Employee $employee, CarbonImmutable $periodStart, CarbonImmutable $periodEnd, array $preloaded = []): PayrollItem
-    {
+    private function createPayrollItem(
+        PayrollRun $run,
+        Employee $employee,
+        CarbonImmutable $periodStart,
+        CarbonImmutable $periodEnd,
+        array $preloaded = [],
+        ?PayrollItem $existingItem = null,
+    ): PayrollItem {
         $empAssignments = $preloaded['assignments'][$employee->id] ?? null;
         if ($empAssignments !== null) {
             $periodEndStr = $periodEnd->toDateString();
@@ -956,23 +1368,102 @@ class PayrollService
         $employee->loadMissing('entity');
         $empCurrency = PayrollTaxRuleService::resolveEmployeeCurrency($employee);
 
+        $calculationMode = (string) ($preloaded['calculationMode'] ?? $run->calculation_mode ?: 'legacy');
+        $isCitadelMode = $calculationMode === 'citadel_template';
+        $calendarDays = max(1, (int) $periodStart->diffInDays($periodEnd) + 1);
+        $empOverride = is_array($preloaded['employeeOverrides'][$employee->id] ?? null)
+            ? $preloaded['employeeOverrides'][$employee->id]
+            : [];
+
+        $daysInMonth = isset($empOverride['days_in_month']) && $empOverride['days_in_month'] !== null
+            ? (int) $empOverride['days_in_month']
+            : (int) ($preloaded['daysInMonth'] ?? $run->days_in_month ?: min(31, $calendarDays));
+
+        if ($daysInMonth < 1 || $daysInMonth > 31) {
+            throw ValidationException::withMessages([
+                'days_in_month' => ['Number of days in the month must be between 1 and 31.'],
+            ]);
+        }
+
+        $explicitDaysWorked = array_key_exists('days_worked', $empOverride) && $empOverride['days_worked'] !== null
+            ? (int) $empOverride['days_worked']
+            : null;
+        if ($explicitDaysWorked !== null && ($explicitDaysWorked < 0 || $explicitDaysWorked > $daysInMonth)) {
+            throw ValidationException::withMessages([
+                'days_worked' => ["Days worked ({$explicitDaysWorked}) for {$employee->full_name} must be between 0 and {$daysInMonth}."],
+            ]);
+        }
+
+        $leaveAllowance = array_key_exists('leave_allowance', $empOverride) && $empOverride['leave_allowance'] !== null
+            ? round((float) $empOverride['leave_allowance'], 2)
+            : 0.0;
+        if ($leaveAllowance < 0) {
+            throw ValidationException::withMessages([
+                'leave_allowance' => ["Leave allowance for {$employee->full_name} cannot be negative."],
+            ]);
+        }
+
+        $preloadedQualifyingLeave = $preloaded['qualifyingLeaves'][$employee->id] ?? null;
+        $qualifyingLeave = $this->validateLeaveAllowanceEligibility(
+            employee: $employee,
+            run: $run,
+            periodStart: $periodStart,
+            periodEnd: $periodEnd,
+            leaveAllowance: $leaveAllowance,
+            excludeItemId: $existingItem ? (int) $existingItem->id : null,
+            preloadedQualifyingLeave: $preloadedQualifyingLeave instanceof LeaveRequest ? $preloadedQualifyingLeave : null,
+        );
+
+        $overridePayeEtr = array_key_exists('paye_etr', $empOverride) && $empOverride['paye_etr'] !== null && $empOverride['paye_etr'] !== ''
+            ? (float) $empOverride['paye_etr']
+            : null;
+        if ($overridePayeEtr !== null && ($overridePayeEtr < 0 || $overridePayeEtr > 100)) {
+            throw ValidationException::withMessages([
+                'paye_etr' => ["Effective Tax Rate (ETR) for {$employee->full_name} must be between 0% and 100%."],
+            ]);
+        }
+
+        $overrideVoluntaryPension = array_key_exists('voluntary_pension_deduction', $empOverride) && $empOverride['voluntary_pension_deduction'] !== null
+            ? round((float) $empOverride['voluntary_pension_deduction'], 2)
+            : null;
+        if ($overrideVoluntaryPension !== null && $overrideVoluntaryPension < 0) {
+            throw ValidationException::withMessages([
+                'voluntary_pension_deduction' => ["Voluntary pension contribution for {$employee->full_name} cannot be negative."],
+            ]);
+        }
+
+        $overrideDevelopmentLevy = array_key_exists('development_levy_deduction', $empOverride) && $empOverride['development_levy_deduction'] !== null
+            ? round((float) $empOverride['development_levy_deduction'], 2)
+            : null;
+        if ($overrideDevelopmentLevy !== null && $overrideDevelopmentLevy < 0) {
+            throw ValidationException::withMessages([
+                'development_levy_deduction' => ["Development levy for {$employee->full_name} cannot be negative."],
+            ]);
+        }
+
         $prorationRecord = ($preloaded['prorations'][$employee->id] ?? collect())->first();
-        $prorationFactor = $this->resolveProrationFactor($employee, $periodStart, $periodEnd, $prorationRecord);
+        $prorationFactor = $explicitDaysWorked !== null
+            ? round($explicitDaysWorked / max(1, $daysInMonth), 6)
+            : $this->resolveProrationFactor($employee, $periodStart, $periodEnd, $prorationRecord);
 
-        $bonusTotal = array_key_exists('bonuses', $preloaded)
-            ? (float) ($preloaded['bonuses'][$employee->id] ?? 0)
-            : (float) Bonus::query()
-                ->where('employee_id', $employee->id)
-                ->whereBetween('bonus_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
-                ->sum('amount');
+        $bonusTotal = $existingItem !== null
+            ? (float) ($existingItem->bonus_total ?? 0)
+            : (array_key_exists('bonuses', $preloaded)
+                ? (float) ($preloaded['bonuses'][$employee->id] ?? 0)
+                : (float) Bonus::query()
+                    ->where('employee_id', $employee->id)
+                    ->whereBetween('bonus_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+                    ->sum('amount'));
 
-        $loanDeduction = array_key_exists('loans', $preloaded)
-            ? (float) ($preloaded['loans'][$employee->id] ?? 0)
-            : (float) LoanInstallment::query()
-                ->whereHas('loan', fn ($q) => $q->where('employee_id', $employee->id)->where('status', 'active'))
-                ->whereBetween('due_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
-                ->where('status', 'pending')
-                ->sum('amount');
+        $loanDeduction = array_key_exists('loan_deduction_override', $empOverride)
+            ? round((float) $empOverride['loan_deduction_override'], 2)
+            : (array_key_exists('loans', $preloaded)
+                ? (float) ($preloaded['loans'][$employee->id] ?? 0)
+                : (float) LoanInstallment::query()
+                    ->whereHas('loan', fn ($q) => $q->where('employee_id', $employee->id)->where('status', 'active'))
+                    ->whereBetween('due_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
+                    ->where('status', 'pending')
+                    ->sum('amount'));
 
         $hasPreloadedFunds = array_key_exists('providentFunds', $preloaded);
         $fund = $hasPreloadedFunds
@@ -992,8 +1483,8 @@ class PayrollService
                 ->get();
 
         $otResolution = $this->resolvePeriodOvertime($otRecords, $empCurrency, (array) ($preloaded['fxRates'] ?? []));
-        $overtimeHours = $otResolution['hours'];
-        $overtimeAmount = $otResolution['amount'];
+        $overtimeHours = $existingItem !== null ? (float) ($existingItem->overtime_hours ?? 0) : $otResolution['hours'];
+        $overtimeAmount = $existingItem !== null ? (float) ($existingItem->overtime_amount ?? 0) : $otResolution['amount'];
 
         $periodStats = $preloaded['attendanceStats'][$employee->id]
             ?? ($this->computeAttendanceAndLeaveStats([$employee->id], $periodStart, $periodEnd)[$employee->id] ?? [
@@ -1038,28 +1529,60 @@ class PayrollService
             periodStats: $periodStats,
             penaltyRules: $penaltyRules,
             explicitTaxRuleCode: $preloaded['explicitTaxRuleCode'] ?? null,
+            citadelTemplateMode: $isCitadelMode,
+            explicitDaysInMonth: $isCitadelMode ? $daysInMonth : null,
+            explicitDaysWorked: $explicitDaysWorked,
+            leaveAllowance: $leaveAllowance,
+            overridePayeEtr: $overridePayeEtr,
+            overrideVoluntaryPension: $overrideVoluntaryPension,
+            overrideDevelopmentLevy: $overrideDevelopmentLevy,
         );
 
         /** @var PayslipSnapshot $snapshot */
         $snapshot = $calc['snapshot'];
+        $basicMonthly = round((float) $assignment->basic_salary, 2);
+        $housingMonthly = round((float) ($assignment->house_rent ?? 0), 2);
+        $transportMonthly = round((float) ($assignment->conveyance_allowance ?? 0), 2);
+        $otherMonthlyAllowance = round((float) ($assignment->medical_allowance ?? 0) + (float) ($assignment->other_allowance ?? 0), 2);
+        $monthlyGross = round($basicMonthly + $housingMonthly + $transportMonthly + $otherMonthlyAllowance, 2);
+
+        $earningPerDay = (float) $snapshot->earningPerDay->toMajorString();
+        $monthGross = (float) $snapshot->proratedGross->toMajorString();
+        $totalGrossWithLeave = (float) $snapshot->totalGross->toMajorString();
         $basicSalary = (float) $calc['proratedBasic'];
         $allowanceTotal = (float) $calc['proratedAllowances'];
         $taxDeduction = (float) $calc['payeTax'];
         $pfDeduction = (float) $snapshot->employeePension->toMajorString();
+        $voluntaryPension = (float) $calc['voluntaryPension'];
+        $developmentLevy = (float) $calc['developmentLevy'];
         $pfEmployer = (float) $snapshot->employerPension->toMajorString();
         $nhfDeduction = (float) $calc['nhfDeduction'];
         $nsitfContribution = (float) $snapshot->employerNsitf->toMajorString();
         $otherDeduction = round((float) $calc['recurringDeductionTotal'] + (float) $calc['penaltyTotal'] + $nhfDeduction, 2);
         $totalDeduction = (float) $snapshot->totalDeductions->toMajorString();
         $netPayable = (float) $snapshot->netPay->toMajorString();
+        $effectiveEtr = (float) $snapshot->effectiveTaxRatePercent;
 
-        $item = PayrollItem::query()->create([
+        $itemAttributes = [
             'payroll_run_id' => $run->id,
             'employee_id' => $employee->id,
+            'salary_assignment_id' => $assignment->id,
             'pay_frequency' => $run->pay_frequency,
             'currency' => $snapshot->totalGross->currency,
             'tax_rule_code' => $snapshot->taxRuleCode,
             'tax_rule_hash' => $snapshot->taxRuleHash,
+            'basic_monthly' => $basicMonthly,
+            'housing_monthly' => $housingMonthly,
+            'transport_monthly' => $transportMonthly,
+            'other_monthly_allowance' => $otherMonthlyAllowance,
+            'monthly_gross' => $monthlyGross,
+            'days_in_month' => $snapshot->periodDays,
+            'days_worked' => $snapshot->workedDays,
+            'earning_per_day' => $earningPerDay,
+            'month_gross' => $monthGross,
+            'leave_allowance' => $leaveAllowance,
+            'leave_request_id' => $leaveAllowance > 0 ? $qualifyingLeave?->id : null,
+            'total_gross_with_leave' => $totalGrossWithLeave,
             'basic_salary' => $basicSalary,
             'allowance_total' => $allowanceTotal,
             'bonus_total' => $bonusTotal,
@@ -1070,30 +1593,47 @@ class PayrollService
             'leave_days' => (int) ($periodStats['leave_days'] ?? 0),
             'proration_factor' => (float) $snapshot->prorationFactor,
             'loan_deduction' => $loanDeduction,
+            'development_levy_deduction' => $developmentLevy,
             'other_deduction' => $otherDeduction,
             'provident_fund_deduction' => $pfDeduction,
+            'voluntary_pension_deduction' => $voluntaryPension,
+            'paye_etr' => $overridePayeEtr !== null ? round($overridePayeEtr, 4) : round($effectiveEtr, 4),
             'employer_pf_contribution' => $pfEmployer,
             'nsitf_contribution' => $nsitfContribution,
             'tax_deduction' => $taxDeduction,
             'nhf_deduction' => $nhfDeduction,
             'total_deduction' => $totalDeduction,
             'net_payable' => $netPayable,
-            'payment_status' => 'pending',
+            'payment_status' => $existingItem?->payment_status ?: 'pending',
+            'calculation_status' => 'calculated',
             'snapshot_payload' => [
                 'engine' => PayrollCalculator::class,
+                'calculation_mode' => $isCitadelMode ? 'citadel_template' : 'legacy',
                 'currency' => $snapshot->totalGross->currency,
                 'tax_rule_code' => $snapshot->taxRuleCode,
                 'tax_rule_hash' => $snapshot->taxRuleHash,
+                'basic_monthly' => number_format($basicMonthly, 2, '.', ''),
+                'housing_monthly' => number_format($housingMonthly, 2, '.', ''),
+                'transport_monthly' => number_format($transportMonthly, 2, '.', ''),
+                'monthly_gross' => number_format($monthlyGross, 2, '.', ''),
                 'period_days' => $snapshot->periodDays,
                 'worked_days' => $snapshot->workedDays,
                 'proration_factor' => $snapshot->prorationFactor,
+                'earning_per_day' => $snapshot->earningPerDay->toMajorString(),
+                'month_gross' => $snapshot->proratedGross->toMajorString(),
+                'leave_allowance' => number_format($leaveAllowance, 2, '.', ''),
+                'leave_request_id' => $leaveAllowance > 0 ? $qualifyingLeave?->id : null,
                 'total_gross' => $snapshot->totalGross->toMajorString(),
                 'annualized_gross' => $snapshot->annualizedGross->toMajorString(),
                 'total_tax_reliefs' => $snapshot->totalTaxReliefs->toMajorString(),
                 'annual_taxable_income' => $snapshot->annualTaxableIncome->toMajorString(),
                 'paye_tax' => number_format($taxDeduction, 2, '.', ''),
                 'effective_tax_rate_percent' => $snapshot->effectiveTaxRatePercent,
+                'etr_is_manual' => $overridePayeEtr !== null,
                 'employee_pension' => $snapshot->employeePension->toMajorString(),
+                'voluntary_pension' => number_format($voluntaryPension, 2, '.', ''),
+                'loan_deduction' => number_format($loanDeduction, 2, '.', ''),
+                'development_levy' => number_format($developmentLevy, 2, '.', ''),
                 'employer_pension' => $snapshot->employerPension->toMajorString(),
                 'nhf_deduction' => number_format($nhfDeduction, 2, '.', ''),
                 'employer_nsitf' => $snapshot->employerNsitf->toMajorString(),
@@ -1103,9 +1643,17 @@ class PayrollService
                 'unconverted_foreign_overtimes' => $otResolution['unconverted'],
                 'warnings' => $snapshot->warnings,
             ],
-        ]);
+        ];
 
-        // Persist itemized recurring, penalty, and NHF deduction rows for payslip auditability
+        if ($existingItem !== null) {
+            $existingItem->update($itemAttributes);
+            $existingItem->deductions()->delete();
+            $item = $existingItem->refresh();
+        } else {
+            $item = PayrollItem::query()->create($itemAttributes);
+        }
+
+        // Persist itemized recurring, voluntary pension, dev levy, penalty, and NHF deduction rows
         foreach ($calc['deductionLines'] as $line) {
             PayrollItemDeduction::query()->create([
                 'payroll_item_id' => $item->id,
@@ -1117,7 +1665,7 @@ class PayrollService
             ]);
         }
 
-        if ($prorationRecord) {
+        if ($prorationRecord && $existingItem === null) {
             $prorationRecord->update([
                 'payroll_item_id' => $item->id,
                 'payroll_run_id' => $run->id,
@@ -1255,8 +1803,17 @@ class PayrollService
         array $periodStats,
         iterable $penaltyRules,
         ?string $explicitTaxRuleCode = null,
+        bool $citadelTemplateMode = false,
+        ?int $explicitDaysInMonth = null,
+        ?int $explicitDaysWorked = null,
+        float $leaveAllowance = 0.0,
+        ?float $overridePayeEtr = null,
+        ?float $overrideVoluntaryPension = null,
+        ?float $overrideDevelopmentLevy = null,
     ): array {
-        $dbRuleModel = $this->taxRuleService->resolveForEmployee($employee, $explicitTaxRuleCode);
+        $dbRuleModel = $citadelTemplateMode && $explicitTaxRuleCode === null
+            ? null
+            : $this->taxRuleService->resolveForEmployee($employee, $explicitTaxRuleCode);
         $frequencyEnum = $payFrequency === 'weekly' ? PayFrequency::Weekly : PayFrequency::Monthly;
         $period = new PayPeriod(
             code: $periodStart->format('Y-m'),
@@ -1264,15 +1821,21 @@ class PayrollService
             endDate: new DateTimeImmutable($periodEnd->toDateString()),
             frequency: $frequencyEnum,
             prorationBasis: PayPeriod::BASIS_CALENDAR_DAYS,
+            explicitPeriodDays: $explicitDaysInMonth,
         );
 
         // Determine currency: if a DB statutory rule set is explicitly resolved, match its currency
         $effectiveCurrency = $dbRuleModel !== null ? strtoupper($dbRuleModel->currency) : $currency;
 
         $calendarDays = $period->denominatorDays();
-        $explicitDaysWorked = null;
-        if ($prorationRecord !== null && (float) $prorationRecord->proration_factor > 0 && (float) $prorationRecord->proration_factor < 1.0) {
-            $explicitDaysWorked = max(1, min($calendarDays, (int) $prorationRecord->eligible_days));
+        $resolvedExplicitDaysWorked = $explicitDaysWorked;
+        if (
+            $resolvedExplicitDaysWorked === null
+            && $prorationRecord !== null
+            && (float) $prorationRecord->proration_factor > 0
+            && (float) $prorationRecord->proration_factor < 1.0
+        ) {
+            $resolvedExplicitDaysWorked = max(1, min($calendarDays, (int) $prorationRecord->eligible_days));
         }
 
         $hireDateStr = $employee->employment_date?->format('Y-m-d') ?? $periodStart->toDateString();
@@ -1291,8 +1854,8 @@ class PayrollService
         }
 
         // Pre-compute prorated basic & allowances for recurring percentage deductions & penalties
-        $computedProratedFactor = $explicitDaysWorked !== null
-            ? ($explicitDaysWorked / max(1, $calendarDays))
+        $computedProratedFactor = $resolvedExplicitDaysWorked !== null
+            ? ($resolvedExplicitDaysWorked / max(1, $calendarDays))
             : $prorationFactor;
         $proratedBasicPreview = round((float) $assignment->basic_salary * $computedProratedFactor, 2);
         $fullAllowances = (float) ($assignment->house_rent ?? 0)
@@ -1315,6 +1878,8 @@ class PayrollService
         }
 
         $recurringTotal = 0.0;
+        $autoVoluntaryPension = 0.0;
+        $autoDevelopmentLevy = 0.0;
         foreach ($activeDeductions as $deduction) {
             $amt = $deduction->calculation_type === 'percent'
                 ? round(($proratedBasicPreview * (float) $deduction->amount) / 100, 2)
@@ -1322,6 +1887,17 @@ class PayrollService
             if ($amt <= 0) {
                 continue;
             }
+
+            $typeLower = strtolower(trim((string) $deduction->deduction_type));
+            if ($citadelTemplateMode && (str_contains($typeLower, 'voluntary') && str_contains($typeLower, 'pension'))) {
+                $autoVoluntaryPension += $amt;
+                continue;
+            }
+            if ($citadelTemplateMode && str_contains($typeLower, 'development') && str_contains($typeLower, 'levy')) {
+                $autoDevelopmentLevy += $amt;
+                continue;
+            }
+
             $recurringTotal += $amt;
             $deductionLines[] = [
                 'employee_deduction_id' => $deduction->id,
@@ -1339,28 +1915,78 @@ class PayrollService
             );
         }
 
-        $penaltyBreakdown = $this->computeAttendancePenaltiesAndUnpaidLeave(
-            $employee,
-            $proratedBasicPreview,
-            $proratedAllowancesPreview,
-            $periodStart,
-            $periodEnd,
-            $periodStats,
-            $penaltyRules
-        );
-        $penaltyTotal = $penaltyBreakdown['total'];
-        foreach ($penaltyBreakdown['lines'] as $pLine) {
-            $deductionLines[] = $pLine;
+        $voluntaryPension = $overrideVoluntaryPension !== null ? $overrideVoluntaryPension : round($autoVoluntaryPension, 2);
+        if ($voluntaryPension > 0) {
+            $deductionLines[] = [
+                'employee_deduction_id' => null,
+                'deduction_type' => 'voluntary_pension',
+                'amount' => $voluntaryPension,
+                'reason' => 'Voluntary Pension Contribution',
+                'comments' => null,
+            ];
             $voluntaryItems[] = new PayrollLineItem(
-                code: 'PENALTY_'.strtoupper($pLine['deduction_type']),
-                label: $pLine['reason'],
+                code: 'VOLUNTARY_PENSION',
+                label: 'Voluntary Pension Contribution',
                 category: PayrollLineItem::CATEGORY_VOLUNTARY_DEDUCTION,
-                amount: Money::fromMajor(number_format((float) $pLine['amount'], 2, '.', ''), $effectiveCurrency),
+                amount: Money::fromMajor(number_format($voluntaryPension, 2, '.', ''), $effectiveCurrency),
                 taxable: false,
             );
         }
 
+        $developmentLevy = $overrideDevelopmentLevy !== null ? $overrideDevelopmentLevy : round($autoDevelopmentLevy, 2);
+        if ($developmentLevy > 0) {
+            $deductionLines[] = [
+                'employee_deduction_id' => null,
+                'deduction_type' => 'development_levy',
+                'amount' => $developmentLevy,
+                'reason' => 'Development Levy Deduction',
+                'comments' => null,
+            ];
+            $voluntaryItems[] = new PayrollLineItem(
+                code: 'DEVELOPMENT_LEVY',
+                label: 'Development Levy Deduction',
+                category: PayrollLineItem::CATEGORY_VOLUNTARY_DEDUCTION,
+                amount: Money::fromMajor(number_format($developmentLevy, 2, '.', ''), $effectiveCurrency),
+                taxable: false,
+            );
+        }
+
+        $penaltyTotal = 0.0;
+        $unpaidLeaveDeduction = 0.0;
+        if (! $citadelTemplateMode) {
+            $penaltyBreakdown = $this->computeAttendancePenaltiesAndUnpaidLeave(
+                $employee,
+                $proratedBasicPreview,
+                $proratedAllowancesPreview,
+                $periodStart,
+                $periodEnd,
+                $periodStats,
+                $penaltyRules
+            );
+            $penaltyTotal = $penaltyBreakdown['total'];
+            $unpaidLeaveDeduction = $penaltyBreakdown['unpaidLeaveDeduction'];
+            foreach ($penaltyBreakdown['lines'] as $pLine) {
+                $deductionLines[] = $pLine;
+                $voluntaryItems[] = new PayrollLineItem(
+                    code: 'PENALTY_'.strtoupper($pLine['deduction_type']),
+                    label: $pLine['reason'],
+                    category: PayrollLineItem::CATEGORY_VOLUNTARY_DEDUCTION,
+                    amount: Money::fromMajor(number_format((float) $pLine['amount'], 2, '.', ''), $effectiveCurrency),
+                    taxable: false,
+                );
+            }
+        }
+
         $extraEarnings = [];
+        if ($leaveAllowance > 0) {
+            $extraEarnings[] = new PayrollLineItem(
+                code: 'LEAVE_ALLOWANCE',
+                label: 'Leave Allowance',
+                category: PayrollLineItem::CATEGORY_EARNING,
+                amount: Money::fromMajor(number_format($leaveAllowance, 2, '.', ''), $effectiveCurrency),
+                taxable: true,
+            );
+        }
         if ($bonusTotal > 0) {
             $extraEarnings[] = new PayrollLineItem(
                 code: 'BONUS',
@@ -1380,17 +2006,83 @@ class PayrollService
             );
         }
 
-        // Resolve domain TaxRuleSet: DB statutory rule set OR template-derived flat rule set (both run inside PayrollCalculator)
-        $isTemplateMode = $dbRuleModel === null;
-        if ($dbRuleModel !== null) {
+        // Resolve domain TaxRuleSet:
+        //  A) Citadel December Template Schedule Mode (exact Excel formulas: 8% EE / 10% ER BHT Pension, 1% Month-Gross NSITF, PAYE = U7 * ETR / 100)
+        //  B) Explicit DB statutory rule set (e.g. NG-PITA-2020)
+        //  C) Legacy template flat-rate fallback
+        $isTemplateMode = false;
+        $effectiveEtrOverrideString = $overridePayeEtr !== null
+            ? number_format($overridePayeEtr, 4, '.', '')
+            : null;
+
+        if ($citadelTemplateMode && $dbRuleModel === null) {
+            $empPfPct = $fund?->employee_contribution_percent !== null
+                ? (float) $fund->employee_contribution_percent
+                : (((float) ($assignment->provident_fund_percent ?? 0)) > 0 ? (float) $assignment->provident_fund_percent : 8.0);
+            $erPfPct = $fund?->employer_contribution_percent !== null
+                ? (float) $fund->employer_contribution_percent
+                : 10.0;
+
+            if ($effectiveEtrOverrideString === null) {
+                $defaultEtr = max(0.0, min(100.0, (float) ($assignment->tax_percent ?? 0)));
+                $effectiveEtrOverrideString = number_format($defaultEtr, 4, '.', '');
+            }
+
+            $domainRuleSet = TaxRuleSet::fromArray([
+                'code' => "CITADEL-TEMPLATE-ETR-{$effectiveCurrency}",
+                'jurisdiction' => strtoupper((string) ($employee->work_country ?: $employee->entity?->country_code ?: 'NG')),
+                'currency' => $effectiveCurrency,
+                'effective_from' => '2000-01-01',
+                'effective_to' => null,
+                'rounding_mode' => 'half_up',
+                'minimum_tax_rate' => '0',
+                'relief_strategy' => TaxRuleSet::RELIEF_NONE,
+                'relief_params' => [],
+                'brackets' => [
+                    ['band_width_annual' => null, 'rate' => '0', 'label' => 'Citadel Per-Employee ETR Mode'],
+                ],
+                'statutory_rules' => [
+                    [
+                        'code' => 'PENSION_EMP',
+                        'name' => 'Employee Pension Contribution (8% BHT)',
+                        'rate' => number_format($empPfPct / 100, 6, '.', ''),
+                        'base' => StatutoryContributionRule::BASE_BHT,
+                        'side' => StatutoryContributionRule::SIDE_EMPLOYEE,
+                        'tax_deductible' => true,
+                        'opt_in_flag' => 'pension',
+                    ],
+                    [
+                        'code' => 'PENSION_ER',
+                        'name' => 'Employer Pension Contribution (10% BHT)',
+                        'rate' => number_format($erPfPct / 100, 6, '.', ''),
+                        'base' => StatutoryContributionRule::BASE_BHT,
+                        'side' => StatutoryContributionRule::SIDE_EMPLOYER,
+                        'tax_deductible' => false,
+                        'opt_in_flag' => 'pension',
+                    ],
+                    [
+                        'code' => 'NSITF',
+                        'name' => 'NSITF Employer Contribution (1% Month Gross)',
+                        'rate' => '0.01',
+                        'base' => StatutoryContributionRule::BASE_PERIOD_GROSS,
+                        'side' => StatutoryContributionRule::SIDE_EMPLOYER,
+                        'tax_deductible' => false,
+                        'opt_in_flag' => 'nsitf',
+                    ],
+                ],
+                'verified_by_legal' => true,
+            ]);
+            $statutoryFlags = ['pension' => true, 'nhf' => false, 'nhis' => false, 'nsitf' => true];
+        } elseif ($dbRuleModel !== null) {
             $domainRuleSet = $dbRuleModel->toDomainRuleSet();
             $statutoryFlags = [
                 'pension' => true,
-                'nhf' => true,
+                'nhf' => ! $citadelTemplateMode,
                 'nhis' => false,
                 'nsitf' => true,
             ];
         } else {
+            $isTemplateMode = true;
             $fallbackPf = (float) ($assignment->provident_fund_percent ?? 0);
             $empPfPct = (float) ($fund?->employee_contribution_percent ?? $fallbackPf);
             $erPfPct = (float) ($fund?->employer_contribution_percent ?? $fallbackPf);
@@ -1419,7 +2111,7 @@ class PayrollService
                     'opt_in_flag' => 'pension',
                 ];
             }
-            if ($taxPct > 0) {
+            if ($taxPct > 0 && $effectiveEtrOverrideString === null) {
                 $statutoryRules[] = [
                     'code' => 'PAYE_BASIC_FLAT',
                     'name' => 'Template Flat Tax on Basic',
@@ -1471,10 +2163,11 @@ class PayrollService
 
         $input = new EmployeePeriodInput(
             compensation: $comp,
-            explicitDaysWorked: $explicitDaysWorked,
-            unpaidLeaveDays: 0, // Unpaid leave is deducted via itemized voluntary deduction line above
+            explicitDaysWorked: $resolvedExplicitDaysWorked,
+            unpaidLeaveDays: 0,
             extraEarnings: $extraEarnings,
             voluntaryDeductions: $voluntaryItems,
+            overridePayeEffectiveRatePercent: $effectiveEtrOverrideString,
         );
 
         $snapshot = $this->calculator->calculate($input, $period, $domainRuleSet);
@@ -1492,7 +2185,7 @@ class PayrollService
         $payeTax = (float) $snapshot->payeTax->toMajorString();
         $nhfDeduction = 0.0;
         foreach ($snapshot->deductions as $ded) {
-            if ($isTemplateMode && $ded->code === 'PAYE_BASIC_FLAT') {
+            if ($isTemplateMode && $ded->code === 'PAYE_BASIC_FLAT' && $effectiveEtrOverrideString === null) {
                 $payeTax = (float) $ded->amount->toMajorString();
             } elseif ($ded->code === 'NHF') {
                 $nhfDeduction = (float) $ded->amount->toMajorString();
@@ -1512,9 +2205,11 @@ class PayrollService
             'proratedAllowances' => round($proratedAllowances, 2),
             'payeTax' => round($payeTax, 2),
             'nhfDeduction' => round($nhfDeduction, 2),
+            'voluntaryPension' => round($voluntaryPension, 2),
+            'developmentLevy' => round($developmentLevy, 2),
             'recurringDeductionTotal' => round($recurringTotal, 2),
             'penaltyTotal' => round($penaltyTotal, 2),
-            'unpaidLeaveDeduction' => round($penaltyBreakdown['unpaidLeaveDeduction'], 2),
+            'unpaidLeaveDeduction' => round($unpaidLeaveDeduction, 2),
             'deductionLines' => $deductionLines,
         ];
     }
@@ -2183,7 +2878,7 @@ class PayrollService
         $run->update([
             'gross_total' => PayrollItem::query()
                 ->where('payroll_run_id', $run->id)
-                ->selectRaw('COALESCE(SUM(basic_salary + allowance_total + bonus_total + overtime_amount), 0) as total')
+                ->selectRaw('COALESCE(SUM(CASE WHEN total_gross_with_leave > 0 THEN total_gross_with_leave ELSE basic_salary + allowance_total + leave_allowance + bonus_total + overtime_amount END), 0) as total')
                 ->value('total'),
             'deduction_total' => $run->items()->sum('total_deduction'),
             'net_total' => $run->items()->sum('net_payable'),
