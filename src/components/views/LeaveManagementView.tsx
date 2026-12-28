@@ -1053,15 +1053,28 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
           </div>
         )}
 
+        {/* Payroll Leave Allowance Eligibility Banner (when Approved) */}
+        {req.status === 'Approved' && (
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                Approved leave — <strong>Leave Allowance</strong> is now unlocked for this employee in Payroll for{' '}
+                <strong>{req.startDate?.slice(0, 7) || 'this month'}</strong>.
+              </span>
+            </span>
+          </div>
+        )}
+
         {/* Two-Stage Approval Lifecycle Tracker */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[#174EA6]" />
-              <span>Two-Stage Approval Workflow</span>
+              <span>Approval Progress</span>
             </h4>
             <span className="text-[11px] text-slate-500">
-              Employee → {req.managerName || 'Direct HR'} → HR Final
+              1. Applied → 2. {req.managerName || 'Direct HR'} → 3. HR Final
             </span>
           </div>
 
@@ -1099,16 +1112,16 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-800 font-medium mt-1 truncate">
-                {req.managerActorName || req.managerName || 'Direct to HR (Top-Level)'}
+                {req.managerActorName || req.managerName || 'Direct to HR'}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 {rejectedAtManager
-                  ? `Rejected ${req.managerActedAt ? `(${formatDateTime(req.managerActedAt)})` : ''}`
+                  ? `Declined ${req.managerActedAt ? `(${formatDateTime(req.managerActedAt)})` : ''}`
                   : req.managerActedAt
                   ? `Approved ${formatDateTime(req.managerActedAt)}`
                   : managerApproved
-                  ? 'Cleared to HR'
-                  : 'Awaiting Supervisor Action'}
+                  ? 'Sent to HR'
+                  : 'Waiting for Manager'}
               </p>
             </div>
 
@@ -1141,14 +1154,14 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 {rejectedAtHr
-                  ? `Rejected ${req.hrActedAt ? `(${formatDateTime(req.hrActedAt)})` : ''}`
+                  ? `Declined ${req.hrActedAt ? `(${formatDateTime(req.hrActedAt)})` : ''}`
                   : rejectedAtManager
-                  ? 'Stopped at Stage 1'
+                  ? 'Stopped at Manager review'
                   : hrApproved
-                  ? `Final Approved ${req.hrActedAt ? `(${formatDateTime(req.hrActedAt)})` : ''}`
+                  ? `Approved ${req.hrActedAt ? `(${formatDateTime(req.hrActedAt)})` : ''}`
                   : req.approvalStage === 'HR' && isPending
-                  ? 'Awaiting HR Final Decision'
-                  : 'Queued after Manager approval'}
+                  ? 'Waiting for HR Approval'
+                  : 'Next after Manager approves'}
               </p>
             </div>
           </div>
@@ -1216,19 +1229,19 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
             </h4>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
               <div>
-                <dt className="text-slate-500 font-medium">Designated Cover</dt>
+                <dt className="text-slate-500 font-medium">Covering Colleague</dt>
                 <dd className="font-semibold text-slate-900 mt-0.5">
                   {req.handoverColleague || req.relievingStaffName || 'Not specified'}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500 font-medium">Direct Supervisor</dt>
+                <dt className="text-slate-500 font-medium">Line Manager</dt>
                 <dd className="font-semibold text-slate-800 mt-0.5">
                   {req.managerName || 'Direct HR Route'}
                 </dd>
               </div>
               <div className="col-span-2">
-                <dt className="text-slate-500 font-medium">Current Stage</dt>
+                <dt className="text-slate-500 font-medium">Current Step</dt>
                 <dd className="font-semibold text-slate-900 mt-0.5">
                   {req.status === 'Rejected'
                     ? `Stopped at ${req.stoppedAtStage || req.approvalStage}`
@@ -1242,7 +1255,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
         {/* Reason for Leave */}
         <div className="pt-5 border-t border-slate-100 space-y-2">
           <h4 className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-            Stated Justification &amp; Reason
+            Reason for Leave
           </h4>
           <p className="text-[13px] text-slate-700 leading-relaxed">
             {req.reason}
@@ -1254,7 +1267,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
           <div className="flex items-center gap-3">
             <FileText className="w-4 h-4 text-slate-400 shrink-0" />
             <div>
-              <p className="text-xs font-semibold text-slate-900">Leave Authorization Record</p>
+              <p className="text-xs font-semibold text-slate-900">Leave Summary</p>
               <span className="text-[11px] text-slate-500 font-mono tabular-nums">
                 Ref #{req.id} · {req.status}
               </span>
@@ -1330,14 +1343,14 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-1 min-w-0">
             <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 tracking-tight leading-tight">
-              Leave Requests &amp; Two-Stage Approvals
+              Leave Requests &amp; Approvals
             </h1>
             <p className="text-xs text-slate-500 max-w-2xl">
               {isHrOrAdmin
-                ? 'HR oversees all leave requests across Stage 1 (Direct Supervisor) and Stage 2 (HR Final Approval).'
+                ? '1. Staff applies → 2. Manager reviews → 3. HR approves. Approved leave automatically unlocks Leave Allowance for that employee in Payroll.'
                 : hasManagerCapability
-                ? 'Review team leave requests awaiting Stage 1 Manager approval, and track your own leave balances.'
-                : 'Submit leave requests to your direct supervisor, track two-stage approval progress, and monitor your balances.'}
+                ? 'Review team leave requests waiting for your approval, and apply for or track your own leave.'
+                : 'Apply for leave, see your remaining leave days, and track Manager and HR approval status.'}
             </p>
           </div>
 
@@ -1799,7 +1812,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Annual Quota</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Days per Year</label>
                   <input
                     type="number"
                     min={0}
@@ -1811,7 +1824,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Carry Forward</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Rollover Days</label>
                   <input
                     type="number"
                     min={0}
@@ -1829,7 +1842,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                       checked={ltEncashable}
                       onChange={(e) => setLtEncashable(e.target.checked)}
                     />
-                    <span>Paid / Encashable</span>
+                    <span>Paid Leave</span>
                   </label>
                   <button
                     type="submit"
@@ -1845,10 +1858,10 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold">
                     <tr>
-                      <th className="py-2.5 px-3">Name</th>
-                      <th className="py-2.5 px-3">Annual Quota</th>
-                      <th className="py-2.5 px-3">Paid / Encashable</th>
-                      <th className="py-2.5 px-3">Carry Forward</th>
+                      <th className="py-2.5 px-3">Leave Type</th>
+                      <th className="py-2.5 px-3">Days per Year</th>
+                      <th className="py-2.5 px-3">Paid Leave</th>
+                      <th className="py-2.5 px-3">Rollover Days</th>
                       <th className="py-2.5 px-3 text-right">Actions</th>
                     </tr>
                   </thead>

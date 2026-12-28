@@ -203,20 +203,36 @@ export const PayrollView: React.FC = () => {
     setTimeout(() => setActionErrorMessage(null), 6000);
   };
 
+  const [showStatutoryDetails, setShowStatutoryDetails] = useState(false);
+
+  const buildDefaultWizardData = (monthIso?: string) => {
+    const now = new Date();
+    const [yStr, mStr] = (monthIso || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`).split('-');
+    const y = Number(yStr) || now.getFullYear();
+    const m = Number(mStr) || now.getMonth() + 1;
+    const lastDay = new Date(y, m, 0).getDate();
+    const monthLabel = new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    return {
+      title: `${monthLabel} Monthly Payroll Run`,
+      period_start: `${y}-${String(m).padStart(2, '0')}-01`,
+      period_end: `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
+      pay_date: `${y}-${String(m).padStart(2, '0')}-${String(Math.min(28, lastDay)).padStart(2, '0')}`,
+      days_in_month: lastDay,
+      notes: 'Monthly payroll cycle using the approved Citadel payroll schedule.',
+    };
+  };
+
   // Stepper state for Pay Run Generation Wizard
   const [wizardStep, setWizardStep] = useState(1);
-  const [wizardData, setWizardData] = useState({
-    title: `November ${new Date().getFullYear()} Monthly Payroll Run`,
-    period_start: `${new Date().getFullYear()}-11-01`,
-    period_end: `${new Date().getFullYear()}-11-30`,
-    pay_date: `${new Date().getFullYear()}-11-28`,
-    days_in_month: 30,
-    notes: 'Standard monthly executive, academic, and administrative payroll cycle.',
-  });
+  const [wizardData, setWizardData] = useState(() => buildDefaultWizardData());
+  const [wizardScopeMode, setWizardScopeMode] = useState<'all' | 'single'>('all');
+  const [wizardSingleEmployeeId, setWizardSingleEmployeeId] = useState<string>('');
+  const [wizardStaffSearch, setWizardStaffSearch] = useState<string>('');
   const [wizardExcludedIds, setWizardExcludedIds] = useState<string[]>([]);
   const [wizardCustomDaysWorked, setWizardCustomDaysWorked] = useState<Record<string, number>>({});
 
-  // Structure Form State
+  // Structure Form State (default Citadel 40% Basic / 30% Housing / 30% Transport split on ₦300,000 Gross)
+  const [structureGrossInput, setStructureGrossInput] = useState<number>(300000);
   const [structureForm, setStructureForm] = useState<{
     name: string;
     basic_salary: number;
@@ -225,17 +241,33 @@ export const PayrollView: React.FC = () => {
     deductions: Array<{ name: string; amount: number; is_percentage?: boolean }>;
   }>({
     name: '',
-    basic_salary: 300000,
+    basic_salary: 120000,
     description: '',
     allowances: [
-      { name: 'Housing Allowance', amount: 100000 },
-      { name: 'Transport Allowance', amount: 40000 },
+      { name: 'Housing Allowance (30%)', amount: 90000 },
+      { name: 'Transport Allowance (30%)', amount: 90000 },
     ],
     deductions: [
-      { name: 'Statutory PAYE Tax', amount: 35000 },
-      { name: 'Pension Contribution (8%)', amount: 24000 },
+      { name: 'Employee Pension Contribution (8%)', amount: 8, is_percentage: true },
     ],
   });
+
+  const applyCitadelGrossSplit = (monthlyGross: number) => {
+    const cleanGross = Math.max(0, Math.round(monthlyGross * 100) / 100);
+    const basic = Math.round(cleanGross * 0.4 * 100) / 100;
+    const housing = Math.round(cleanGross * 0.3 * 100) / 100;
+    const transport = Math.round((cleanGross - basic - housing) * 100) / 100;
+    setStructureGrossInput(cleanGross);
+    setStructureForm((prev) => ({
+      ...prev,
+      basic_salary: basic,
+      allowances: [
+        { name: 'Housing Allowance (30%)', amount: housing },
+        { name: 'Transport Allowance (30%)', amount: transport },
+      ],
+      deductions: [{ name: 'Employee Pension Contribution (8%)', amount: 8, is_percentage: true }],
+    }));
+  };
 
   // Assignment Form State
   const [assignmentForm, setAssignmentForm] = useState({
@@ -249,11 +281,12 @@ export const PayrollView: React.FC = () => {
   // Loan Form State
   const [loanForm, setLoanForm] = useState({
     employee_id: '',
-    loan_type: 'Staff Appliance & Personal Advance',
+    loan_type: 'Staff Personal Advance',
     principal_amount: 200000,
     interest_rate: 0,
     total_installments: 10,
     monthly_installment: 20000,
+    first_installment_date: new Date().toISOString().split('T')[0],
     notes: '',
   });
 
@@ -476,38 +509,64 @@ export const PayrollView: React.FC = () => {
   }, [employees, assignments]);
 
   const wizardSelectedEmployees = useMemo(() => {
+    if (wizardScopeMode === 'single') {
+      const targetId = wizardSingleEmployeeId || wizardEligibleEmployees[0]?.id || '';
+      return targetId ? wizardEligibleEmployees.filter((e) => String(e.id) === String(targetId)) : [];
+    }
     const excluded = new Set(wizardExcludedIds.map(String));
     return wizardEligibleEmployees.filter((e) => !excluded.has(String(e.id)));
-  }, [wizardEligibleEmployees, wizardExcludedIds]);
+  }, [wizardEligibleEmployees, wizardExcludedIds, wizardScopeMode, wizardSingleEmployeeId]);
 
-  const wizardSummary = useMemo(
-    () =>
-      calculatePayrollDraftSummary({
-        employees: wizardSelectedEmployees.length > 0 || wizardExcludedIds.length > 0 ? wizardSelectedEmployees : employees,
-        assignments,
-        templates,
-        loans,
-        deductions,
-      }),
-    [employees, wizardSelectedEmployees, wizardExcludedIds.length, assignments, templates, loans, deductions]
-  );
+  const wizardSummary = useMemo(() => {
+    const selectedIds =
+      wizardScopeMode === 'single' || wizardExcludedIds.length > 0
+        ? wizardSelectedEmployees.map((e) => String(e.id))
+        : undefined;
+    return calculatePayrollDraftSummary({
+      employees,
+      assignments,
+      templates,
+      loans,
+      deductions,
+      selectedEmployeeIds: selectedIds,
+      daysInMonth: wizardData.days_in_month,
+      customDaysWorked: wizardCustomDaysWorked,
+    });
+  }, [
+    employees,
+    wizardSelectedEmployees,
+    wizardScopeMode,
+    wizardExcludedIds.length,
+    wizardData.days_in_month,
+    wizardCustomDaysWorked,
+    assignments,
+    templates,
+    loans,
+    deductions,
+  ]);
 
   // Stepper Items for Pay Run Modal
   const wizardSteps: StepItem[] = [
-    { id: '1', title: 'Select Period', subtitle: 'Dates & Run Title' },
-    { id: '2', title: 'Details', subtitle: 'Scope & Headcount' },
-    { id: '3', title: 'Verify', subtitle: 'Calculations & Taxes' },
-    { id: '4', title: 'Finish', subtitle: 'Generate Pay Run' },
+    { id: '1', title: 'Select Period', subtitle: 'Month & Days' },
+    { id: '2', title: 'Details', subtitle: 'Staff & Days Worked' },
+    { id: '3', title: 'Verify', subtitle: 'Preview Totals' },
+    { id: '4', title: 'Finish', subtitle: 'Create Draft' },
   ];
 
   // Handle Pay Run Draft Generation
   const handleGeneratePayRun = async () => {
     try {
       const daysInMonth = Math.max(1, Math.min(31, Number(wizardData.days_in_month) || 30));
-      const hasCustomSelection = wizardExcludedIds.length > 0 && wizardEligibleEmployees.length > 0;
+      const hasCustomSelection =
+        (wizardScopeMode === 'single' || wizardExcludedIds.length > 0) && wizardEligibleEmployees.length > 0;
       const selectedEmployeeIds = hasCustomSelection
         ? wizardSelectedEmployees.map((e) => e.id)
         : undefined;
+
+      if (hasCustomSelection && (!selectedEmployeeIds || selectedEmployeeIds.length === 0)) {
+        showError('Please select at least one employee to include in this pay run.');
+        return;
+      }
 
       const employeeOverrides = Object.entries(wizardCustomDaysWorked)
         .filter(([empId, dw]) => {
@@ -549,10 +608,14 @@ export const PayrollView: React.FC = () => {
 
       setIsPayRunModalOpen(false);
       setWizardStep(1);
+      setWizardScopeMode('all');
+      setWizardSingleEmployeeId('');
+      setWizardStaffSearch('');
       setWizardExcludedIds([]);
       setWizardCustomDaysWorked({});
-      showNotification(`Pay run ${created.run_number} draft successfully created!`);
-      loadData();
+      showNotification(`Pay run ${created.run_number} draft created — opening the 18-column schedule so you can edit Days Worked, Leave Allowance, and ETR %.`);
+      void loadData();
+      void handleOpenRunBreakdown(created);
     } catch (err: any) {
       showError(`Failed to generate pay run: ${err?.message || 'Unknown error'}`);
     }
@@ -959,19 +1022,10 @@ export const PayrollView: React.FC = () => {
 
   // Open Pay Run Wizard pre-populated with summaryMonth dates
   const openPayRunWizardForMonth = (monthStr = summaryMonth) => {
-    const [yearStr, monStr] = monthStr.split('-');
-    const y = Number(yearStr) || new Date().getFullYear();
-    const m = Number(monStr) || new Date().getMonth() + 1;
-    const lastDay = new Date(y, m, 0).getDate();
-    const monthLabel = new Date(y, m - 1, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
-    setWizardData({
-      title: `${monthLabel} Monthly Payroll Run`,
-      period_start: `${y}-${String(m).padStart(2, '0')}-01`,
-      period_end: `${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`,
-      pay_date: `${y}-${String(m).padStart(2, '0')}-${String(Math.min(28, lastDay)).padStart(2, '0')}`,
-      days_in_month: lastDay,
-      notes: 'Standard monthly payroll cycle including approved overtime & attendance accruals.',
-    });
+    setWizardData(buildDefaultWizardData(monthStr));
+    setWizardScopeMode('all');
+    setWizardSingleEmployeeId('');
+    setWizardStaffSearch('');
     setWizardExcludedIds([]);
     setWizardCustomDaysWorked({});
     setWizardStep(1);
@@ -1015,16 +1069,25 @@ export const PayrollView: React.FC = () => {
       ['Employee', empName],
       ['Staff ID', item.employee?.staff_id || '—'],
       ['Pay Run', item.payroll_run?.run_number || item.payroll_run?.period_label || item.payroll_run_id],
-      ['Basic Salary', String(Number(item.basic_salary || 0))],
-      ['Allowances', String(Number(item.allowance_total || 0))],
-      ['Overtime', String(Number(item.overtime_amount || 0))],
-      ['Gross Pay', String(Number(item.gross_salary || 0))],
+      ...(item.days_in_month ? [['Days Worked', `${item.days_worked ?? item.days_in_month} of ${item.days_in_month} days`]] : []),
+      ...(item.earning_per_day !== undefined ? [['Earning per Day', String(Number(item.earning_per_day || 0))]] : []),
+      ['Basic Salary', String(Number(item.basic_monthly ?? item.basic_salary ?? 0))],
+      ...(item.housing_monthly !== undefined ? [['Housing (30%)', String(Number(item.housing_monthly || 0))]] : []),
+      ...(item.transport_monthly !== undefined ? [['Transport (30%)', String(Number(item.transport_monthly || 0))]] : []),
+      ['Month Gross', String(Number(item.month_gross ?? item.gross_salary ?? 0))],
+      ['Leave Allowance', String(Number(item.leave_allowance ?? 0))],
+      ['Total Gross (with Leave)', String(Number(item.total_gross_with_leave ?? item.gross_salary ?? 0))],
+      ['Pension Contribution (8%)', String(Number(item.provident_fund_amount ?? item.provident_fund_deduction ?? 0))],
+      ['Voluntary Pension', String(Number(item.voluntary_pension_deduction ?? 0))],
+      ['PAYE Effective Tax Rate (%)', String(Number(item.paye_etr ?? 0))],
       ['PAYE Tax', String(Number(item.tax_amount ?? item.tax_deduction ?? 0))],
-      ['Pension / PF', String(Number(item.provident_fund_amount ?? item.provident_fund_deduction ?? 0))],
       ['Loan Deduction', String(Number(item.loan_repayment_amount ?? item.loan_deduction ?? 0))],
+      ['Development Levy', String(Number(item.development_levy_deduction ?? 0))],
       ['Other Deductions', String(Number(item.other_deduction || 0))],
       ['Total Deductions', String(Number(item.total_deduction ?? item.deduction_total ?? 0))],
-      ['Net Pay', String(Number(item.net_salary ?? item.net_payable ?? 0))],
+      ['Monthly Net Pay', String(Number(item.net_salary ?? item.net_payable ?? 0))],
+      ['Employer Pension Benefit (Not Deducted)', String(Number(item.employer_pf_contribution ?? 0))],
+      ['NSITF Benefit (Not Deducted)', String(Number(item.nsitf_contribution ?? 0))],
       ['Payment Status', item.payment_status || 'pending'],
     ];
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -1155,6 +1218,7 @@ export const PayrollView: React.FC = () => {
         monthly_installment: Number(loanForm.monthly_installment),
         total_installments: Number(loanForm.total_installments),
         disbursed_at: new Date().toISOString().split('T')[0],
+        first_installment_date: loanForm.first_installment_date || new Date().toISOString().split('T')[0],
         notes: loanForm.notes,
       });
       await auditRepository.logAction({
@@ -1614,13 +1678,13 @@ export const PayrollView: React.FC = () => {
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
             <Banknote className="w-3.5 h-3.5 text-[#174EA6]" />
-            <span>Multi-Entity Treasury &amp; Compensation</span>
+            <span>Citadel Payroll</span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
             Payroll & Compensation Management
           </h1>
           <p className="text-xs text-slate-500 max-w-2xl">
-            Consolidated pay structures, Nigerian statutory PAYE, Pension &amp; NHF deductions, revolving loans, payslips, and bank disbursements across CGCC, CSOG, and Citadel Holdings.
+            Set staff salaries, run monthly or partial-month payroll, edit Days Worked, Leave Allowance, and ETR % per employee, and submit for approval.
           </p>
         </div>
 
@@ -1666,10 +1730,7 @@ export const PayrollView: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => {
-                setWizardStep(1);
-                setIsPayRunModalOpen(true);
-              }}
+              onClick={() => openPayRunWizardForMonth(summaryMonth)}
               className="flex items-center gap-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white px-4 py-2 rounded-lg text-xs font-semibold border border-[#174EA6] transition-colors active:scale-[0.98] cursor-pointer"
             >
               <Plus className="w-4 h-4 text-white" />
@@ -1763,119 +1824,172 @@ export const PayrollView: React.FC = () => {
         </div>
       </div>
 
-      {/* Active Nigerian Statutory Compliance Ledger */}
+      {/* Simple 3-Step Payroll Guide & Compact Statutory Rules Strip */}
       {payrollPerms.canManagePayroll && (
-        <section
-          aria-label="Nigerian Statutory Compliance Basis"
-          className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-slate-50/70 border-b border-slate-200/80">
-            <div className="flex items-center gap-2.5">
-              <span className="w-7 h-7 rounded-lg bg-[#174EA6]/8 border border-[#174EA6]/15 text-[#174EA6] flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-3.5 h-3.5" />
-              </span>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <h2 className="text-xs font-semibold text-slate-900 tracking-tight">
-                  Nigerian Statutory Basis
-                </h2>
-                <span className="text-slate-300 hidden sm:inline" aria-hidden="true">·</span>
-                <span className="text-[11px] font-medium text-slate-500">
-                  PITA (Finance Act) &amp; PRA 2014 Compliance Schedule
-                </span>
-              </div>
-            </div>
+        <div className="space-y-3">
+          {/* Plain-English 3-Step Workflow Guide */}
+          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab(metrics.assignedStaffCount < employees.length ? 'assignments' : 'structures')}
+                className="text-left p-3 rounded-lg bg-slate-50/80 hover:bg-blue-50/60 border border-slate-200/80 hover:border-blue-200 transition cursor-pointer group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A]">
+                    <span className="w-5 h-5 rounded-full bg-[#174EA6] text-white text-[10px] font-bold flex items-center justify-center shrink-0">1</span>
+                    Set Staff Salaries
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#174EA6] tabular-nums">
+                    {metrics.assignedStaffCount}/{employees.length} ready
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  Create 40% Basic / 30% Housing / 30% Transport salary templates and assign each employee.
+                </p>
+              </button>
 
-            <div className="flex items-center gap-3">
-              <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
-                Active Policy
-              </span>
+              <button
+                type="button"
+                onClick={() => openPayRunWizardForMonth(summaryMonth)}
+                className="text-left p-3 rounded-lg bg-blue-50/50 hover:bg-blue-50 border border-blue-200/80 transition cursor-pointer group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A]">
+                    <span className="w-5 h-5 rounded-full bg-[#174EA6] text-white text-[10px] font-bold flex items-center justify-center shrink-0">2</span>
+                    Run &amp; Edit Schedule
+                  </span>
+                  <span className="text-[11px] font-semibold text-[#174EA6] group-hover:translate-x-0.5 transition-transform">
+                    Start →
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                  Run for all staff or 1 employee, then edit Days Worked, Leave Allowance, ETR %, Voluntary Pension &amp; Dev Levy.
+                </p>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
-                  setStatutoryDraft({
-                    ...statutoryRates,
-                    payeBrackets: statutoryRates.payeBrackets.map((b) => ({ ...b })),
-                  });
-                  setStatutoryErrors([]);
-                  setIsStatutoryModalOpen(true);
+                  setActiveTab('runs');
+                  const firstPendingOrDraft = runs.find((r) => ['draft', 'pending_approval'].includes(String(r.status).toLowerCase()));
+                  if (firstPendingOrDraft) void handleOpenRunBreakdown(firstPendingOrDraft);
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 hover:text-[#0B1F3A] border border-slate-200 hover:border-slate-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                className="text-left p-3 rounded-lg bg-slate-50/80 hover:bg-emerald-50/60 border border-slate-200/80 hover:border-emerald-200 transition cursor-pointer group"
               >
-                <Sliders className="w-3 h-3 text-[#174EA6]" />
-                <span>Configure Rates</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A]">
+                    <span className="w-5 h-5 rounded-full bg-emerald-700 text-white text-[10px] font-bold flex items-center justify-center shrink-0">3</span>
+                    Submit &amp; Approve
+                  </span>
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    2-Person Check
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                  HR prepares &amp; submits the schedule; a separate approver reviews, approves, and downloads Excel or Bank CSV.
+                </p>
               </button>
             </div>
           </div>
 
-          <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-            {/* PAYE Income Tax */}
-            <div className="px-5 py-3.5 border-b lg:border-b-0 sm:border-r border-slate-200/80">
-              <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                PAYE Income Tax
-              </dt>
-              <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                {statutoryRates.payeMode === 'progressive'
-                  ? 'PITA Progressive'
-                  : `Flat ${statutoryRates.payeFlatRatePercent}% Override`}
-              </dd>
-              <dd className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                {statutoryRates.payeMode === 'progressive'
-                  ? `7%–24% bands · ${statutoryRates.payeMinimumTaxPercent}% min. floor · CRA`
-                  : 'Applied after statutory tax-exempt reliefs'}
-              </dd>
+          {/* Compact Collapsible Statutory Basis Bar */}
+          <section
+            aria-label="Nigerian Statutory Compliance Basis"
+            className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-slate-50/70">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#174EA6]" />
+                  <span>Payroll Rates:</span>
+                </span>
+                <span className="text-[11px] text-slate-600 tabular-nums">
+                  40/30/30 Split · Pension <strong>{statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER</strong> · NSITF <strong>1%</strong> · Per-Staff ETR %
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowStatutoryDetails((v) => !v)}
+                  className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 px-2 py-1 rounded hover:bg-slate-200/60 cursor-pointer transition"
+                >
+                  {showStatutoryDetails ? 'Hide Details' : 'Rate Details'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatutoryDraft({
+                      ...statutoryRates,
+                      payeBrackets: statutoryRates.payeBrackets.map((b) => ({ ...b })),
+                    });
+                    setStatutoryErrors([]);
+                    setIsStatutoryModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 hover:text-[#0B1F3A] border border-slate-200 hover:border-slate-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                >
+                  <Sliders className="w-3 h-3 text-[#174EA6]" />
+                  <span>Configure Rates</span>
+                </button>
+              </div>
             </div>
 
-            {/* Pension Contribution */}
-            <div className="px-5 py-3.5 border-b lg:border-b-0 lg:border-r border-slate-200/80">
-              <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                Pension · PRA 2014
-              </dt>
-              <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                {statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER
-              </dd>
-              <dd className="mt-0.5 text-[11px] text-slate-500">
-                {statutoryRates.pensionBasis === 'basic_only'
-                  ? 'Basic salary basis'
-                  : 'Basic + Housing + Transport'}
-              </dd>
-            </div>
+            {showStatutoryDetails && (
+              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-t border-slate-200/80">
+                <div className="px-5 py-3 border-b lg:border-b-0 sm:border-r border-slate-200/80">
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                    PAYE Income Tax
+                  </dt>
+                  <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                    {statutoryRates.payeMode === 'progressive'
+                      ? 'Per-Staff ETR / PITA'
+                      : `Flat ${statutoryRates.payeFlatRatePercent}% Override`}
+                  </dd>
+                  <dd className="mt-0.5 text-[11px] text-slate-500">
+                    Editable ETR % per employee in the payroll schedule
+                  </dd>
+                </div>
 
-            {/* National Housing Fund */}
-            <div className="px-5 py-3.5 border-b sm:border-b-0 sm:border-r border-slate-200/80">
-              <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                National Housing Fund
-              </dt>
-              <dd
-                className={`mt-1 text-sm font-semibold tabular-nums ${
-                  statutoryRates.nhfEnabled ? 'text-slate-900' : 'text-slate-400'
-                }`}
-              >
-                {statutoryRates.nhfEnabled
-                  ? `${statutoryRates.nhfRatePercent}% of Basic`
-                  : 'Disabled'}
-              </dd>
-              <dd className="mt-0.5 text-[11px] text-slate-500">
-                {statutoryRates.nhfEnabled
-                  ? 'Tax-exempt statutory deduction'
-                  : 'Excluded from current run'}
-              </dd>
-            </div>
+                <div className="px-5 py-3 border-b lg:border-b-0 lg:border-r border-slate-200/80">
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                    Pension · PRA 2014
+                  </dt>
+                  <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                    {statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER
+                  </dd>
+                  <dd className="mt-0.5 text-[11px] text-slate-500">
+                    Calculated on prorated Basic + Housing + Transport
+                  </dd>
+                </div>
 
-            {/* Proration Calendar */}
-            <div className="px-5 py-3.5">
-              <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                Proration Calendar
-              </dt>
-              <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                {statutoryRates.standardWorkingDaysPerMonth} Working Days / Mo
-              </dd>
-              <dd className="mt-0.5 text-[11px] text-slate-500">
-                Unpaid leave &amp; mid-period daily basis
-              </dd>
-            </div>
-          </dl>
-        </section>
+                <div className="px-5 py-3 border-b sm:border-b-0 sm:border-r border-slate-200/80">
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                    Employer Benefits
+                  </dt>
+                  <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                    10% Pension + 1% NSITF
+                  </dd>
+                  <dd className="mt-0.5 text-[11px] text-slate-500">
+                    Shown separately — never deducted from employee pay
+                  </dd>
+                </div>
+
+                <div className="px-5 py-3">
+                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                    National Housing Fund
+                  </dt>
+                  <dd className={`mt-1 text-sm font-semibold tabular-nums ${statutoryRates.nhfEnabled ? 'text-slate-900' : 'text-slate-400'}`}>
+                    {statutoryRates.nhfEnabled ? `${statutoryRates.nhfRatePercent}% of Basic` : 'Disabled'}
+                  </dd>
+                  <dd className="mt-0.5 text-[11px] text-slate-500">
+                    Optional statutory setting ({statutoryRates.standardWorkingDaysPerMonth} default days)
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </section>
+        </div>
       )}
 
       {/* Navigation Tabs (Classic Underline Navigation) */}
@@ -1970,10 +2084,7 @@ export const PayrollView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => {
-                  setWizardStep(1);
-                  setIsPayRunModalOpen(true);
-                }}
+                onClick={() => openPayRunWizardForMonth(summaryMonth)}
                 className="flex items-center gap-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold border border-[#174EA6] px-3.5 py-2 rounded-lg text-xs transition cursor-pointer active:scale-95 shrink-0"
               >
                 <Plus className="w-4 h-4 text-white" />
@@ -2055,7 +2166,13 @@ export const PayrollView: React.FC = () => {
                                     : 'bg-amber-50 text-amber-800 border border-amber-200'
                                 }`}
                               >
-                                {normalizedStatus === 'pending_approval' ? 'Pending Approval' : run.status}
+                                {normalizedStatus === 'pending_approval'
+                                  ? 'Waiting for Approver'
+                                  : normalizedStatus === 'draft'
+                                  ? 'Draft'
+                                  : normalizedStatus === 'processed'
+                                  ? 'Finalized'
+                                  : run.status}
                               </span>
                             </td>
                             <td className="py-3.5 px-4 text-right">
@@ -2063,10 +2180,14 @@ export const PayrollView: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleOpenRunBreakdown(run)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                                    isDraft
+                                      ? 'bg-blue-50 hover:bg-blue-100 text-[#174EA6] border border-blue-200'
+                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                  }`}
                                 >
                                   <Eye className="w-3.5 h-3.5" />
-                                  <span>View Breakdown</span>
+                                  <span>{isDraft ? 'Open & Edit Schedule' : 'View Schedule'}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -3116,10 +3237,19 @@ export const PayrollView: React.FC = () => {
       {/* TAB CONTENT 5: LOANS & ADVANCES */}
       {activeTab === 'loans' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-4">
-            <p className="text-xs text-slate-500">
-              Staff welfare revolving advances, loan tenures, monthly deductions, and remaining repayment balances.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-blue-50/50 border border-blue-200/70 rounded-xl p-4">
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-[#0B1F3A]">
+                {payrollPerms.canManagePayroll
+                  ? 'Active loans are automatically deducted in Column 15 (Loan Deduction) when you run payroll.'
+                  : 'Apply for a staff loan or advance and track your monthly payroll repayments here.'}
+              </p>
+              <p className="text-[11px] text-slate-600">
+                {payrollPerms.canManagePayroll
+                  ? 'Step 1: Issue or approve a staff loan → Step 2: Monthly installments automatically reduce each pay cycle until paid off.'
+                  : 'Once approved by your supervisor and HR, monthly repayments are deducted automatically from your salary.'}
+              </p>
+            </div>
             {payrollPerms.canRequestLoan && (
               <button
                 onClick={() => {
@@ -3134,9 +3264,10 @@ export const PayrollView: React.FC = () => {
                       employee_id: String(selfEmp?.id || currentUser?.employeeId || currentUser?.id || ''),
                     }));
                   }
+                  setLoanFormError(null);
                   setIsLoanModalOpen(true);
                 }}
-                className="flex items-center gap-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold border border-[#174EA6] px-3.5 py-2 rounded-xl text-xs shadow-xs transition cursor-pointer active:scale-95"
+                className="flex items-center gap-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold border border-[#174EA6] px-3.5 py-2 rounded-xl text-xs shadow-xs transition cursor-pointer active:scale-95 shrink-0"
               >
                 <Plus className="w-4 h-4 text-white" />
                 <span>{payrollPerms.canManagePayroll ? 'Issue Staff Loan' : 'Apply for Staff Loan'}</span>
@@ -3200,15 +3331,29 @@ export const PayrollView: React.FC = () => {
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide ${
                             loan.status === 'active'
                               ? 'bg-emerald-100 text-emerald-800'
                               : ['pending', 'pending_supervisor', 'pending_final'].includes(String(loan.status))
                               ? 'bg-amber-100 text-amber-800'
+                              : loan.status === 'rejected'
+                              ? 'bg-rose-100 text-rose-800'
                               : 'bg-slate-100 text-slate-700'
                           }`}
                         >
-                          {String(loan.status).replace(/_/g, ' ')}
+                          {loan.status === 'active'
+                            ? 'Active (Deducting)'
+                            : String(loan.status) === 'pending_supervisor'
+                            ? 'Waiting for Manager'
+                            : String(loan.status) === 'pending_final'
+                            ? 'Waiting for Final Approval'
+                            : String(loan.status) === 'pending'
+                            ? 'Waiting for Approval'
+                            : String(loan.status) === 'closed' || String(loan.status) === 'paid'
+                            ? 'Paid Off'
+                            : String(loan.status) === 'rejected'
+                            ? 'Declined'
+                            : String(loan.status).replace(/_/g, ' ')}
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right">
@@ -3564,25 +3709,64 @@ export const PayrollView: React.FC = () => {
             {/* Step 2: Employee Scope & Structure Details */}
             {wizardStep === 2 && (
               <div className="space-y-4 animate-fade-in text-xs">
-                <div className="p-4 bg-emerald-50/70 border border-emerald-200/80 rounded-xl text-emerald-900">
+                {/* Clear 2-option scope selector */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWizardScopeMode('all');
+                      setWizardExcludedIds([]);
+                    }}
+                    className={`text-left p-3.5 rounded-xl border transition cursor-pointer ${
+                      wizardScopeMode === 'all'
+                        ? 'bg-blue-50/70 border-[#174EA6] ring-2 ring-[#174EA6]/15'
+                        : 'bg-white border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-bold text-slate-900">All Active Staff (Monthly Run)</div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Include all assigned staff by default; uncheck anyone to skip or adjust Days Worked.
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWizardScopeMode('single');
+                      if (!wizardSingleEmployeeId && wizardEligibleEmployees[0]) {
+                        setWizardSingleEmployeeId(wizardEligibleEmployees[0].id);
+                      }
+                    }}
+                    className={`text-left p-3.5 rounded-xl border transition cursor-pointer ${
+                      wizardScopeMode === 'single'
+                        ? 'bg-blue-50/70 border-[#174EA6] ring-2 ring-[#174EA6]/15'
+                        : 'bg-white border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-bold text-slate-900">Single Employee (Custom Days / Mid-Month)</div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Run payroll for 1 person (for example someone leaving mid-month after 15 days).
+                    </p>
+                  </button>
+                </div>
+
+                <div className="p-3 bg-emerald-50/70 border border-emerald-200/80 rounded-xl text-emerald-900">
                   <div className="font-bold">Active Staff Eligibility Check</div>
-                  <p className="mt-1 text-slate-600 leading-relaxed">
-                    All active employees assigned to compensation structures are selected by default.
-                    Uncheck staff to exclude them, run an individual employee, or set custom days worked before generating.
+                  <p className="mt-0.5 text-[11px] text-slate-600 leading-relaxed">
+                    You can also fine-tune Days Worked, Leave Allowance, Effective Tax Rate (ETR %), Voluntary Pension, and Development Levy for each employee right after creating the draft.
                   </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-4">
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                     <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Assigned Employees
+                      Selected for This Run
                     </span>
                     <span className="text-xl font-black text-slate-900">
                       {wizardSummary.eligibleCount}
                     </span>
                     {wizardSummary.unassignedCount > 0 && (
                       <span className="text-[10px] text-amber-700 font-semibold block mt-0.5">
-                        {wizardSummary.unassignedCount} active staff unassigned
+                        {wizardSummary.unassignedCount} active staff need a salary structure
                       </span>
                     )}
                   </div>
@@ -3596,13 +3780,84 @@ export const PayrollView: React.FC = () => {
                   </div>
                 </div>
 
-                {wizardEligibleEmployees.length > 0 && (
+                {wizardEligibleEmployees.length > 0 && wizardScopeMode === 'single' && (
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                    <div>
+                      <label htmlFor="wizard-single-emp-select" className="block font-bold text-slate-700 mb-1">
+                        Choose Employee
+                      </label>
+                      <select
+                        id="wizard-single-emp-select"
+                        aria-label="Choose single employee for payroll run"
+                        value={wizardSingleEmployeeId || wizardEligibleEmployees[0]?.id || ''}
+                        onChange={(e) => setWizardSingleEmployeeId(e.target.value)}
+                        className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-900"
+                      >
+                        {wizardEligibleEmployees.map((emp) => (
+                          <option key={emp.id} value={emp.id}>
+                            {emp.lastName}, {emp.firstName} ({emp.staffId}) — {emp.departmentName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {(() => {
+                      const targetEmp =
+                        wizardEligibleEmployees.find((e) => e.id === (wizardSingleEmployeeId || wizardEligibleEmployees[0]?.id)) ||
+                        wizardEligibleEmployees[0];
+                      if (!targetEmp) return null;
+                      const daysVal = wizardCustomDaysWorked[targetEmp.id] ?? wizardData.days_in_month;
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                          <div>
+                            <label
+                              htmlFor="wizard-single-days-input"
+                              className="block font-bold text-slate-700"
+                            >
+                              Number of Days Worked (out of {wizardData.days_in_month} days)
+                            </label>
+                            <span className="text-[11px] text-slate-500">
+                              Example: enter <strong>15</strong> for someone who worked half the month.
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              id="wizard-single-days-input"
+                              type="number"
+                              aria-label={`Initial days worked for ${targetEmp.lastName}, ${targetEmp.firstName}`}
+                              min={0}
+                              max={wizardData.days_in_month}
+                              value={daysVal}
+                              onChange={(e) =>
+                                setWizardCustomDaysWorked((prev) => ({
+                                  ...prev,
+                                  [targetEmp.id]: Math.max(0, Math.min(wizardData.days_in_month, Number(e.target.value) || 0)),
+                                }))
+                              }
+                              className="w-20 px-2.5 py-2 bg-white border border-blue-300 rounded-lg text-right font-mono text-sm font-bold text-slate-900"
+                            />
+                            <span className="text-xs font-semibold text-slate-500">/ {wizardData.days_in_month} days</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {wizardEligibleEmployees.length > 0 && wizardScopeMode === 'all' && (
                   <div className="border border-slate-200 rounded-xl overflow-hidden">
-                    <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-bold text-slate-700">
                         Included Employees ({wizardSelectedEmployees.length} of {wizardEligibleEmployees.length})
                       </span>
                       <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={wizardStaffSearch}
+                          onChange={(e) => setWizardStaffSearch(e.target.value)}
+                          placeholder="Filter staff..."
+                          aria-label="Filter employees in payroll wizard"
+                          className="w-36 px-2 py-1 bg-white border border-slate-200 rounded-md text-[11px] text-slate-800"
+                        />
                         <button
                           type="button"
                           onClick={() => setWizardExcludedIds([])}
@@ -3610,18 +3865,19 @@ export const PayrollView: React.FC = () => {
                         >
                           Select All
                         </button>
-                        <span className="text-slate-300">|</span>
-                        <button
-                          type="button"
-                          onClick={() => setWizardExcludedIds(wizardEligibleEmployees.slice(1).map((e) => e.id))}
-                          className="text-[11px] font-semibold text-slate-600 hover:underline cursor-pointer"
-                        >
-                          Single Staff Mode
-                        </button>
                       </div>
                     </div>
                     <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
-                      {wizardEligibleEmployees.map((emp) => {
+                      {wizardEligibleEmployees
+                        .filter((emp) => {
+                          const q = wizardStaffSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            `${emp.lastName} ${emp.firstName}`.toLowerCase().includes(q) ||
+                            (emp.staffId || '').toLowerCase().includes(q)
+                          );
+                        })
+                        .map((emp) => {
                         const isIncluded = !wizardExcludedIds.includes(emp.id);
                         const daysVal = wizardCustomDaysWorked[emp.id] ?? wizardData.days_in_month;
                         return (
@@ -3682,7 +3938,7 @@ export const PayrollView: React.FC = () => {
                     <span className="font-bold text-slate-900">{formatMoney(wizardSummary.totalBasic)}</span>
                   </div>
                   <div className="flex justify-between text-slate-700">
-                    <span>Estimated Total Allowances</span>
+                    <span>Estimated Total Allowances (Housing &amp; Transport)</span>
                     <span className="font-bold text-emerald-700">+{formatMoney(wizardSummary.totalAllowances)}</span>
                   </div>
                   <div className="flex justify-between text-slate-700">
@@ -3708,6 +3964,9 @@ export const PayrollView: React.FC = () => {
                     <span className="text-emerald-700">{formatMoney(wizardSummary.totalNet)}</span>
                   </div>
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Next: the 18-column Citadel Payroll Schedule will open automatically so you can enter per-person <strong>ETR %</strong>, <strong>Leave Allowance</strong>, <strong>Voluntary Pension</strong>, <strong>Development Levy</strong>, or adjust <strong>Days Worked</strong> before submitting for approval.
+                </p>
               </div>
             )}
 
@@ -3718,9 +3977,8 @@ export const PayrollView: React.FC = () => {
                   <Check className="w-6 h-6 stroke-[3] text-[#174EA6]" />
                 </div>
                 <h3 className="text-base font-bold text-slate-900">Ready to Generate Draft Pay Run</h3>
-                <p className="text-slate-500 max-w-sm mx-auto leading-relaxed">
-                  Generating this draft will populate the itemized payslips for all eligible personnel.
-                  It remains in draft status until finalized.
+                <p className="text-slate-500 max-w-md mx-auto leading-relaxed">
+                  Your draft will open right into the <strong>18-column Citadel Payroll Schedule</strong>. Nothing is sent or locked until you review, edit any per-person figures, and click <strong>Submit for Approval</strong>.
                 </p>
               </div>
             )}
@@ -3789,17 +4047,18 @@ export const PayrollView: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-[#174EA6] shrink-0" />
                   <span className="text-[11px] font-medium text-slate-700">
-                    Quick-load approved Citadel 40/30/30 or CGCC 40/25/15/10/10 split.
+                    Type Total Monthly Gross below to auto-split <strong>40% Basic / 30% Housing / 30% Transport</strong>.
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
+                      setStructureGrossInput(300000);
                       setStructureForm({
                         name: 'Citadel Standard Structure (40/30/30)',
                         basic_salary: 120000,
-                        description: 'Approved Citadel Payroll Template split: Basic (40%), Housing (30%), Transport (30%), Employee Pension (8% BHT), Employer Pension (10% BHT), NSITF (1% Month Gross).',
+                        description: 'Approved Citadel Payroll Template split: Basic (40%), Housing (30%), Transport (30%), Employee Pension (8%), Employer Pension (10%), NSITF (1%).',
                         allowances: [
                           { name: 'Housing Allowance (30%)', amount: 90000 },
                           { name: 'Transport Allowance (30%)', amount: 90000 },
@@ -3816,6 +4075,7 @@ export const PayrollView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      setStructureGrossInput(750000);
                       setStructureForm({
                         name: 'CGCC Standard Structure (40/25/15/10/10)',
                         basic_salary: 300000,
@@ -3851,24 +4111,119 @@ export const PayrollView: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Basic Monthly Base Salary (₦)</label>
-                <input
-                  type="number"
-                  required
-                  value={structureForm.basic_salary}
-                  onChange={(e) =>
-                    setStructureForm({ ...structureForm, basic_salary: Number(e.target.value) })
-                  }
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
-                />
+              {/* Simple Total Monthly Gross -> Auto 40 / 30 / 30 Split */}
+              <div className="p-3.5 bg-blue-50/50 border border-blue-200/80 rounded-xl space-y-3">
+                <div>
+                  <label htmlFor="structure-total-gross" className="block font-bold text-[#0B1F3A] mb-1">
+                    Total Monthly Gross Salary (₦) — Auto-Splits 40% / 30% / 30%
+                  </label>
+                  <input
+                    id="structure-total-gross"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={structureGrossInput}
+                    onChange={(e) => applyCitadelGrossSplit(Number(e.target.value) || 0)}
+                    className="w-full p-2.5 bg-white border border-blue-300 rounded-xl font-mono text-sm font-bold text-slate-900"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label htmlFor="structure-basic-salary" className="block font-bold text-slate-700 mb-1">
+                      Basic (40%) (₦)
+                    </label>
+                    <input
+                      id="structure-basic-salary"
+                      type="number"
+                      required
+                      value={structureForm.basic_salary}
+                      onChange={(e) => {
+                        const basic = Number(e.target.value) || 0;
+                        const housing = Number(structureForm.allowances.find((a) => a.name.toLowerCase().includes('hous'))?.amount || 0);
+                        const transport = Number(structureForm.allowances.find((a) => a.name.toLowerCase().includes('trans'))?.amount || 0);
+                        setStructureGrossInput(Math.round((basic + housing + transport) * 100) / 100);
+                        setStructureForm({ ...structureForm, basic_salary: basic });
+                      }}
+                      className="w-full p-2 bg-white border border-slate-200 rounded-lg font-mono text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="structure-housing" className="block font-bold text-slate-700 mb-1">
+                      Housing (30%) (₦)
+                    </label>
+                    <input
+                      id="structure-housing"
+                      type="number"
+                      min={0}
+                      value={structureForm.allowances.find((a) => a.name.toLowerCase().includes('hous'))?.amount ?? 0}
+                      onChange={(e) => {
+                        const housing = Number(e.target.value) || 0;
+                        const transport = Number(structureForm.allowances.find((a) => a.name.toLowerCase().includes('trans'))?.amount || 0);
+                        const rest = structureForm.allowances.filter(
+                          (a) => !a.name.toLowerCase().includes('hous') && !a.name.toLowerCase().includes('trans')
+                        );
+                        setStructureGrossInput(Math.round((structureForm.basic_salary + housing + transport) * 100) / 100);
+                        setStructureForm({
+                          ...structureForm,
+                          allowances: [
+                            { name: 'Housing Allowance (30%)', amount: housing },
+                            { name: 'Transport Allowance (30%)', amount: transport },
+                            ...rest,
+                          ],
+                        });
+                      }}
+                      className="w-full p-2 bg-white border border-slate-200 rounded-lg font-mono text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="structure-transport" className="block font-bold text-slate-700 mb-1">
+                      Transport (30%) (₦)
+                    </label>
+                    <input
+                      id="structure-transport"
+                      type="number"
+                      min={0}
+                      value={structureForm.allowances.find((a) => a.name.toLowerCase().includes('trans'))?.amount ?? 0}
+                      onChange={(e) => {
+                        const transport = Number(e.target.value) || 0;
+                        const housing = Number(structureForm.allowances.find((a) => a.name.toLowerCase().includes('hous'))?.amount || 0);
+                        const rest = structureForm.allowances.filter(
+                          (a) => !a.name.toLowerCase().includes('hous') && !a.name.toLowerCase().includes('trans')
+                        );
+                        setStructureGrossInput(Math.round((structureForm.basic_salary + housing + transport) * 100) / 100);
+                        setStructureForm({
+                          ...structureForm,
+                          allowances: [
+                            { name: 'Housing Allowance (30%)', amount: housing },
+                            { name: 'Transport Allowance (30%)', amount: transport },
+                            ...rest,
+                          ],
+                        });
+                      }}
+                      className="w-full p-2 bg-white border border-slate-200 rounded-lg font-mono text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                {(() => {
+                  const totalAllow = structureForm.allowances.reduce((s, a) => s + Number(a.amount || 0), 0);
+                  const totalG = Number(structureForm.basic_salary || 0) + totalAllow;
+                  return (
+                    <div className="pt-2 border-t border-blue-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-700">
+                      <span>Employee Pension (8%): <strong>{formatMoney(totalG * 0.08)}</strong></span>
+                      <span>Employer Pension (10%): <strong>{formatMoney(totalG * 0.1)}</strong></span>
+                      <span>NSITF (1%): <strong>{formatMoney(totalG * 0.01)}</strong></span>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Description / Grade Level</label>
                 <textarea
                   rows={2}
-                  placeholder="Applicable staff departments or governance tier notes"
+                  placeholder="Optional notes (e.g., Grade Level or Department)"
                   value={structureForm.description}
                   onChange={(e) => setStructureForm({ ...structureForm, description: e.target.value })}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
@@ -4101,14 +4456,37 @@ export const PayrollView: React.FC = () => {
                 </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Monthly Deduction (₦)</label>
-                <input
-                  type="number"
-                  readOnly
-                  value={loanForm.monthly_installment}
-                  className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl font-bold text-[#0B1F3A]"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Monthly Deduction (₦)</label>
+                  <input
+                    type="number"
+                    readOnly
+                    value={loanForm.monthly_installment}
+                    className="w-full p-2.5 bg-slate-100 border border-slate-200 rounded-xl font-bold text-[#0B1F3A]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="loan-first-deduction-date" className="block font-bold text-slate-700 mb-1">
+                    First Payroll Deduction Date
+                  </label>
+                  <input
+                    id="loan-first-deduction-date"
+                    type="date"
+                    value={loanForm.first_installment_date}
+                    onChange={(e) =>
+                      setLoanForm({ ...loanForm, first_installment_date: e.target.value })
+                    }
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 bg-blue-50/60 border border-blue-200 rounded-xl text-[11px] text-slate-700 leading-relaxed">
+                <strong>Summary:</strong> {formatMoney(loanForm.principal_amount)} will be repaid in{' '}
+                <strong>{loanForm.total_installments}</strong> monthly installments of{' '}
+                <strong>{formatMoney(loanForm.monthly_installment)}</strong> starting{' '}
+                <strong>{loanForm.first_installment_date || 'this month'}</strong> — automatically appearing in Column 15 (Loan Deduction) on payroll.
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -4141,7 +4519,7 @@ export const PayrollView: React.FC = () => {
           loading={loadingRunPayslips}
           employees={employees}
           assignments={assignments}
-          currentUserId={currentUser?.id}
+          currentUserId={currentUser?.userId || currentUser?.id}
           useMakerCheckerFlow={
             'submitPayrollRun' in payrollRepository && typeof payrollRepository.submitPayrollRun === 'function'
           }
@@ -4818,17 +5196,35 @@ export const PayrollView: React.FC = () => {
         const basic = Number(viewingPayslip.basic_salary || 0);
         const allowances = Number(viewingPayslip.allowance_total || 0);
         const overtime = Number(viewingPayslip.overtime_amount || 0);
-        const gross = Number(viewingPayslip.gross_salary || basic + allowances + overtime);
+        const daysInMonth = viewingPayslip.days_in_month ? Number(viewingPayslip.days_in_month) : null;
+        const daysWorked = viewingPayslip.days_worked !== undefined && viewingPayslip.days_worked !== null ? Number(viewingPayslip.days_worked) : daysInMonth;
+        const earningPerDay = viewingPayslip.earning_per_day !== undefined && viewingPayslip.earning_per_day !== null ? Number(viewingPayslip.earning_per_day) : null;
+        const housingMonthly = viewingPayslip.housing_monthly !== undefined && viewingPayslip.housing_monthly !== null ? Number(viewingPayslip.housing_monthly) : null;
+        const transportMonthly = viewingPayslip.transport_monthly !== undefined && viewingPayslip.transport_monthly !== null ? Number(viewingPayslip.transport_monthly) : null;
+        const monthGross = Number(viewingPayslip.month_gross ?? (basic + allowances));
+        const leaveAllowance = Number(viewingPayslip.leave_allowance ?? 0);
+        const gross = Number(viewingPayslip.total_gross_with_leave ?? viewingPayslip.gross_salary ?? (monthGross + leaveAllowance + overtime));
         const paye = Number(viewingPayslip.tax_amount ?? viewingPayslip.tax_deduction ?? 0);
+        const payeEtr = viewingPayslip.paye_etr !== undefined && viewingPayslip.paye_etr !== null ? Number(viewingPayslip.paye_etr) : null;
         const pension = Number(viewingPayslip.provident_fund_amount ?? viewingPayslip.provident_fund_deduction ?? 0);
+        const voluntaryPension = Number(viewingPayslip.voluntary_pension_deduction ?? 0);
         const loanDed = Number(viewingPayslip.loan_repayment_amount ?? viewingPayslip.loan_deduction ?? 0);
+        const devLevy = Number(viewingPayslip.development_levy_deduction ?? 0);
         const otherDed = Number(viewingPayslip.other_deduction || 0);
-        const totalDed = Number(viewingPayslip.total_deduction ?? viewingPayslip.deduction_total ?? (paye + pension + loanDed + otherDed));
+        const totalDed = Number(viewingPayslip.total_deduction ?? viewingPayslip.deduction_total ?? (paye + pension + voluntaryPension + loanDed + devLevy + otherDed));
         const netPay = Number(viewingPayslip.net_salary ?? viewingPayslip.net_payable ?? Math.max(0, gross - totalDed));
         const statutoryRef = calculateNigerianStatutoryDeductions(
           { basicSalary: basic, allowances, overtimeAmount: overtime },
           statutoryRates
         );
+        const employerPension =
+          viewingPayslip.employer_pf_contribution !== undefined && viewingPayslip.employer_pf_contribution !== null
+            ? Number(viewingPayslip.employer_pf_contribution)
+            : statutoryRef.pensionEmployer;
+        const nsitfBenefit =
+          viewingPayslip.nsitf_contribution !== undefined && viewingPayslip.nsitf_contribution !== null
+            ? Number(viewingPayslip.nsitf_contribution)
+            : Math.round(monthGross * 0.01 * 100) / 100;
 
         return (
           <div
@@ -4852,6 +5248,12 @@ export const PayrollView: React.FC = () => {
                     {' · '}
                     {viewingPayslip.payroll_run?.run_number || viewingPayslip.payroll_run?.period_label || `Run #${viewingPayslip.payroll_run_id}`}
                   </p>
+                  {daysInMonth !== null && (
+                    <p className="text-[11px] font-medium text-[#174EA6] mt-1 tabular-nums">
+                      Days Worked: <strong>{daysWorked} of {daysInMonth} days</strong>
+                      {earningPerDay !== null ? ` · Earning per Day: ${formatMoney(earningPerDay)}` : ''}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -4869,20 +5271,51 @@ export const PayrollView: React.FC = () => {
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 pb-1.5">
                     Earnings
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Basic Salary</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(basic)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Allowances</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(allowances)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Approved Overtime</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(overtime)}</span>
-                  </div>
+                  {housingMonthly !== null && transportMonthly !== null ? (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Monthly Basic (40%)</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(Number(viewingPayslip.basic_monthly ?? basic))}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Monthly Housing (30%)</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(housingMonthly)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Monthly Transport (30%)</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(transportMonthly)}</span>
+                      </div>
+                      <div className="flex justify-between pt-1.5 border-t border-slate-200/70">
+                        <span className="text-slate-700 font-medium">Month Gross ({daysWorked ?? 30}/{daysInMonth ?? 30}d)</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(monthGross)}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Basic Salary</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(basic)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600">Allowances</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(allowances)}</span>
+                      </div>
+                    </>
+                  )}
+                  {leaveAllowance > 0 && (
+                    <div className="flex justify-between text-emerald-700">
+                      <span>Leave Allowance</span>
+                      <span className="font-semibold tabular-nums">+{formatMoney(leaveAllowance)}</span>
+                    </div>
+                  )}
+                  {overtime > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Approved Overtime</span>
+                      <span className="font-semibold text-slate-900 tabular-nums">+{formatMoney(overtime)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between pt-2 border-t border-slate-200 font-bold text-slate-900">
-                    <span>Gross Earnings</span>
+                    <span>{leaveAllowance > 0 ? 'Total Gross (with Leave)' : 'Gross Earnings'}</span>
                     <span className="tabular-nums">{formatMoney(gross)}</span>
                   </div>
                 </div>
@@ -4890,24 +5323,40 @@ export const PayrollView: React.FC = () => {
                 {/* Deductions Column */}
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 pb-1.5">
-                    Statutory &amp; Other Deductions
+                    Employee Deductions
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">PAYE Income Tax</span>
+                    <span className="text-slate-600">Pension Contribution ({statutoryRates.pensionEmployeePercent}%)</span>
+                    <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(pension)}</span>
+                  </div>
+                  {voluntaryPension > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Voluntary Pension</span>
+                      <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(voluntaryPension)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">
+                      PAYE Tax{payeEtr !== null && payeEtr > 0 ? ` (${payeEtr.toFixed(2)}% ETR)` : ''}
+                    </span>
                     <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(paye)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Pension ({statutoryRates.pensionEmployeePercent}% EE)</span>
-                    <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(pension)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Loan Repayment</span>
+                    <span className="text-slate-600">Loan Deduction</span>
                     <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(loanDed)}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">NHF / Other Deductions</span>
-                    <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(otherDed)}</span>
-                  </div>
+                  {devLevy > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Development Levy</span>
+                      <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(devLevy)}</span>
+                    </div>
+                  )}
+                  {otherDed > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Other Deductions</span>
+                      <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(otherDed)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between pt-2 border-t border-slate-200 font-bold text-rose-700">
                     <span>Total Deductions</span>
                     <span className="tabular-nums">-{formatMoney(totalDed)}</span>
@@ -4915,7 +5364,7 @@ export const PayrollView: React.FC = () => {
                 </div>
               </div>
 
-              {/* Net Pay & Bank Disbursement Summary */}
+              {/* Net Pay & Separate Employer Benefits */}
               <div className="bg-[#0B1F3A] text-white rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <span className="text-[10px] uppercase tracking-wider text-slate-300 block">
@@ -4928,7 +5377,7 @@ export const PayrollView: React.FC = () => {
                     Bank: <strong className="text-white">{bankName}</strong> ({accountNumber})
                   </div>
                   <div className="text-[11px] text-slate-300">
-                    Employer Pension Match ({statutoryRates.pensionEmployerPercent}%): {formatMoney(statutoryRef.pensionEmployer)}
+                    Employer Benefits (Not Deducted): Pension {formatMoney(employerPension)} · NSITF {formatMoney(nsitfBenefit)}
                   </div>
                 </div>
               </div>

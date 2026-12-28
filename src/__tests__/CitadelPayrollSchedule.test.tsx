@@ -435,4 +435,90 @@ describe('Citadel Approved 18-Column Payroll Schedule & Formula Parity', () => {
       expect(onRemoveItem).toHaveBeenCalledWith('run-dec-2026', 'item-1');
     });
   });
+
+  it('covers Sussan Test Cases 4, 5, 6 and simple schedule search/filter navigation (different ETRs on same salary, voluntary pension + loan, separate employer benefits)', () => {
+    // Test Case 4: Two employees on identical ₦300,000 gross with different ETRs (8% vs 14%)
+    const empLowEtr = computeCitadelScheduleItemPreview({
+      basicMonthly: 120000,
+      housingMonthly: 90000,
+      transportMonthly: 90000,
+      daysInMonth: 30,
+      daysWorked: 30,
+      leaveAllowance: 0,
+      payeEtr: 8,
+      voluntaryPension: 0,
+      loanDeduction: 0,
+      developmentLevy: 0,
+    });
+    const empHighEtr = computeCitadelScheduleItemPreview({
+      basicMonthly: 120000,
+      housingMonthly: 90000,
+      transportMonthly: 90000,
+      daysInMonth: 30,
+      daysWorked: 30,
+      leaveAllowance: 0,
+      payeEtr: 14,
+      voluntaryPension: 0,
+      loanDeduction: 0,
+      developmentLevy: 0,
+    });
+    expect(empLowEtr.payeTax).toBe(24000);
+    expect(empHighEtr.payeTax).toBe(42000);
+    expect(empLowEtr.monthlyNetPay).toBeGreaterThan(empHighEtr.monthlyNetPay);
+
+    // Test Case 5 & 6: Voluntary pension + loan deduction + employer pension/NSITF NOT deducted from net pay
+    const withVolPenAndLoan = computeCitadelScheduleItemPreview({
+      basicMonthly: 120000,
+      housingMonthly: 90000,
+      transportMonthly: 90000,
+      daysInMonth: 30,
+      daysWorked: 30,
+      leaveAllowance: 0,
+      payeEtr: 10,
+      voluntaryPension: 15000,
+      loanDeduction: 20000,
+      developmentLevy: 5000,
+    });
+    // Deductions = 24,000 (8% Pension) + 15,000 (Vol Pen) + 30,000 (10% PAYE) + 20,000 (Loan) + 5,000 (Dev Levy) = 94,000
+    expect(withVolPenAndLoan.totalDeductions).toBe(94000);
+    expect(withVolPenAndLoan.monthlyNetPay).toBe(206000);
+    // Employer benefits shown separately (10% BHT = 30,000; 1% Month Gross = 3,000), NOT included in totalDeductions
+    expect(withVolPenAndLoan.employerPension).toBe(30000);
+    expect(withVolPenAndLoan.nsitf).toBe(3000);
+
+    // Verify simple UI filter chips (On Leave / Partial Month) & search
+    const items = buildItems();
+    items[1].days_worked = 15;
+    render(
+      <CitadelPayrollScheduleModal
+        run={buildDraftRun()}
+        items={items}
+        loading={false}
+        employees={[]}
+        assignments={[]}
+        currentUserId="hr-user-1"
+        useMakerCheckerFlow={true}
+        onClose={vi.fn()}
+        onSaveItem={vi.fn()}
+        onMarkPaid={vi.fn()}
+        onViewPayslip={vi.fn()}
+        onExportBankCsv={vi.fn()}
+      />
+    );
+
+    // Filter to On Leave shows only Okafor, Adaeze
+    fireEvent.click(screen.getByRole('button', { name: /On Leave \(1\)/i }));
+    expect(screen.getByText('Okafor, Adaeze')).toBeInTheDocument();
+    expect(screen.queryByText('Balogun, Chinedu')).toBeNull();
+
+    // Filter to Partial Month shows only Balogun, Chinedu
+    fireEvent.click(screen.getByRole('button', { name: /Partial Month \(1\)/i }));
+    expect(screen.getByText('Balogun, Chinedu')).toBeInTheDocument();
+    expect(screen.queryByText('Okafor, Adaeze')).toBeNull();
+
+    // Return to All
+    fireEvent.click(screen.getByRole('button', { name: /All \(2\)/i }));
+    expect(screen.getByText('Okafor, Adaeze')).toBeInTheDocument();
+    expect(screen.getByText('Balogun, Chinedu')).toBeInTheDocument();
+  });
 });

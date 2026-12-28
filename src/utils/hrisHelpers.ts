@@ -88,16 +88,26 @@ export function calculatePayrollDraftSummary(params: {
   templates?: SalaryTemplate[];
   loans?: EmployeeLoan[];
   deductions?: EmployeeDeduction[];
+  selectedEmployeeIds?: string[];
+  daysInMonth?: number;
+  customDaysWorked?: Record<string, number>;
 }): PayrollDraftSummary {
   const employees = params.employees ?? [];
   const todayIso = new Date().toISOString().split('T')[0];
-  const assignments = (params.assignments ?? []).filter((a) => {
+  const allEffectiveAssignments = (params.assignments ?? []).filter((a) => {
     if (a.is_active === false) return false;
     const effFrom = a.effective_from || a.effective_date;
     if (effFrom && effFrom > todayIso) return false;
     if (a.effective_to && a.effective_to < todayIso) return false;
     return true;
   });
+  const selectedSet =
+    params.selectedEmployeeIds && params.selectedEmployeeIds.length > 0
+      ? new Set(params.selectedEmployeeIds.map(String))
+      : null;
+  const assignments = selectedSet
+    ? allEffectiveAssignments.filter((a) => selectedSet.has(String(a.employee_id)))
+    : allEffectiveAssignments;
   const templates = params.templates ?? [];
   const loans = params.loans ?? [];
   const deductions = (params.deductions ?? []).filter((d) => d.is_active !== false);
@@ -105,10 +115,11 @@ export function calculatePayrollDraftSummary(params: {
   const activeLoans = loans.filter(
     (l) =>
       (l.status === 'active' || l.status === 'approved') &&
-      Number(l.remaining_balance ?? l.principal_amount ?? 0) > 0
+      Number(l.remaining_balance ?? l.principal_amount ?? 0) > 0 &&
+      (!selectedSet || selectedSet.has(String(l.employee_id)))
   );
 
-  const assignedEmployeeIds = new Set<string>();
+  const allAssignedEmployeeIds = new Set<string>(allEffectiveAssignments.map((a) => String(a.employee_id)));
   const items: PayrollItemDraftPreview[] = [];
 
   let totalBasic = 0;
@@ -119,8 +130,9 @@ export function calculatePayrollDraftSummary(params: {
   let totalLoanDeductions = 0;
   let totalOtherDeductions = 0;
 
+  const daysInMonth = Math.max(1, Math.min(31, Number(params.daysInMonth) || 30));
+
   for (const assignment of assignments) {
-    assignedEmployeeIds.add(assignment.employee_id);
     const tpl =
       assignment.salary_template ??
       templates.find((t) => t.id === assignment.salary_template_id);
@@ -130,14 +142,21 @@ export function calculatePayrollDraftSummary(params: {
       name: assignment.employee?.full_name || assignment.employee?.name,
     });
 
-    const basic = Number(
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const customDays = params.customDaysWorked?.[String(assignment.employee_id)];
+    const prorationFactor =
+      customDays !== undefined && Number.isFinite(customDays)
+        ? Math.max(0, Math.min(daysInMonth, customDays)) / daysInMonth
+        : 1;
+
+    const fullBasic = Number(
       assignment.override_basic_salary ??
         assignment.basic_salary ??
         tpl?.basic_salary ??
         0
     );
+    const basic = round2(fullBasic * prorationFactor);
 
-    const round2 = (n: number) => Math.round(n * 100) / 100;
     const flatAssignmentAllowances =
       Number(assignment.house_rent || 0) +
       Number(assignment.medical_allowance || 0) +
@@ -149,17 +168,18 @@ export function calculatePayrollDraftSummary(params: {
         ? assignment.custom_allowances
         : tpl?.allowances ?? [];
 
-    const allowanceTotal =
+    const fullAllowanceTotal =
       flatAssignmentAllowances > 0
         ? round2(flatAssignmentAllowances)
         : allowanceList.length > 0
         ? round2(
             allowanceList.reduce((sum, a) => {
               const raw = Number(a.amount) || 0;
-              return sum + (a.is_percentage ? round2((basic * raw) / 100) : raw);
+              return sum + (a.is_percentage ? round2((fullBasic * raw) / 100) : raw);
             }, 0)
           )
         : 0;
+    const allowanceTotal = round2(fullAllowanceTotal * prorationFactor);
 
     const gross = round2(basic + allowanceTotal);
 
@@ -174,7 +194,7 @@ export function calculatePayrollDraftSummary(params: {
 
     for (const d of templateDeductions) {
       const raw = Number(d.amount) || 0;
-      const amt = d.is_percentage ? round2((basic * raw) / 100) : raw;
+      const amt = d.is_percentage ? round2((basic * raw) / 100) : round2(raw * prorationFactor);
       const lower = (d.name || '').toLowerCase();
       if (lower.includes('tax') || lower.includes('paye')) {
         taxAmount += amt;
@@ -189,7 +209,7 @@ export function calculatePayrollDraftSummary(params: {
       taxAmount = round2((basic * Number((assignment as any).tax_percent ?? tpl?.tax_percent ?? 0)) / 100);
     }
     if (pensionAmount === 0 && Number((assignment as any).provident_fund_percent ?? tpl?.provident_fund_percent ?? 0) > 0) {
-      pensionAmount = round2((basic * Number((assignment as any).provident_fund_percent ?? tpl?.provident_fund_percent ?? 0)) / 100);
+      pensionAmount = round2((gross * Number((assignment as any).provident_fund_percent ?? tpl?.provident_fund_percent ?? 0)) / 100);
     }
 
     const empLoans = activeLoans.filter((l) => l.employee_id === assignment.employee_id);
@@ -254,7 +274,7 @@ export function calculatePayrollDraftSummary(params: {
   const totalDeductions = totalStatutoryDeductions + totalLoanDeductions + totalOtherDeductions;
   const totalNet = Math.max(0, totalGross - totalDeductions);
   const activeEmployees = employees.filter((e) => e.status !== 'Inactive');
-  const unassignedCount = activeEmployees.filter((e) => !assignedEmployeeIds.has(e.id)).length;
+  const unassignedCount = activeEmployees.filter((e) => !allAssignedEmployeeIds.has(String(e.id))).length;
 
   return {
     eligibleCount: assignments.length,

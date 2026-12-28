@@ -1341,6 +1341,7 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     installment_count?: number;
     disbursed_at?: string;
     issued_date?: string;
+    first_installment_date?: string;
     notes?: string;
     remarks?: string;
     loan_reference?: string;
@@ -1350,6 +1351,7 @@ export class LaravelPayrollRepository implements IPayrollRepository {
       installment_count: loan.installment_count || loan.total_installments || 12,
       interest_rate_percent: loan.interest_rate_percent ?? loan.interest_rate ?? 0,
       issued_date: loan.issued_date || loan.disbursed_at || new Date().toISOString().split('T')[0],
+      ...(loan.first_installment_date ? { first_installment_date: loan.first_installment_date } : {}),
       remarks: loan.remarks || loan.notes || '',
     };
     const res = await requestLaravelData('/payroll/loans', {

@@ -327,6 +327,7 @@ export interface IPayrollRepository {
     monthly_installment: number;
     total_installments: number;
     disbursed_at?: string;
+    first_installment_date?: string;
     notes?: string;
   }): Promise<EmployeeLoan>;
   approveLoan(id: string, step?: 'supervisor' | 'final', remarks?: string): Promise<EmployeeLoan>;
