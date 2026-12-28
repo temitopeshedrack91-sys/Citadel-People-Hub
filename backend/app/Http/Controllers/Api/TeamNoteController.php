@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Entity;
 use App\Models\TeamNote;
 use App\Models\User;
 use App\Services\EmployeeProvisioningService;
@@ -26,8 +27,9 @@ class TeamNoteController extends Controller
                 $q->where('author_user_id', $user->id);
 
                 if ($entityId !== null && $entityId !== '' && $departmentId !== null) {
-                    $q->orWhere(function ($scope) use ($entityId, $departmentId) {
-                        $scope->where('entity_id', $entityId)
+                    $entityMatches = Entity::matchingEntityIds($entityId);
+                    $q->orWhere(function ($scope) use ($entityMatches, $entityId, $departmentId) {
+                        $scope->whereIn('entity_id', $entityMatches !== [] ? $entityMatches : [$entityId])
                             ->where('department_id', $departmentId);
                     });
                 }

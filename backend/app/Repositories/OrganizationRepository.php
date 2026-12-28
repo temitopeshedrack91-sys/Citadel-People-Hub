@@ -15,20 +15,23 @@ class OrganizationRepository
     /** @return Collection<int, Entity> */
     public function listEntities(?string $restrictedEntityId = null): Collection
     {
-        $normalized = Entity::normalizeEntityId($restrictedEntityId);
+        $aliases = $restrictedEntityId !== null ? Entity::matchingEntityIds($restrictedEntityId) : [];
 
         return Entity::query()
             ->withCount('departments')
-            ->when($normalized !== null, fn ($query) => $query->whereKey($normalized))
+            ->when($aliases !== [], fn ($query) => $query->whereIn('id', $aliases))
             ->orderBy('name')
             ->get();
     }
 
     public function findEntity(string $entityId): ?Entity
     {
-        $normalized = Entity::normalizeEntityId($entityId) ?? $entityId;
+        $aliases = Entity::matchingEntityIds($entityId);
+        if ($aliases !== []) {
+            return Entity::query()->whereIn('id', $aliases)->first();
+        }
 
-        return Entity::query()->whereKey($normalized)->first();
+        return Entity::query()->whereKey($entityId)->first();
     }
 
     /** @return Collection<int, Department> */
@@ -37,8 +40,12 @@ class OrganizationRepository
         $query = Department::query()->with('entity');
 
         if ($entityId !== null && trim($entityId) !== '' && strtolower(trim($entityId)) !== 'all') {
-            $normalized = Entity::normalizeEntityId($entityId) ?? $entityId;
-            $query->where('entity_id', $normalized);
+            $aliases = Entity::matchingEntityIds($entityId);
+            if ($aliases !== []) {
+                $query->whereIn('entity_id', $aliases);
+            } else {
+                $query->where('entity_id', trim($entityId));
+            }
         }
 
         if ($restrictedDepartmentId !== null) {

@@ -14,7 +14,8 @@ class Employee extends Model
         'staff_id', 'biometric_device_id', 'full_name', 'first_name', 'last_name', 'profile_photo', 'date_of_birth',
         'gender', 'phone', 'email', 'address', 'emergency_contact', 'next_of_kin', 'entity_id',
         'department_id', 'shift_id', 'job_title', 'grade_level', 'employment_type', 'employment_date',
-        'confirmation_date', 'manager_id', 'manager_name', 'contract_status', 'years_of_service',
+        'confirmation_date', 'termination_date', 'work_country', 'payroll_currency', 'tax_rule_set_code',
+        'manager_id', 'manager_name', 'contract_status', 'years_of_service',
         'qualifications', 'certifications', 'bank_payroll', 'pension_hmo', 'status', 'notes',
     ];
 
@@ -31,6 +32,7 @@ class Employee extends Model
             'certifications' => 'array',
             'employment_date' => 'date:Y-m-d',
             'confirmation_date' => 'date:Y-m-d',
+            'termination_date' => 'date:Y-m-d',
         ];
     }
 

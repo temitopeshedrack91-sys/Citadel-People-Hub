@@ -12,11 +12,19 @@ class Entity extends Model
 
     protected $keyType = 'string';
 
-    protected $fillable = ['id', 'name', 'short_code', 'description', 'head_of_entity', 'is_active'];
+    protected $fillable = [
+        'id', 'name', 'short_code', 'country_code', 'currency', 'timezone',
+        'tax_rule_set_code', 'weekend_days', 'probation_months',
+        'description', 'head_of_entity', 'is_active',
+    ];
 
     protected function casts(): array
     {
-        return ['is_active' => 'boolean'];
+        return [
+            'is_active' => 'boolean',
+            'weekend_days' => 'array',
+            'probation_months' => 'integer',
+        ];
     }
 
     public function departments(): HasMany
@@ -46,6 +54,39 @@ class Entity extends Model
     }
 
     /**
+     * Resolve an incoming entity identifier, slug, or short code to the actual persisted
+     * `entities.id` stored in the database (safe whether the DB uses 'CGCC' or 'entity-cgcc').
+     */
+    public static function resolveStoredEntityId(?string $entityId): ?string
+    {
+        if (empty($entityId) || strtolower(trim($entityId)) === 'all') {
+            return null;
+        }
+
+        $aliases = self::matchingEntityIds($entityId);
+        if ($aliases !== []) {
+            $stored = self::query()
+                ->whereIn('id', $aliases)
+                ->orWhereIn('short_code', $aliases)
+                ->value('id');
+            if ($stored !== null) {
+                return (string) $stored;
+            }
+        }
+
+        $needle = strtolower(trim($entityId));
+        $byName = self::query()
+            ->whereRaw('LOWER(name) = ? OR LOWER(short_code) = ?', [$needle, $needle])
+            ->value('id');
+
+        if ($byName !== null) {
+            return (string) $byName;
+        }
+
+        return self::normalizeEntityId($entityId) ?? trim($entityId);
+    }
+
+    /**
      * Return all equivalent entity identifiers/aliases for a given entity value so
      * queries work consistently whether records store 'CGCC' or 'entity-cgcc'.
      *
@@ -59,9 +100,9 @@ class Entity extends Model
         }
 
         $aliases = match ($normalized) {
-            'CGCC' => ['CGCC', 'entity-cgcc', 'ENTITY-CGCC'],
-            'CSOG' => ['CSOG', 'entity-csog', 'ENTITY-CSOG'],
-            'HOLDINGS' => ['HOLDINGS', 'entity-holdings', 'ENTITY-HOLDINGS', 'CH'],
+            'CGCC' => ['CGCC', 'entity-cgcc', 'ENTITY-CGCC', 'cgcc'],
+            'CSOG' => ['CSOG', 'entity-csog', 'ENTITY-CSOG', 'csog'],
+            'HOLDINGS' => ['HOLDINGS', 'entity-holdings', 'ENTITY-HOLDINGS', 'CH', 'Holdings', 'holdings'],
             default => [$normalized],
         };
 

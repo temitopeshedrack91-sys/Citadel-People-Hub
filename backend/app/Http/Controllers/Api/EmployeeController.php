@@ -15,6 +15,7 @@ use App\Repositories\EmployeeRepository;
 use App\Repositories\OrganizationRepository;
 use App\Services\EmployeeHierarchyService;
 use App\Services\EmployeeProvisioningService;
+use App\Services\EmployeeUserSyncService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -233,6 +234,7 @@ class EmployeeController extends Controller
                 $this->hierarchy->assertNoCycle($lockedEmployee->id, $lockedManagerId);
             }
             $previousStaffId = $lockedEmployee->staff_id;
+            $previousEmail = $lockedEmployee->email;
             $previousName = $lockedEmployee->full_name;
             $previousManagerId = $lockedEmployee->manager_id;
             $lockedEmployee->update($this->toDatabase($data));
@@ -321,7 +323,7 @@ class EmployeeController extends Controller
                 RealtimeEventService::publish('leave_requests', 'UPDATE', $lockedEmployee->id, ['managerUpdated' => true], (int) $request->user()->id);
             }
 
-            $this->syncUserAccounts($lockedEmployee, $previousStaffId);
+            EmployeeUserSyncService::syncFromEmployee($lockedEmployee, $previousStaffId, $previousEmail, true);
             AuditLogger::record($request, 'Employee Records', 'Updated employee', $lockedEmployee->id, $lockedEmployee->full_name, null, 'Updated');
             RealtimeEventService::publish('employees', 'UPDATE', $lockedEmployee->id, ['staffId' => $lockedEmployee->staff_id], (int) $request->user()->id);
         });
@@ -388,8 +390,10 @@ class EmployeeController extends Controller
         abort_unless(RoleAuthorization::canManageEmployee($request->user(), $employee), 403, 'You are not authorized to deactivate this employee.');
         DB::transaction(function () use ($request, $employee): void {
             $lockedEmployee = Employee::query()->lockForUpdate()->findOrFail($employee->id);
+            $previousStaffId = $lockedEmployee->staff_id;
+            $previousEmail = $lockedEmployee->email;
             $lockedEmployee->update(['status' => 'Inactive']);
-            $this->deactivateUserAccounts($lockedEmployee->staff_id);
+            EmployeeUserSyncService::deactivateAndRevoke($lockedEmployee, $previousStaffId, $previousEmail);
             AuditLogger::record($request, 'Employee Records', 'Deactivated employee', $lockedEmployee->id, $lockedEmployee->full_name, 'Active', 'Inactive', 'Warning');
             RealtimeEventService::publish('employees', 'UPDATE', $lockedEmployee->id, ['status' => 'Inactive'], (int) $request->user()->id);
         });
@@ -405,31 +409,6 @@ class EmployeeController extends Controller
     private function authorizeRole(Request $request): void
     {
         abort_unless(RoleAuthorization::canManageEmployeeRecords($request->user()), 403, 'You are not authorized to manage employee records.');
-    }
-
-    private function syncUserAccounts(Employee $employee, string $previousStaffId): void
-    {
-        $accounts = User::query()->where('staff_id', $previousStaffId)->get();
-        foreach ($accounts as $account) {
-            $account->forceFill([
-                'staff_id' => $employee->staff_id,
-                'entity_id' => $employee->entity_id,
-                'department_id' => $employee->department_id,
-                'job_title' => $employee->job_title,
-            ])->save();
-        }
-
-        if (! in_array($employee->status, ['Active', 'Probation', 'Confirmed', 'On Leave'], true)) {
-            $this->deactivateUserAccounts($employee->staff_id);
-        }
-    }
-
-    private function deactivateUserAccounts(string $staffId): void
-    {
-        User::query()->where('staff_id', $staffId)->get()->each(function (User $user): void {
-            $user->forceFill(['is_active' => false])->save();
-            $user->tokens()->delete();
-        });
     }
 
     private function seedDefaultLeaveBalances(Employee $employee): void
@@ -462,7 +441,7 @@ class EmployeeController extends Controller
     {
         $input = $request->all();
         if (array_key_exists('entityId', $input) && $input['entityId'] !== null && $input['entityId'] !== '') {
-            $input['entityId'] = Entity::normalizeEntityId((string) $input['entityId']) ?? $input['entityId'];
+            $input['entityId'] = Entity::resolveStoredEntityId((string) $input['entityId']) ?? $input['entityId'];
         }
         if (array_key_exists('departmentId', $input) && $input['departmentId'] !== null && $input['departmentId'] !== '') {
             $input['departmentId'] = Department::normalizeDepartmentId($input['departmentId']) ?? $input['departmentId'];
@@ -661,8 +640,9 @@ class EmployeeController extends Controller
             'notes' => $employee->notes,
         ];
 
-        $isSelf = $request->user()?->staff_id !== null
-            && strcasecmp((string) $request->user()->staff_id, (string) $employee->staff_id) === 0;
+        $resolvedSelf = $request->user() ? RoleAuthorization::resolveEmployee($request->user()) : null;
+        $isSelf = ($resolvedSelf !== null && (int) $resolvedSelf->id === (int) $employee->id)
+            || ($request->user()?->staff_id !== null && strcasecmp((string) $request->user()->staff_id, (string) $employee->staff_id) === 0);
 
         if (RoleAuthorization::canViewSensitiveEmployeeData($request->user()) || $isSelf) {
             $data = array_merge($data, [

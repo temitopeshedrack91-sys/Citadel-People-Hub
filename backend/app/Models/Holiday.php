@@ -15,6 +15,8 @@ class Holiday extends Model
         'note',
         'recurring',
         'region',
+        'entity_id',
+        'country_code',
         'is_approved',
         'approved_by',
         'approved_at',
@@ -66,12 +68,18 @@ class Holiday extends Model
     }
 
     /**
-     * Build a set of Y-m-d date strings covered by approved holidays within [startDate, endDate].
+     * Build a set of Y-m-d date strings covered by approved holidays within [startDate, endDate],
+     * optionally scoped by entity, country code, and region (global holidays with null scope always apply).
      *
      * @return array<string, bool>
      */
-    public static function approvedHolidayDateSet(string $startDate, string $endDate): array
-    {
+    public static function approvedHolidayDateSet(
+        string $startDate,
+        string $endDate,
+        ?string $entityId = null,
+        ?string $countryCode = null,
+        ?string $region = null
+    ): array {
         $start = \Carbon\Carbon::createFromFormat('Y-m-d', $startDate)->startOfDay();
         $end = \Carbon\Carbon::createFromFormat('Y-m-d', $endDate)->startOfDay();
         if ($end->lt($start)) {
@@ -80,10 +88,33 @@ class Holiday extends Model
 
         $startYear = (int) $start->year;
         $endYear = (int) $end->year;
+        $entityAliases = $entityId !== null && trim($entityId) !== '' ? Entity::matchingEntityIds($entityId) : [];
+        $countryUpper = $countryCode !== null && trim($countryCode) !== '' ? strtoupper(trim($countryCode)) : null;
+        $regionLower = $region !== null && trim($region) !== '' ? strtolower(trim($region)) : null;
+
         $holidays = self::query()->where('is_approved', true)->get();
         $dateSet = [];
 
         foreach ($holidays as $holiday) {
+            // Entity filter: null applies globally; otherwise must match caller's entity aliases
+            if (! empty($holiday->entity_id)) {
+                if ($entityAliases === [] || ! in_array((string) $holiday->entity_id, $entityAliases, true)) {
+                    continue;
+                }
+            }
+            // Country filter: null applies globally; otherwise must match caller's country
+            if (! empty($holiday->country_code)) {
+                if ($countryUpper === null || strtoupper(trim((string) $holiday->country_code)) !== $countryUpper) {
+                    continue;
+                }
+            }
+            // Region filter: null/empty/'all' applies nationally; otherwise must match caller's region
+            if (! empty($holiday->region) && strtolower(trim((string) $holiday->region)) !== 'all') {
+                if ($regionLower !== null && strtolower(trim((string) $holiday->region)) !== $regionLower) {
+                    continue;
+                }
+            }
+
             $years = $holiday->recurring ? range($startYear - 1, $endYear) : [(int) $holiday->from_date->year];
             foreach ($years as $yr) {
                 [$projFrom, $projTo] = $holiday->projectedBoundsForYear((int) $yr);
@@ -102,8 +133,8 @@ class Holiday extends Model
         return $dateSet;
     }
 
-    public static function isApprovedHoliday(string $dateYmd): bool
+    public static function isApprovedHoliday(string $dateYmd, ?string $entityId = null, ?string $countryCode = null, ?string $region = null): bool
     {
-        return isset(self::approvedHolidayDateSet($dateYmd, $dateYmd)[$dateYmd]);
+        return isset(self::approvedHolidayDateSet($dateYmd, $dateYmd, $entityId, $countryCode, $region)[$dateYmd]);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Entity;
 use App\Models\Holiday;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
@@ -112,10 +113,13 @@ class HolidayController extends Controller
             'note' => ['nullable', 'string', 'max:2000'],
             'recurring' => ['sometimes', 'boolean'],
             'region' => ['nullable', 'string', 'max:120'],
+            'entity_id' => ['nullable', 'string', 'max:60'],
+            'country_code' => ['nullable', 'string', 'size:2'],
         ]);
 
         $isHr = RoleAuthorization::isGlobalHrOrAdmin($user);
         $holiday = DB::transaction(function () use ($request, $user, $data, $isHr): Holiday {
+            $resolvedEntityId = ! empty($data['entity_id']) ? Entity::resolveStoredEntityId((string) $data['entity_id']) : null;
             $holiday = Holiday::create([
                 'user_id' => $user->id,
                 'title' => $data['title'] ?? null,
@@ -124,6 +128,8 @@ class HolidayController extends Controller
                 'note' => $data['note'] ?? null,
                 'recurring' => (bool) ($data['recurring'] ?? false),
                 'region' => $data['region'] ?? null,
+                'entity_id' => $resolvedEntityId,
+                'country_code' => ! empty($data['country_code']) ? strtoupper((string) $data['country_code']) : null,
                 'is_approved' => $isHr,
                 'approved_by' => $isHr ? $user->id : null,
                 'approved_at' => $isHr ? now() : null,

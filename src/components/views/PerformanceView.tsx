@@ -14,6 +14,7 @@ import {
   GraduationCap,
   ChevronDown,
   Scale,
+  Briefcase,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
@@ -204,6 +205,12 @@ export const PerformanceView: React.FC = () => {
   const [reviewDueDate, setReviewDueDate] = useState(() => addDaysIso(todayIso, 14));
   const [assignedKpiIds, setAssignedKpiIds] = useState<number[]>([]);
   const [assignedWeights, setAssignedWeights] = useState<Record<number, number>>({});
+  const [customGoalTitle, setCustomGoalTitle] = useState('');
+  const [customGoalWeight, setCustomGoalWeight] = useState(20);
+  const [isApplyingPreset, setIsApplyingPreset] = useState(false);
+  const [directoryEmployees, setDirectoryEmployees] = useState<Employee[]>([]);
+  const [calibratingReviewId, setCalibratingReviewId] = useState<number | null>(null);
+  const [calibrationReason, setCalibrationReason] = useState('');
 
   // Scoring Form state
   const [scoringRatings, setScoringRatings] = useState<Record<number, ScoringItemState>>({});
@@ -240,15 +247,19 @@ export const PerformanceView: React.FC = () => {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [revList, kpiList, empList, titleList, courseList, sessionList] = await Promise.all([
+      const [revList, kpiList, empList, dirList, titleList, courseList, sessionList] = await Promise.all([
         performanceRepository.getReviews(),
         performanceRepository.getKpis(),
         employeeRepository.getAll(),
+        employeeRepository.getDirectory
+          ? employeeRepository.getDirectory().catch(() => [] as Employee[])
+          : Promise.resolve([] as Employee[]),
         classificationRepository.getJobTitles().catch(() => [] as JobTitle[]),
         trainingRepository.getCourses().catch(() => [] as TrainingCourse[]),
         trainingRepository.getSessions().catch(() => [] as TrainingSession[]),
       ]);
       const scopedEmps = isHrOrAdmin ? empList : filterEmployeesForUser(currentUser, empList);
+      setDirectoryEmployees(dirList.length > 0 ? dirList : empList);
       const scopedEmpIds = new Set(scopedEmps.map((e) => String(e.id)));
       const scopedReviews = isHrOrAdmin
         ? revList
@@ -454,6 +465,109 @@ export const PerformanceView: React.FC = () => {
     setAssignedWeights(next);
   };
 
+  /**
+   * Load the official CGCC 4-Section Appraisal Form (Section A 20%, Section B 40%,
+   * Section C 20%, Section D 20%) directly into the appraisal cycle.
+   */
+  const handleLoadCgccAppraisalPreset = async () => {
+    setModalError(null);
+    setIsApplyingPreset(true);
+    try {
+      const latestKpis = [...kpis];
+      const presetIds: number[] = [];
+      const presetWeights: Record<number, number> = {};
+
+      for (const pillar of APPRAISAL_PILLARS) {
+        const indicatorTitle = `${pillar.code}: ${pillar.title}`;
+        let existing = latestKpis.find(
+          (k) =>
+            k.isActive !== false &&
+            (k.indicator.toLowerCase().includes(pillar.code.toLowerCase()) ||
+              k.indicator.toLowerCase().includes(pillar.title.toLowerCase()))
+        );
+        if (!existing) {
+          existing = await performanceRepository.createKpi({
+            indicator: indicatorTitle,
+            jobTitleName: 'All Roles / General',
+            minRating: 1,
+            maxRating: 5,
+            weight: pillar.weight,
+            isActive: true,
+          });
+          latestKpis.push(existing);
+        }
+        presetIds.push(existing.id);
+        presetWeights[existing.id] = pillar.weight;
+      }
+
+      setKpis(latestKpis);
+      setAssignedKpiIds(presetIds);
+      setAssignedWeights(presetWeights);
+    } catch (err: any) {
+      setModalError(resolveErrorMessage(err, 'Unable to load CGCC 4-Section appraisal preset.'));
+    } finally {
+      setIsApplyingPreset(false);
+    }
+  };
+
+  /**
+   * Allow managers and HR to define a custom employee goal inline while initiating an appraisal.
+   */
+  const handleAddInlineEmployeeGoal = async () => {
+    const title = customGoalTitle.trim();
+    if (!title) return;
+    setModalError(null);
+    const targetEmp = employees.find((e) => String(e.id) === String(targetEmployeeId));
+    const matchedTitle = jobTitles.find(
+      (jt) => targetEmp?.jobTitle && jt.title.toLowerCase() === targetEmp.jobTitle.toLowerCase()
+    );
+    try {
+      const created = await performanceRepository.createKpi({
+        indicator: title,
+        jobTitleId: matchedTitle?.id,
+        jobTitleName: targetEmp?.jobTitle || 'Role-Specific Goal',
+        minRating: 1,
+        maxRating: 5,
+        weight: Math.max(1, Math.min(100, Number(customGoalWeight) || 20)),
+        isActive: true,
+      });
+      setKpis((prev) => [...prev, created]);
+      setAssignedKpiIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]));
+      setAssignedWeights((prev) => ({
+        ...prev,
+        [created.id]: Math.max(1, Math.min(100, Number(customGoalWeight) || 20)),
+      }));
+      setCustomGoalTitle('');
+    } catch (err: any) {
+      setModalError(resolveErrorMessage(err, 'Unable to save custom employee goal.'));
+    }
+  };
+
+  const handleMatchEmployeeJdKpis = () => {
+    const targetEmp = employees.find((e) => String(e.id) === String(targetEmployeeId));
+    if (!targetEmp?.jobTitle) return;
+    const roleLower = targetEmp.jobTitle.toLowerCase();
+    const matched = kpis.filter(
+      (k) =>
+        k.isActive !== false &&
+        ((k.jobTitle?.name || k.jobTitleName || '').toLowerCase().includes(roleLower) ||
+          roleLower.includes((k.jobTitle?.name || k.jobTitleName || '').toLowerCase()))
+    );
+    if (matched.length === 0) {
+      setModalError(`No specific KPIs tagged to "${targetEmp.jobTitle}" yet. Use "Load CGCC 4-Section Form" or add a custom goal below.`);
+      return;
+    }
+    const base = Math.floor(100 / matched.length);
+    const rem = 100 - base * matched.length;
+    const weights: Record<number, number> = {};
+    matched.forEach((k, idx) => {
+      weights[k.id] = base + (idx === 0 ? rem : 0);
+    });
+    setAssignedKpiIds(matched.map((k) => k.id));
+    setAssignedWeights(weights);
+    setModalError(null);
+  };
+
   const totalActiveLibraryWeight = useMemo(
     () =>
       kpis
@@ -595,10 +709,26 @@ export const PerformanceView: React.FC = () => {
     [scoringRatings]
   );
 
+  // PERF-02: Normalize heterogeneous KPI scales (up to 100) using the exact same formula as PerformanceController::evaluateReview()
+  const normalizeRatingToCanonicalFive = (rating: number, minRating: number, maxRating: number): number => {
+    const span = maxRating - minRating;
+    if (span <= 0) return rating;
+    return minRating <= 0
+      ? (rating / maxRating) * 5.0
+      : 1.0 + ((rating - minRating) / span) * 4.0;
+  };
+
   const liveWeightedScore = useMemo(() => {
     const items = Object.values(scoringRatings);
     if (items.length === 0) return '0.00';
-    const totalWeighted = items.reduce((sum, item) => sum + Number(item.score) * Number(item.weight), 0);
+    const totalWeighted = items.reduce((sum, item) => {
+      const normalized = normalizeRatingToCanonicalFive(
+        Number(item.score),
+        Number(item.minRating ?? 1),
+        Number(item.maxRating ?? 5)
+      );
+      return sum + normalized * Number(item.weight);
+    }, 0);
     const totalWeight = items.reduce((sum, item) => sum + Number(item.weight), 0);
     return totalWeight > 0 ? (totalWeighted / totalWeight).toFixed(2) : '0.00';
   }, [scoringRatings]);
@@ -635,13 +765,17 @@ export const PerformanceView: React.FC = () => {
         comment: item.comment,
       }));
 
-      await performanceRepository.evaluateReview(selectedReviewForScoring.id, {
+      const savedReview = await performanceRepository.evaluateReview(selectedReviewForScoring.id, {
         ratings: ratingsPayload,
         reviewerComments: scoringReviewerComments,
         version: selectedReviewForScoring.version,
       });
 
-      showSuccess(`Appraisal scored successfully. Final weighted score: ${liveWeightedScore} / 5.0`);
+      const authoritativeScore =
+        savedReview && savedReview.finalRating !== null && savedReview.finalRating !== undefined
+          ? Number(savedReview.finalRating).toFixed(2)
+          : liveWeightedScore;
+      showSuccess(`Appraisal scored successfully. Final weighted score: ${authoritativeScore} / 5.0`);
       setSelectedReviewForScoring(null);
       await loadData();
     } catch (err: any) {
@@ -660,6 +794,33 @@ export const PerformanceView: React.FC = () => {
       await loadData();
     } catch (err: any) {
       showError(resolveErrorMessage(err, 'Unable to finalize appraisal approval.'));
+    }
+  };
+
+  const handleReturnForCalibration = async (rev: PerformanceReview) => {
+    const reason = calibrationReason.trim();
+    if (!reason) {
+      showError('Please provide a calibration note before returning this appraisal to the manager.');
+      return;
+    }
+    if (
+      !('returnForCalibration' in performanceRepository) ||
+      typeof performanceRepository.returnForCalibration !== 'function'
+    ) {
+      showError('Calibration return is only available with the live Laravel backend.');
+      return;
+    }
+    try {
+      await performanceRepository.returnForCalibration(rev.id, {
+        reason,
+        version: rev.version,
+      });
+      setCalibratingReviewId(null);
+      setCalibrationReason('');
+      showSuccess(`Appraisal REV-${currentYear}-${rev.id} returned to manager for calibration.`);
+      await loadData();
+    } catch (err: any) {
+      showError(resolveErrorMessage(err, 'Unable to return appraisal for calibration.'));
     }
   };
 
@@ -1081,17 +1242,51 @@ export const PerformanceView: React.FC = () => {
                         </button>
                       )}
                       {canApprove && (
-                        <button
-                          type="button"
-                          onClick={() => void handleApproveReview(rev)}
-                          className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>HR Final Sign-Off</span>
-                        </button>
+                        <>
+                          {'returnForCalibration' in performanceRepository &&
+                            typeof performanceRepository.returnForCalibration === 'function' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCalibratingReviewId(calibratingReviewId === rev.id ? null : rev.id);
+                                setCalibrationReason('');
+                              }}
+                              className="h-8 px-3 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >
+                              <Scale className="w-3.5 h-3.5" />
+                              <span>Return for Calibration</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleApproveReview(rev)}
+                            className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>HR Final Sign-Off</span>
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
+                  {calibratingReviewId === rev.id && (
+                    <div className="px-4 py-3 sm:px-6 bg-amber-50/70 border-t border-amber-200 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs">
+                      <input
+                        type="text"
+                        value={calibrationReason}
+                        onChange={(e) => setCalibrationReason(e.target.value)}
+                        placeholder="Enter PCCM calibration guidance for the evaluating manager..."
+                        className="flex-1 h-8 px-3 rounded-lg border border-amber-300 bg-white text-slate-900 focus:border-[#174EA6] outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleReturnForCalibration(rev)}
+                        className="h-8 px-3 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-semibold cursor-pointer shrink-0"
+                      >
+                        Confirm Return
+                      </button>
+                    </div>
+                  )}
                 </article>
               );
             })
@@ -2035,7 +2230,7 @@ export const PerformanceView: React.FC = () => {
                       onChange={(e) => setTargetReviewerId(e.target.value)}
                       className="w-full h-10 pl-3 pr-9 appearance-none rounded-lg border border-slate-200 text-slate-900 font-medium bg-white focus:border-[#174EA6] outline-none cursor-pointer"
                     >
-                      {employees.map((emp) => (
+                      {(directoryEmployees.length > 0 ? directoryEmployees : employees).map((emp) => (
                         <option key={emp.id} value={emp.id}>
                           {emp.fullName} ({emp.staffId})
                         </option>
@@ -2081,7 +2276,7 @@ export const PerformanceView: React.FC = () => {
 
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                  <label className="font-medium text-slate-700">Assigned KPIs (Must Total 100%)</label>
+                  <label className="font-medium text-slate-700">Assigned KPIs &amp; CGCC Appraisal Sections (Must Total 100%)</label>
                   <div className="flex items-center gap-2">
                     {Math.abs(totalAssignedWeight - 100) > 0.01 && assignedKpiIds.length > 0 && (
                       <button
@@ -2103,6 +2298,53 @@ export const PerformanceView: React.FC = () => {
                       {totalAssignedWeight.toFixed(0)}% / 100%
                     </span>
                   </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <button
+                    type="button"
+                    disabled={isApplyingPreset}
+                    onClick={() => void handleLoadCgccAppraisalPreset()}
+                    data-testid="load-cgcc-appraisal-preset-btn"
+                    className="h-7 px-2.5 rounded-md bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#174EA6] border border-[#BFDBFE] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    <Award className="w-3 h-3" />
+                    <span>{isApplyingPreset ? 'Loading Form...' : 'Load CGCC 4-Section Form (20/40/20/20)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleMatchEmployeeJdKpis}
+                    className="h-7 px-2.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Briefcase className="w-3 h-3 text-slate-500" />
+                    <span>Match Job Description KPIs</span>
+                  </button>
+                </div>
+                <div className="flex items-center gap-2 mb-2">
+                  <input
+                    type="text"
+                    value={customGoalTitle}
+                    onChange={(e) => setCustomGoalTitle(e.target.value)}
+                    placeholder="Add bespoke employee goal for this cycle..."
+                    className="flex-1 h-8 px-2.5 rounded-md border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 focus:border-[#174EA6] outline-none"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={customGoalWeight}
+                    onChange={(e) => setCustomGoalWeight(Number(e.target.value))}
+                    aria-label="Custom goal weight percentage"
+                    className="w-16 h-8 px-2 rounded-md border border-slate-200 text-right font-mono font-semibold bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddInlineEmployeeGoal()}
+                    disabled={!customGoalTitle.trim()}
+                    className="h-8 px-2.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 shrink-0"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add Goal</span>
+                  </button>
                 </div>
                 <div className="space-y-1.5 max-h-48 overflow-y-auto p-2.5 border border-slate-200 rounded-lg bg-slate-50">
                   {kpis

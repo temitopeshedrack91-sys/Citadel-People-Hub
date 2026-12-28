@@ -126,10 +126,13 @@ class DashboardController extends Controller
 
         if ($effectiveRole === 'HR') {
             $entityFilter = $request->string('entity_id')->trim()->value();
-            $hasEntityFilter = $entityFilter !== '' && strtolower($entityFilter) !== 'all';
+            $entityAliases = ($entityFilter !== '' && strtolower($entityFilter) !== 'all')
+                ? Entity::matchingEntityIds($entityFilter)
+                : [];
+            $hasEntityFilter = $entityAliases !== [];
 
             $employeeScope = Employee::query()
-                ->when($hasEntityFilter, fn ($q) => $q->where('entity_id', $entityFilter));
+                ->when($hasEntityFilter, fn ($q) => $q->whereIn('entity_id', $entityAliases));
 
             $allLeaves = $this->leaves->listScopedRequests(null, 500);
             if ($hasEntityFilter) {
@@ -148,12 +151,19 @@ class DashboardController extends Controller
             $entityBreakdown = Entity::query()
                 ->orderBy('name')
                 ->get(['id', 'name', 'short_code'])
-                ->map(fn (Entity $entity) => [
-                    'id' => (string) $entity->id,
-                    'name' => $entity->name,
-                    'shortCode' => $entity->short_code,
-                    'count' => (int) ($entityCounts[$entity->id] ?? 0),
-                ])
+                ->map(function (Entity $entity) use ($entityCounts): array {
+                    $count = 0;
+                    foreach (Entity::matchingEntityIds($entity->id) as $alias) {
+                        $count += (int) ($entityCounts[$alias] ?? 0);
+                    }
+
+                    return [
+                        'id' => (string) $entity->id,
+                        'name' => $entity->name,
+                        'shortCode' => $entity->short_code,
+                        'count' => $count,
+                    ];
+                })
                 ->values();
 
             $onLeaveToday = $allLeaves
@@ -182,7 +192,7 @@ class DashboardController extends Controller
             $activeTasks = Task::query()
                 ->with(['project:id,title,code', 'assignee:id,full_name,job_title', 'department:id,name,entity_id'])
                 ->where('status', '!=', 'completed')
-                ->when($hasEntityFilter, fn ($q) => $q->whereHas('department', fn ($dq) => $dq->where('entity_id', $entityFilter)))
+                ->when($hasEntityFilter, fn ($q) => $q->whereHas('department', fn ($dq) => $dq->whereIn('entity_id', $entityAliases)))
                 ->orderByRaw("CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END")
                 ->orderBy('due_date')
                 ->limit(6)
@@ -211,7 +221,7 @@ class DashboardController extends Controller
             $windowEnd = $weekdays->last()->toDateString();
 
             $attendanceRows = AttendanceRecord::query()
-                ->when($hasEntityFilter, fn ($q) => $q->whereHas('employee', fn ($eq) => $eq->where('entity_id', $entityFilter)))
+                ->when($hasEntityFilter, fn ($q) => $q->whereHas('employee', fn ($eq) => $eq->whereIn('entity_id', $entityAliases)))
                 ->whereBetween('date', [$windowStart, $windowEnd])
                 ->get(['date', 'status']);
 

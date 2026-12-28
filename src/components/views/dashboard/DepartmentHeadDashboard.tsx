@@ -266,6 +266,13 @@ export const DepartmentHeadDashboard: React.FC<DepartmentHeadDashboardProps> = (
 
   useEffect(() => {
     void loadData();
+    const onRefresh = () => void loadData();
+    window.addEventListener('citadel:leave-updated', onRefresh);
+    window.addEventListener('citadel:offboarding-updated', onRefresh);
+    return () => {
+      window.removeEventListener('citadel:leave-updated', onRefresh);
+      window.removeEventListener('citadel:offboarding-updated', onRefresh);
+    };
   }, [loadData]);
 
   useRealtimeTable('leave_requests', () => {
@@ -403,7 +410,7 @@ export const DepartmentHeadDashboard: React.FC<DepartmentHeadDashboardProps> = (
     () =>
       teamLeaves.filter(
         (l) =>
-          l.status === 'Submitted' &&
+          (l.status === 'Submitted' || String(l.status) === 'Pending') &&
           isStageManager(l.approvalStage || 'MANAGER')
       ),
     [teamLeaves]

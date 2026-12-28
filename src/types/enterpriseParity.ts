@@ -134,6 +134,9 @@ export interface CandidateInterview {
   candidateId?: number;
   title: string;
   interviewTitle?: string;
+  interviewStage?: 1 | 2;
+  interviewMode?: 'Physical - Technical' | 'Virtual - Competency-Based';
+  isHistorical?: boolean;
   interviewerId?: number | null;
   interviewerName?: string;
   scheduledDate: string;
@@ -196,7 +199,7 @@ export interface EmployeeTraining {
   employeeId: number;
   employeeName?: string;
   employeeStaffId?: string;
-  status: 'Enrolled' | 'Attended' | 'Completed' | 'Incomplete';
+  status: 'Pending Approval' | 'Enrolled' | 'Attended' | 'Completed' | 'Incomplete' | 'Rejected';
   completionDate?: string | null;
   score?: number | null;
   feedback?: string | null;

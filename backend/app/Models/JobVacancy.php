@@ -20,6 +20,8 @@ class JobVacancy extends Model
         'positions_count',
         'description',
         'status',
+        'executive_waiver_reason',
+        'executive_waiver_by',
     ];
 
     protected $casts = [

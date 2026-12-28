@@ -12,6 +12,9 @@ class PayrollItem extends Model
         'payroll_run_id',
         'employee_id',
         'pay_frequency',
+        'currency',
+        'tax_rule_code',
+        'tax_rule_hash',
         'basic_salary',
         'allowance_total',
         'bonus_total',
@@ -20,15 +23,19 @@ class PayrollItem extends Model
         'attendance_days',
         'work_duration_hours',
         'leave_days',
+        'proration_factor',
         'loan_deduction',
         'other_deduction',
         'provident_fund_deduction',
         'employer_pf_contribution',
+        'nsitf_contribution',
         'tax_deduction',
+        'nhf_deduction',
         'total_deduction',
         'net_payable',
         'payment_status',
         'payment_reference',
+        'snapshot_payload',
     ];
 
     protected function casts(): array
@@ -42,13 +49,17 @@ class PayrollItem extends Model
             'attendance_days' => 'integer',
             'work_duration_hours' => 'decimal:2',
             'leave_days' => 'integer',
+            'proration_factor' => 'decimal:6',
             'loan_deduction' => 'decimal:2',
             'other_deduction' => 'decimal:2',
             'provident_fund_deduction' => 'decimal:2',
             'employer_pf_contribution' => 'decimal:2',
+            'nsitf_contribution' => 'decimal:2',
             'tax_deduction' => 'decimal:2',
+            'nhf_deduction' => 'decimal:2',
             'total_deduction' => 'decimal:2',
             'net_payable' => 'decimal:2',
+            'snapshot_payload' => 'array',
         ];
     }
 

@@ -430,11 +430,16 @@ class OrangeHrmEnterpriseParityTest extends TestCase
             'status' => 'Shortlisted',
         ])->assertOk()->assertJsonPath('data.status', 'Shortlisted');
 
-        // Schedule an interview
+        $futureDate1 = now()->addDays(2)->format('Y-m-d');
+        $futureDate2 = now()->addDays(4)->format('Y-m-d');
+        $lateDate = now()->addDays(6)->format('Y-m-d');
+
+        // Schedule Stage 1 Physical Technical interview (REC-03 & REC-04 dynamic date)
         $intRes = $this->actingAs($this->hrUser)->postJson("/api/v1/recruitment/candidates/{$candidateId}/interviews", [
             'interviewTitle' => 'Technical System Design',
+            'interviewStage' => 1,
             'interviewerId' => $this->deptHeadEmployee->id,
-            'scheduledDate' => '2026-12-25',
+            'scheduledDate' => $futureDate1,
             'scheduledTime' => '14:00',
         ])->assertStatus(201);
 
@@ -445,7 +450,7 @@ class OrangeHrmEnterpriseParityTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'Interview Scheduled');
 
-        // Mark interview as Passed
+        // Mark Stage 1 interview as Passed
         $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/interviews/{$interviewId}", [
             'result' => 'Passed',
             'notes' => 'Outstanding knowledge of distributed architecture.',
@@ -456,6 +461,23 @@ class OrangeHrmEnterpriseParityTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'Interview Passed');
 
+        // REC-03: Job Offered blocked until Stage 2 Virtual Competency also passes
+        $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/candidates/{$candidateId}/status", ['status' => 'Job Offered'])
+            ->assertStatus(422);
+
+        $stage2Id = $this->actingAs($this->hrUser)->postJson("/api/v1/recruitment/candidates/{$candidateId}/interviews", [
+            'interviewTitle' => 'Virtual Competency Assessment',
+            'interviewStage' => 2,
+            'interviewerId' => $this->deptHeadEmployee->id,
+            'scheduledDate' => $futureDate2,
+            'scheduledTime' => '11:00',
+        ])->assertStatus(201)->json('data.id');
+
+        $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/interviews/{$stage2Id}", [
+            'result' => 'Passed',
+            'notes' => 'Strong leadership and institutional alignment.',
+        ])->assertOk();
+
         // Extend job offer -> accept -> hire
         $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/candidates/{$candidateId}/status", ['status' => 'Job Offered'])->assertOk();
         $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/candidates/{$candidateId}/status", ['status' => 'Offer Accepted'])->assertOk();
@@ -463,7 +485,7 @@ class OrangeHrmEnterpriseParityTest extends TestCase
         $this->actingAs($this->hrUser)->postJson("/api/v1/recruitment/candidates/{$candidateId}/interviews", [
             'interviewTitle' => 'Late interview',
             'interviewerId' => $this->deptHeadEmployee->id,
-            'scheduledDate' => '2026-12-26',
+            'scheduledDate' => $lateDate,
             'scheduledTime' => '15:00',
         ])->assertStatus(409);
         $this->actingAs($this->hrUser)->patchJson("/api/v1/recruitment/interviews/{$interviewId}", [

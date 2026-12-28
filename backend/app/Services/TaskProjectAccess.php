@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\Entity;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\User;
@@ -23,7 +24,11 @@ class TaskProjectAccess
         }
 
         if (in_array($role, ['BUSINESS_HEAD', 'SYSTEM_ADMIN'], true) && $user->entity_id !== null) {
-            return $query->whereHas('department', fn (Builder $departmentQuery) => $departmentQuery->where('entity_id', $user->entity_id));
+            $entityMatches = Entity::matchingEntityIds($user->entity_id);
+
+            return $entityMatches === []
+                ? $query->whereRaw('1 = 0')
+                : $query->whereHas('department', fn (Builder $departmentQuery) => $departmentQuery->whereIn('entity_id', $entityMatches));
         }
 
         if (in_array($role, ['DEPARTMENT_HEAD', 'HR_STAFF', 'ADMIN'], true) && $user->department_id !== null) {
@@ -53,6 +58,7 @@ class TaskProjectAccess
 
         if (in_array(RoleAuthorization::canonical($user->role), ['EMPLOYEE', 'MANAGER'], true)) {
             $employee = $this->employeeFor($user);
+            $empEntityMatches = $employee !== null ? Entity::matchingEntityIds($employee->entity_id) : [];
 
             return $employee === null
                 ? $query->whereRaw('1 = 0')
@@ -60,28 +66,33 @@ class TaskProjectAccess
                     $ownerQuery->where('assigned_to_employee_id', $employee->id)
                         ->orWhere('created_by_employee_id', $employee->id);
                 })
-                    ->where(function (Builder $departmentScopeQuery) use ($employee): void {
+                    ->where(function (Builder $departmentScopeQuery) use ($employee, $empEntityMatches): void {
                         $departmentScopeQuery->whereNull('department_id')
-                            ->orWhereHas('department', fn (Builder $departmentQuery) => $departmentQuery->where('entity_id', $employee->entity_id));
+                            ->orWhereHas('department', fn (Builder $departmentQuery) => $departmentQuery->whereIn('entity_id', $empEntityMatches !== [] ? $empEntityMatches : [$employee->entity_id]));
                     })
-                    ->where(function (Builder $projectScopeQuery) use ($employee): void {
+                    ->where(function (Builder $projectScopeQuery) use ($employee, $empEntityMatches): void {
                         $projectScopeQuery->whereNull('project_id')
-                            ->orWhereHas('project.department', fn (Builder $departmentQuery) => $departmentQuery->where('entity_id', $employee->entity_id));
+                            ->orWhereHas('project.department', fn (Builder $departmentQuery) => $departmentQuery->whereIn('entity_id', $empEntityMatches !== [] ? $empEntityMatches : [$employee->entity_id]));
                     });
         }
 
         if (in_array($role, ['BUSINESS_HEAD', 'SYSTEM_ADMIN'], true) && $user->entity_id !== null) {
-            return $query->where(function (Builder $taskQuery) use ($user): void {
-                $taskQuery->where(function (Builder $directDepartmentQuery) use ($user): void {
+            $userEntityMatches = Entity::matchingEntityIds($user->entity_id);
+            if ($userEntityMatches === []) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            return $query->where(function (Builder $taskQuery) use ($userEntityMatches): void {
+                $taskQuery->where(function (Builder $directDepartmentQuery) use ($userEntityMatches): void {
                     $directDepartmentQuery->whereNotNull('department_id')
-                        ->whereHas('department', fn (Builder $departmentQuery) => $departmentQuery->where('entity_id', $user->entity_id))
-                        ->where(function (Builder $projectQuery) use ($user): void {
+                        ->whereHas('department', fn (Builder $departmentQuery) => $departmentQuery->whereIn('entity_id', $userEntityMatches))
+                        ->where(function (Builder $projectQuery) use ($userEntityMatches): void {
                             $projectQuery->whereNull('project_id')
-                                ->orWhereHas('project.department', fn (Builder $departmentQuery) => $departmentQuery->where('entity_id', $user->entity_id));
+                                ->orWhereHas('project.department', fn (Builder $departmentQuery) => $departmentQuery->whereIn('entity_id', $userEntityMatches));
                         });
-                })->orWhere(function (Builder $projectDepartmentQuery) use ($user): void {
+                })->orWhere(function (Builder $projectDepartmentQuery) use ($userEntityMatches): void {
                     $projectDepartmentQuery->whereNull('department_id')
-                        ->whereHas('project.department', fn (Builder $departmentQuery) => $departmentQuery->where('entity_id', $user->entity_id));
+                        ->whereHas('project.department', fn (Builder $departmentQuery) => $departmentQuery->whereIn('entity_id', $userEntityMatches));
                 });
             });
         }
@@ -127,7 +138,10 @@ class TaskProjectAccess
         }
 
         if (in_array($role, ['BUSINESS_HEAD', 'SYSTEM_ADMIN'], true) && $user->entity_id !== null) {
-            return Department::query()->whereKey($departmentId)->where('entity_id', $user->entity_id)->exists();
+            $entityMatches = Entity::matchingEntityIds($user->entity_id);
+
+            return $entityMatches !== []
+                && Department::query()->whereKey($departmentId)->whereIn('entity_id', $entityMatches)->exists();
         }
 
         return false;
@@ -180,7 +194,7 @@ class TaskProjectAccess
         }
 
         $departmentEntityId = Department::query()->whereKey($departmentId)->value('entity_id');
-        if ($departmentEntityId === null || (string) $employee->entity_id !== (string) $departmentEntityId) {
+        if ($departmentEntityId === null || ! Entity::sameEntity((string) $employee->entity_id, (string) $departmentEntityId)) {
             return false;
         }
 

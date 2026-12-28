@@ -114,4 +114,37 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Workspace Registration & Provisioning Policy (EMP-02)
+    |--------------------------------------------------------------------------
+    |
+    | Controls who can self-register into Citadel People Hub immediately versus
+    | requiring HR verification & approval:
+    | - mode:
+    |     * 'invite_only' (RECOMMENDED FOR PRODUCTION — only single-use HR
+    |       invitation tokens self-activate; all uninvited signups wait for HR)
+    |     * 'invite_or_precreated' (HR invite OR pre-created employee email)
+    |     * 'domain_or_precreated' (default for local/staging compatibility)
+    | - allowed_domains: comma-separated corporate domains allowed to self-activate
+    | - allow_public_pending_queue: when true, non-matching registrations are
+    |   queued as `pending_approval` (HTTP 202, inactive, zero token, no Employee
+    |   record) until HR explicitly approves them. When false, rejected with 403.
+    | - invite_ttl_hours: lifetime of single-use HR registration invitations.
+    |
+    */
+
+    'registration' => [
+        'mode' => env('AUTH_REGISTRATION_MODE', 'domain_or_precreated'),
+        'allowed_domains' => array_values(array_filter(array_map(
+            static fn (string $domain): string => strtolower(trim($domain)),
+            explode(',', (string) env(
+                'AUTH_ALLOWED_REGISTRATION_DOMAINS',
+                'citadel.ng,thecitadelglobal.org,citadelschoolofgovernment.org,africabroadcastingacademy.com'
+            ))
+        ))),
+        'allow_public_pending_queue' => filter_var(env('AUTH_ALLOW_PUBLIC_PENDING_QUEUE', true), FILTER_VALIDATE_BOOL),
+        'invite_ttl_hours' => (int) env('AUTH_INVITE_TTL_HOURS', 72),
+    ],
+
 ];

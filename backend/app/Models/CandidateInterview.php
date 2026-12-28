@@ -13,15 +13,20 @@ class CandidateInterview extends Model
     protected $fillable = [
         'candidate_id',
         'interview_title',
+        'interview_stage',
+        'interview_mode',
         'interviewer_id',
         'scheduled_date',
         'scheduled_time',
         'notes',
         'result',
+        'is_historical',
     ];
 
     protected $casts = [
         'scheduled_date' => 'date',
+        'interview_stage' => 'integer',
+        'is_historical' => 'boolean',
     ];
 
     public function candidate(): BelongsTo

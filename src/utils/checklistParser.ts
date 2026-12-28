@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import type {
   OnboardingTask,
   OnboardingDepartment,
@@ -383,4 +384,127 @@ export function generateSampleOnboardingCsv(): string {
   return rows
     .map((cols) => cols.map((c) => `"${c.replace(/"/g, '""')}"`).join(','))
     .join('\n');
+}
+
+/**
+ * Parse an HR-supplied Excel (.xlsx / .xls) onboarding checklist workbook into
+ * structured reusable template tasks using the SheetJS parser.
+ */
+export function parseOnboardingChecklistWorkbook(
+  buffer: ArrayBuffer,
+  filename: string,
+  byteSize?: number
+): ParsedChecklistUpload {
+  if (typeof byteSize === 'number' && byteSize > MAX_CHECKLIST_UPLOAD_BYTES * 5) {
+    throw new Error('Excel checklist workbook exceeds the 5 MB limit.');
+  }
+
+  let workbook: XLSX.WorkBook;
+  try {
+    workbook = XLSX.read(buffer, { type: 'array' });
+  } catch {
+    throw new Error('Could not read the Excel workbook. Ensure the file is a valid .xlsx or .xls spreadsheet.');
+  }
+
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) {
+    throw new Error('The uploaded Excel workbook contains no worksheets.');
+  }
+
+  const sheet = workbook.Sheets[sheetName];
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, blankrows: false });
+  if (!Array.isArray(matrix) || matrix.length === 0) {
+    throw new Error('The first worksheet of the Excel file is empty.');
+  }
+
+  const warnings: string[] = [];
+  if (workbook.SheetNames.length > 1) {
+    warnings.push(`Imported tasks from sheet "${sheetName}". Additional sheets were skipped.`);
+  }
+
+  // Locate header row within the first 10 rows
+  let headerRowIdx = -1;
+  let titleIdx = 0;
+  let deptIdx = 1;
+  let timelineIdx = 2;
+  let roleIdx = 3;
+  let descIdx = 4;
+
+  const findCol = (cells: string[], patterns: string[]) =>
+    cells.findIndex((c) => patterns.some((p) => c.includes(p)));
+
+  for (let r = 0; r < Math.min(matrix.length, 10); r += 1) {
+    const row = Array.isArray(matrix[r]) ? matrix[r].map((v) => String(v ?? '').trim().toLowerCase()) : [];
+    const foundTitle = findCol(row, ['title', 'task', 'item', 'activity', 'checklist', 'deliverable', 'action']);
+    const foundDept = findCol(row, ['department', 'team', 'stakeholder', 'unit', 'owner', 'responsible']);
+    const foundTimeline = findCol(row, ['timeline', 'due', 'milestone', 'when', 'day', 'week', 'period']);
+    if (foundTitle >= 0 || (foundDept >= 0 && foundTimeline >= 0)) {
+      headerRowIdx = r;
+      if (foundTitle >= 0) titleIdx = foundTitle;
+      if (foundDept >= 0) deptIdx = foundDept;
+      if (foundTimeline >= 0) timelineIdx = foundTimeline;
+      roleIdx = findCol(row, ['role', 'assignee', 'officer', 'person']);
+      descIdx = findCol(row, ['desc', 'note', 'detail', 'document', 'instruction', 'remarks']);
+      break;
+    }
+  }
+
+  const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
+  const tasks: OnboardingTask[] = [];
+
+  for (let r = startRow; r < matrix.length; r += 1) {
+    if (tasks.length >= MAX_CHECKLIST_TASKS) {
+      warnings.push(`Checklist capped at ${MAX_CHECKLIST_TASKS} tasks.`);
+      break;
+    }
+    const row = Array.isArray(matrix[r]) ? matrix[r] : [];
+    const rawTitle = sanitizeText(String(row[titleIdx] ?? ''), 180);
+    if (!rawTitle || rawTitle.toLowerCase() === 's/n' || /^\d+$/.test(rawTitle)) continue;
+
+    tasks.push({
+      id: `upload-xlsx-task-${Date.now()}-${tasks.length + 1}`,
+      title: rawTitle,
+      department: normalizeDepartment(String(row[deptIdx] ?? '')),
+      timeline: normalizeTimeline(String(row[timelineIdx] ?? '')),
+      assignedRole: roleIdx >= 0 ? sanitizeText(String(row[roleIdx] ?? ''), 100) || undefined : undefined,
+      description: descIdx >= 0 ? sanitizeText(String(row[descIdx] ?? ''), 300) || undefined : undefined,
+      order: tasks.length + 1,
+    });
+  }
+
+  if (tasks.length === 0) {
+    throw new Error('No valid onboarding checklist tasks were found in the uploaded Excel file.');
+  }
+
+  const cleanBaseName = sanitizeText(filename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '), 120);
+  return {
+    title: cleanBaseName || 'Uploaded HR Excel Onboarding Checklist',
+    tasks,
+    warnings,
+  };
+}
+
+/**
+ * Generates an official downloadable Excel (.xlsx) onboarding checklist template
+ * that HR can edit in Microsoft Excel and re-upload as a reusable template.
+ */
+export function generateSampleOnboardingXlsx(): Uint8Array {
+  const rows = [
+    ['Title', 'Department', 'Timeline', 'Assigned Role', 'Description'],
+    ['Prepare workstation, official email & Microsoft 365 credentials', 'IT', 'Before Resumption', 'ICT Lead', 'Provision laptop, corporate email, and intranet login prior to Day 1'],
+    ['Issue signed offer letter, Employee Handbook & NDA forms', 'PCCM', 'Before Resumption', 'HR Officer', 'Verify credentials, guarantor forms, and statutory bio-data dossier'],
+    ['Welcome briefing & CGCC campus tour with department lead', 'Manager', 'Day 1', 'Line Manager', 'Introduce team members, reporting lines, and department workspace'],
+    ['Review & acknowledge CGCC Staff Handbook and Code of Conduct', 'Employee', 'Day 1', 'New Hire', 'Self-service employee compliance acknowledgement'],
+    ['Setup payroll bank account, pension RSA & HMO enrollment', 'Finance', 'Week 1', 'Payroll Officer', 'Confirm bank details, PFA PIN, and medical cover registration'],
+    ['Assign peer mentor & review 30/60/90-day KPI goals', 'Mentor', '1st Two Weeks', 'Assigned Buddy', 'Walk through CGCC SOPs and confirm probation performance targets'],
+    ['Conduct 30-day progress & integration check-in', 'Manager', '1st Month', 'Line Manager', 'Review early deliverables and address onboarding blockers'],
+    ['Complete 90-day probation confirmation assessment', 'PCCM', '90 Days', 'HR Manager', 'Compile line manager recommendation for permanent confirmation'],
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{ wch: 52 }, { wch: 16 }, { wch: 18 }, { wch: 20 }, { wch: 54 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Onboarding Checklist');
+  const raw = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer | Uint8Array;
+  return raw instanceof Uint8Array ? raw : new Uint8Array(raw);
 }

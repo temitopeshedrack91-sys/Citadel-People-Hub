@@ -2,7 +2,9 @@
 
 namespace App\Repositories;
 
+use App\Models\Employee;
 use App\Models\EmployeeLeaveBalance;
+use App\Models\Entity;
 use App\Models\LeaveCategory;
 use App\Models\LeavePolicy;
 use App\Models\LeaveRequest;
@@ -44,18 +46,74 @@ class LeaveRepository
             ->first();
     }
 
-    public function findOrProvisionBalance(int $employeeId, int $leaveCategoryId, int $year): ?EmployeeLeaveBalance
-    {
+    /**
+     * LVE-03: Resolve the most specific active LeavePolicy for a category & employee scope:
+     *   1. Entity + Country override
+     *   2. Entity-specific override
+     *   3. Country-specific override
+     *   4. Global default (entity_id IS NULL AND country_code IS NULL)
+     */
+    public function resolveEffectivePolicy(
+        int $leaveCategoryId,
+        ?string $entityId = null,
+        ?string $countryCode = null,
+        ?string $asOfDate = null
+    ): ?LeavePolicy {
+        $asOf = $asOfDate ?: now()->toDateString();
+        $entityAliases = $entityId !== null && trim($entityId) !== '' ? Entity::matchingEntityIds($entityId) : [];
+        $countryUpper = $countryCode !== null && trim($countryCode) !== '' ? strtoupper(trim($countryCode)) : null;
+
+        $candidates = LeavePolicy::query()
+            ->where('leave_category_id', $leaveCategoryId)
+            ->where('is_active', true)
+            ->where(fn ($q) => $q->whereNull('effective_from')->orWhereDate('effective_from', '<=', $asOf))
+            ->where(fn ($q) => $q->whereNull('effective_to')->orWhereDate('effective_to', '>=', $asOf))
+            ->orderByDesc('effective_year')
+            ->orderByDesc('id')
+            ->get();
+
+        if ($candidates->isEmpty()) {
+            return null;
+        }
+
+        $best = null;
+        $bestScore = -1;
+
+        foreach ($candidates as $policy) {
+            $hasEntity = ! empty($policy->entity_id);
+            $hasCountry = ! empty($policy->country_code);
+
+            if ($hasEntity && ($entityAliases === [] || ! in_array((string) $policy->entity_id, $entityAliases, true))) {
+                continue;
+            }
+            if ($hasCountry && ($countryUpper === null || strtoupper((string) $policy->country_code) !== $countryUpper)) {
+                continue;
+            }
+
+            $score = ($hasEntity ? 2 : 0) + ($hasCountry ? 1 : 0);
+            if ($score > $bestScore) {
+                $best = $policy;
+                $bestScore = $score;
+            }
+        }
+
+        return $best;
+    }
+
+    public function findOrProvisionBalance(
+        int $employeeId,
+        int $leaveCategoryId,
+        int $year,
+        ?Employee $employee = null
+    ): ?EmployeeLeaveBalance {
         $balance = $this->findLockedBalance($employeeId, $leaveCategoryId, $year);
         if ($balance !== null) {
             return $balance;
         }
 
-        $policy = LeavePolicy::query()
-            ->where('leave_category_id', $leaveCategoryId)
-            ->where('is_active', true)
-            ->orderByDesc('effective_year')
-            ->first();
+        $emp = $employee ?? Employee::query()->with('entity')->find($employeeId);
+        $country = $emp?->work_country ?: $emp?->entity?->country_code;
+        $policy = $this->resolveEffectivePolicy($leaveCategoryId, $emp?->entity_id, $country, "{$year}-01-01");
 
         if ($policy === null) {
             return null;

@@ -66,6 +66,21 @@ export interface LeaveBalanceRecord {
   };
 }
 
+export interface EffectiveLeavePolicy {
+  id?: string | number | null;
+  entityId?: string | null;
+  countryCode?: string | null;
+  daysAllowed: number;
+  carryForwardDays: number;
+  requiresConfirmed: boolean;
+  minServiceMonths: number;
+  requiresAttachment: boolean;
+  approvalRoute: 'TWO_STAGE' | 'DIRECT_HR';
+  countCalendarDays: boolean;
+  effectiveFrom?: string | null;
+  effectiveTo?: string | null;
+}
+
 export interface LeaveCategoryRecord {
   id: string | number;
   name: string;
@@ -79,6 +94,7 @@ export interface LeaveCategoryRecord {
   carry_forward_limit?: number;
   description?: string | null;
   is_active?: boolean;
+  effectivePolicy?: EffectiveLeavePolicy;
   policies?: Array<{
     id: string | number;
     name: string;
@@ -131,6 +147,11 @@ export interface LeaveRequest {
   totalDays: number;
   daysRequested?: number;
   reason: string;
+  hasAttachment?: boolean;
+  attachmentName?: string | null;
+  attachmentMime?: string | null;
+  attachmentSize?: number | null;
+  attachmentFile?: File | null;
   relievingStaffId?: string;
   relievingStaffName?: string;
   handoverColleague?: string;

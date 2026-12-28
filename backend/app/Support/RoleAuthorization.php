@@ -190,16 +190,51 @@ class RoleAuthorization
             return $query->whereIn('employees.id', $allowedIds);
         }
 
-        if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-            $entityMatches = \App\Models\Entity::matchingEntityIds($user->entity_id);
+        if ($rawRole === 'BUSINESS_HEAD') {
+            $effectiveEntityId = $user->entity_id ?? $selfEmployee?->entity_id;
+            $entityMatches = $effectiveEntityId !== null ? \App\Models\Entity::matchingEntityIds($effectiveEntityId) : [];
+            $subtreeIds = $selfEmployee !== null
+                ? array_values(array_unique(array_merge(
+                    [(int) $selfEmployee->id],
+                    app(EmployeeHierarchyService::class)->getSubtreeEmployeeIds((int) $selfEmployee->id)
+                )))
+                : [];
 
-            return $entityMatches === []
-                ? $query->whereRaw('1 = 0')
-                : $query->whereIn('employees.entity_id', $entityMatches);
+            if ($entityMatches === [] && $subtreeIds === []) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            return $query->where(function ($sub) use ($entityMatches, $subtreeIds) {
+                if ($entityMatches !== []) {
+                    $sub->whereIn('employees.entity_id', $entityMatches);
+                }
+                if ($subtreeIds !== []) {
+                    $sub->orWhereIn('employees.id', $subtreeIds);
+                }
+            });
         }
 
-        if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-            return $query->where('employees.department_id', $user->department_id);
+        if ($rawRole === 'DEPARTMENT_HEAD') {
+            $effectiveDeptId = $user->department_id ?? $selfEmployee?->department_id;
+            $subtreeIds = $selfEmployee !== null
+                ? array_values(array_unique(array_merge(
+                    [(int) $selfEmployee->id],
+                    app(EmployeeHierarchyService::class)->getSubtreeEmployeeIds((int) $selfEmployee->id)
+                )))
+                : [];
+
+            if ($effectiveDeptId === null && $subtreeIds === []) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            return $query->where(function ($sub) use ($effectiveDeptId, $subtreeIds) {
+                if ($effectiveDeptId !== null) {
+                    $sub->where('employees.department_id', $effectiveDeptId);
+                }
+                if ($subtreeIds !== []) {
+                    $sub->orWhereIn('employees.id', $subtreeIds);
+                }
+            });
         }
 
         if (self::canonical($rawRole) === 'EMPLOYEE') {
@@ -242,21 +277,25 @@ class RoleAuthorization
             $ancestorIds = $selfEmployee !== null ? self::ancestorEmployeeIds($selfEmployee) : [];
 
             $rawRole = strtoupper(trim($user->role ?? ''));
-            if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-                $ids = Employee::query()
-                    ->where('department_id', $user->department_id)
-                    ->when($ancestorIds !== [], fn ($q) => $q->whereNotIn('id', $ancestorIds))
-                    ->pluck('id')
-                    ->map(fn ($id) => (int) $id)
-                    ->all();
+            if ($rawRole === 'DEPARTMENT_HEAD') {
+                $effectiveDeptId = $user->department_id ?? $selfEmployee?->department_id;
+                $ids = $effectiveDeptId !== null
+                    ? Employee::query()
+                        ->where('department_id', $effectiveDeptId)
+                        ->when($ancestorIds !== [], fn ($q) => $q->whereNotIn('id', $ancestorIds))
+                        ->pluck('id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all()
+                    : [];
                 if ($selfEmployee !== null) {
                     $ids[] = (int) $selfEmployee->id;
                 }
 
                 return array_values(array_unique($ids));
             }
-            if ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
-                $entityMatches = \App\Models\Entity::matchingEntityIds($user->entity_id);
+            if ($rawRole === 'BUSINESS_HEAD') {
+                $effectiveEntityId = $user->entity_id ?? $selfEmployee?->entity_id;
+                $entityMatches = $effectiveEntityId !== null ? \App\Models\Entity::matchingEntityIds($effectiveEntityId) : [];
                 $ids = $entityMatches === []
                     ? []
                     : Employee::query()
@@ -316,9 +355,14 @@ class RoleAuthorization
             }
         }
 
+        $selfEmployee = self::resolveEmployee($user);
+
         return match (strtoupper(trim($user->role ?? ''))) {
-            'BUSINESS_HEAD' => $user->entity_id !== null && \App\Models\Entity::sameEntity($employee->entity_id, $user->entity_id),
-            'DEPARTMENT_HEAD' => $user->department_id !== null && $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id,
+            'BUSINESS_HEAD' => ($user->entity_id ?? $selfEmployee?->entity_id) !== null
+                && \App\Models\Entity::sameEntity($employee->entity_id, $user->entity_id ?? $selfEmployee?->entity_id),
+            'DEPARTMENT_HEAD' => ($user->department_id ?? $selfEmployee?->department_id) !== null
+                && $employee->department_id !== null
+                && (int) $employee->department_id === (int) ($user->department_id ?? $selfEmployee?->department_id),
             default => true,
         };
     }
@@ -329,9 +373,15 @@ class RoleAuthorization
             return false;
         }
 
+        $selfEmployee = self::resolveEmployee($user);
+
         return match (strtoupper(trim($user->role ?? ''))) {
-            'BUSINESS_HEAD' => $user->entity_id !== null && $entityId !== null && \App\Models\Entity::sameEntity($entityId, $user->entity_id),
-            'DEPARTMENT_HEAD' => $user->department_id !== null && $departmentId !== null && (int) $departmentId === (int) $user->department_id,
+            'BUSINESS_HEAD' => ($user->entity_id ?? $selfEmployee?->entity_id) !== null
+                && $entityId !== null
+                && \App\Models\Entity::sameEntity($entityId, $user->entity_id ?? $selfEmployee?->entity_id),
+            'DEPARTMENT_HEAD' => ($user->department_id ?? $selfEmployee?->department_id) !== null
+                && $departmentId !== null
+                && (int) $departmentId === (int) ($user->department_id ?? $selfEmployee?->department_id),
             default => true,
         };
     }

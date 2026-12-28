@@ -14,6 +14,9 @@ class Overtime extends Model
         'rate',
         'amount',
         'currency',
+        'fx_rate_to_payroll',
+        'converted_amount',
+        'payroll_currency',
         'status',
         'notes',
         'approved_by',
@@ -27,6 +30,8 @@ class Overtime extends Model
             'hours' => 'decimal:2',
             'rate' => 'decimal:2',
             'amount' => 'decimal:2',
+            'fx_rate_to_payroll' => 'decimal:6',
+            'converted_amount' => 'decimal:2',
             'approved_at' => 'datetime',
         ];
     }

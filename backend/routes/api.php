@@ -67,10 +67,14 @@ Route::prefix('v1')->group(function () {
     // Stream endpoint authenticates via Bearer header or single-use X-Realtime-Ticket header.
     Route::get('/realtime/stream', [RealtimeController::class, 'stream'])->middleware('throttle:realtime');
 
-    Route::middleware(['auth:sanctum', 'throttle:api'])->group(function () {
+    Route::middleware(['auth:sanctum', \App\Http\Middleware\EnsureActiveWorkspaceUser::class, 'throttle:api'])->group(function () {
         Route::get('/auth/user', [AuthController::class, 'me']);
         Route::patch('/auth/profile', [AuthController::class, 'updateProfile']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
+        Route::get('/auth/registrations/pending', [AuthController::class, 'pendingRegistrations']);
+        Route::post('/auth/registrations/{user}/approve', [AuthController::class, 'approveRegistration'])->middleware('throttle:mutations');
+        Route::post('/auth/registrations/{user}/reject', [AuthController::class, 'rejectRegistration'])->middleware('throttle:mutations');
+        Route::post('/auth/invitations', [AuthController::class, 'createInvitation'])->middleware('throttle:mutations');
 
         Route::get('/entities', [OrganizationController::class, 'entities']);
         Route::post('/entities', [OrganizationController::class, 'createEntity'])->middleware('throttle:mutations');
@@ -94,10 +98,12 @@ Route::prefix('v1')->group(function () {
         Route::get('/leave-requests', [LeaveController::class, 'index']);
         Route::get('/employees/{employeeId}/leave-requests', [LeaveController::class, 'forEmployee']);
         Route::post('/leave-requests', [LeaveController::class, 'store'])->middleware('throttle:mutations');
+        Route::get('/leave-requests/{leaveRequest}/attachment', [LeaveController::class, 'downloadAttachment']);
         Route::patch('/leave-requests/{leaveRequest}', [LeaveController::class, 'resubmit'])->middleware('throttle:mutations');
         Route::patch('/leave-requests/{leaveRequest}/status', [LeaveController::class, 'updateStatus'])->middleware('throttle:mutations');
         Route::get('/leave/team-calendar', [LeaveController::class, 'teamCalendar']);
         Route::get('/leave/categories', [LeaveController::class, 'categories']);
+        Route::post('/leave/policies', [LeaveController::class, 'storePolicy'])->middleware('throttle:mutations');
         Route::post('/leave/categories', [LeaveController::class, 'storeCategory'])->middleware('throttle:mutations');
         Route::patch('/leave/categories/{leaveCategory}', [LeaveController::class, 'updateCategory'])->middleware('throttle:mutations');
         Route::delete('/leave/categories/{leaveCategory}', [LeaveController::class, 'destroyCategory'])->middleware('throttle:mutations');
@@ -130,7 +136,11 @@ Route::prefix('v1')->group(function () {
             Route::get('/runs/{run}', [PayrollController::class, 'showRun']);
             Route::patch('/runs/{run}', [PayrollController::class, 'updateRun'])->middleware('throttle:mutations');
             Route::delete('/runs/{run}', [PayrollController::class, 'destroyRun'])->middleware('throttle:mutations');
+            Route::post('/runs/{run}/submit', [PayrollController::class, 'submitRun'])->middleware('throttle:mutations');
+            Route::post('/runs/{run}/approve', [PayrollController::class, 'approveRun'])->middleware('throttle:mutations');
+            Route::post('/runs/{run}/reject', [PayrollController::class, 'rejectRun'])->middleware('throttle:mutations');
             Route::post('/runs/{run}/finalize', [PayrollController::class, 'finalizeRun'])->middleware('throttle:payroll');
+            Route::post('/runs/{run}/adjustments', [PayrollController::class, 'createAdjustmentRun'])->middleware('throttle:payroll');
 
             Route::get('/payslips', [PayrollController::class, 'payslips']);
             Route::get('/payslips/{item}', [PayrollController::class, 'showPayslip']);
@@ -171,6 +181,9 @@ Route::prefix('v1')->group(function () {
             Route::delete('/penalty-rules/{rule}', [PayrollController::class, 'destroyPenaltyRule'])->middleware('throttle:mutations');
             Route::get('/proration-records', [PayrollController::class, 'prorationRecords']);
             Route::post('/proration-records', [PayrollController::class, 'storeProrationRecord'])->middleware('throttle:mutations');
+            Route::get('/tax-rules', [PayrollController::class, 'taxRules']);
+            Route::put('/tax-rules/{code}', [PayrollController::class, 'upsertTaxRule'])->middleware('throttle:mutations');
+            Route::post('/tax-rules/{code}/verify', [PayrollController::class, 'verifyTaxRule'])->middleware('throttle:mutations');
 
             // Config-Driven Payroll Engine Endpoints (Gross-to-Net, Multi-Step Approval, Immutability & Audit)
             Route::prefix('engine')->group(function () {
@@ -258,6 +271,7 @@ Route::prefix('v1')->group(function () {
         Route::patch('/onboarding-journeys/{journey}/tasks/{taskId}', [TalentController::class, 'updateTask']);
         Route::post('/onboarding-journeys/{journey}/reminders', [TalentController::class, 'remindBulkTasks']);
         Route::post('/onboarding-journeys/{journey}/complete', [TalentController::class, 'completeJourney']);
+        Route::post('/onboarding-journeys/{journey}/probation-decision', [TalentController::class, 'decideProbation'])->middleware('throttle:mutations');
         Route::patch('/onboarding-journeys/{journey}/documents/{documentId}', [TalentController::class, 'updateDocument']);
         Route::patch('/onboarding-journeys/{journey}/orientation/{itemId}', [TalentController::class, 'updateOrientation']);
         Route::get('/checklist-templates', [TalentController::class, 'checklistTemplates']);
@@ -300,7 +314,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/performance/reviews', [PerformanceController::class, 'storeReview'])->middleware('throttle:mutations');
         Route::post('/performance/reviews/{performanceReview}/self-reflection', [PerformanceController::class, 'submitSelfReflection'])->middleware('throttle:mutations');
         Route::post('/performance/reviews/{performanceReview}/evaluate', [PerformanceController::class, 'evaluateReview'])->middleware('throttle:mutations');
+        Route::post('/performance/reviews/{performanceReview}/return-for-calibration', [PerformanceController::class, 'returnForCalibration'])->middleware('throttle:mutations');
         Route::post('/performance/reviews/{performanceReview}/approve', [PerformanceController::class, 'approveReview'])->middleware('throttle:mutations');
+        Route::post('/performance/reviews/{performanceReview}/recommend-action', [PerformanceController::class, 'recommendLifecycleAction'])->middleware('throttle:mutations');
 
         // Recruitment Pipeline & Candidate ATS
         Route::get('/recruitment/vacancies', [RecruitmentPipelineController::class, 'vacancies']);

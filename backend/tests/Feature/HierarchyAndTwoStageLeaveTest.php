@@ -536,8 +536,8 @@ class HierarchyAndTwoStageLeaveTest extends TestCase
             'employeeId' => $this->icEmp->id,
             'employeeStaffId' => $this->icEmp->staff_id,
             'leaveType' => 'Annual Leave',
-            'startDate' => '2026-12-26',
-            'endDate' => '2026-12-27',
+            'startDate' => '2026-12-28',
+            'endDate' => '2026-12-29',
             'totalDays' => 2,
             'reason' => 'Escalation on manager clear',
         ])->assertCreated()

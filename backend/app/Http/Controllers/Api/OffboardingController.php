@@ -5,11 +5,14 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\EmployeeLoan;
+use App\Models\EmployeeProrationRecord;
 use App\Models\OffboardingRequest;
 use App\Models\SystemNotification;
 use App\Models\User;
 use App\Services\EmployeeHierarchyService;
 use App\Services\EmployeeProvisioningService;
+use App\Services\EmployeeUserSyncService;
+use App\Services\PayrollService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -512,28 +515,50 @@ class OffboardingController extends Controller
                 'version' => ((int) $locked->version) + 1,
             ]);
 
+            $previousStaffId = $locked->employee->staff_id;
+            $previousEmail = $locked->employee->email;
+            $lastWorkingDay = $locked->proposed_last_day
+                ? $locked->proposed_last_day->format('Y-m-d')
+                : now()->toDateString();
+
+            // PAY-03: Persist confirmed termination_date so final payroll prorates accurately through last working day
             $locked->employee->update([
                 'status' => 'Resigned',
                 'contract_status' => 'Inactive',
+                'termination_date' => $lastWorkingDay,
             ]);
 
-            // Atomically deactivate the departing employee's user login account and revoke active API tokens
-            $linkedUsers = User::query()
-                ->where(function ($q) use ($locked) {
-                    if (! empty($locked->employee->staff_id)) {
-                        $q->where('staff_id', $locked->employee->staff_id);
-                    }
-                    if (! empty($locked->employee->email)) {
-                        $q->orWhereRaw('LOWER(email) = ?', [strtolower($locked->employee->email)]);
-                    }
-                })
-                ->lockForUpdate()
-                ->get();
-
-            foreach ($linkedUsers as $linkedUser) {
-                $linkedUser->update(['is_active' => false]);
-                $linkedUser->tokens()->delete();
+            // Record auditable final-pay employment-period proration snapshot for the exit month
+            $exitCarbon = Carbon::parse($lastWorkingDay);
+            $monthStart = $exitCarbon->copy()->startOfMonth();
+            $monthEnd = $exitCarbon->copy()->endOfMonth();
+            $effectiveStart = $monthStart->copy();
+            if ($locked->employee->employment_date && $locked->employee->employment_date->greaterThan($effectiveStart)) {
+                $effectiveStart = $locked->employee->employment_date->copy();
             }
+            if ($effectiveStart->lte($exitCarbon)) {
+                $existingProration = EmployeeProrationRecord::query()
+                    ->where('employee_id', $locked->employee_id)
+                    ->where('proration_reason', 'termination')
+                    ->whereDate('period_start', $monthStart->toDateString())
+                    ->whereDate('period_end', $monthEnd->toDateString())
+                    ->exists();
+                if (! $existingProration) {
+                    app(PayrollService::class)->saveProrationRecord([
+                        'employee_id' => $locked->employee_id,
+                        'proration_reason' => 'termination',
+                        'period_start' => $monthStart->toDateString(),
+                        'period_end' => $monthEnd->toDateString(),
+                        'effective_start' => $effectiveStart->toDateString(),
+                        'effective_end' => $exitCarbon->toDateString(),
+                        'calculation_method' => 'calendar_days',
+                        'notes' => "Final pay proration from Offboarding #{$locked->id} (confirmed last working day {$lastWorkingDay}).",
+                    ]);
+                }
+            }
+
+            // EMP-01: Atomically deactivate linked user login accounts, revoke Sanctum tokens, and revoke IdentityLinks
+            EmployeeUserSyncService::deactivateAndRevoke($locked->employee, $previousStaffId, $previousEmail);
 
             AuditLogger::record($request, 'Offboarding', 'Finalized Offboarding & Settlement', $locked->id, $locked->employee->full_name, 'CLEARANCE_IN_PROGRESS', 'OFFBOARDED');
             RealtimeEventService::publish('offboarding_requests', 'UPDATE', $locked->id, [

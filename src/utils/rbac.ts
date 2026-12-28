@@ -138,7 +138,7 @@ export const ROLE_MODULE_PERMISSIONS: Record<CanonicalRole, NavModule[]> = {
     'governance',
   ],
 
-  // Business Heads & Department Heads/Managers see scoped staff, team approvals, reports, performance, offboarding, & calendar
+  // Business Heads & Department Heads/Managers see scoped staff, recruitment, team approvals, reports, performance, offboarding, & calendar
   MANAGER: [
     'dashboard',
     'employees',
@@ -149,6 +149,7 @@ export const ROLE_MODULE_PERMISSIONS: Record<CanonicalRole, NavModule[]> = {
     'claims',
     'calendar',
     'team-notes',
+    'recruitment',
     'offboarding',
     'performance',
     'documents',

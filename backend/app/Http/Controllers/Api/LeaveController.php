@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\EmployeeLeaveBalance;
+use App\Models\Entity;
 use App\Models\LeaveCategory;
 use App\Models\LeavePolicy;
 use App\Models\LeaveRequest as LeaveRecord;
@@ -13,14 +14,17 @@ use App\Repositories\LeaveRepository;
 use App\Services\EmployeeProvisioningService;
 use App\Services\LeaveWorkflowService;
 use App\Services\RealtimeEventService;
+use App\Services\WorkingDayCalculator;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
  * Manages leave requests, balances, categories, team calendar, and two-stage approval workflow.
@@ -187,7 +191,9 @@ class LeaveController extends Controller
             'relievingStaffId' => ['nullable', 'string', 'max:50'],
             'relievingStaffName' => ['nullable', 'string', 'max:180'],
             'handoverColleague' => ['nullable', 'string', 'max:180'],
+            'managerId' => ['nullable', 'integer', 'exists:employees,id'],
             'managerName' => ['nullable', 'string', 'max:180'],
+            'attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp,doc,docx', 'max:5120'],
         ]);
 
         if (! isset($data['totalDays'])) {
@@ -197,10 +203,32 @@ class LeaveController extends Controller
         $data['employeeName'] = $data['employeeName'] ?: ($resolvedEmp?->full_name ?? $request->user()->name);
         $data['entityName'] = $data['entityName'] ?: ($resolvedEmp?->entity?->name ?? 'Citadel');
         $data['departmentName'] = $data['departmentName'] ?: ($resolvedEmp?->department?->name ?? 'General Operations');
+        if ($request->hasFile('attachment')) {
+            $data['attachment'] = $request->file('attachment');
+        }
 
         $record = $this->workflow->submit($request, $data);
 
         return response()->json(['data' => $this->present($record)], 201);
+    }
+
+    /**
+     * LVE-03: Stream a leave request's private supporting attachment to authorized viewers.
+     *
+     * GET /api/v1/leave-requests/{leaveRequest}/attachment
+     */
+    public function downloadAttachment(Request $request, LeaveRecord $leaveRequest): StreamedResponse
+    {
+        $employee = Employee::query()->findOrFail($leaveRequest->employee_id);
+        $this->ensureCanViewEmployeeLeave($request, $employee);
+
+        abort_if(empty($leaveRequest->attachment_path), 404, 'No supporting attachment is linked to this leave request.');
+        abort_unless(Storage::disk('local')->exists($leaveRequest->attachment_path), 404, 'Attachment file could not be found in private storage.');
+
+        return Storage::disk('local')->download(
+            $leaveRequest->attachment_path,
+            $leaveRequest->attachment_name ?: basename($leaveRequest->attachment_path)
+        );
     }
 
     /**
@@ -213,9 +241,16 @@ class LeaveController extends Controller
         $data = $request->validate([
             'status' => ['required', Rule::in(['Approved', 'Rejected', 'Cancelled', 'Requires Correction'])],
             'comments' => ['nullable', 'string', 'max:2000'],
+            'overridePayrollLock' => ['sometimes', 'boolean'],
         ]);
 
-        $updated = $this->workflow->transition($request, $leaveRequest, $data['status'], $data['comments'] ?? null);
+        $updated = $this->workflow->transition(
+            $request,
+            $leaveRequest,
+            $data['status'],
+            $data['comments'] ?? null,
+            (bool) ($data['overridePayrollLock'] ?? false)
+        );
 
         return response()->json(['data' => $this->present($updated)]);
     }
@@ -341,20 +376,98 @@ class LeaveController extends Controller
     }
 
     /**
-     * List active statutory and organizational leave categories and policies.
+     * List active statutory and organizational leave categories along with the caller's
+     * effective DB-backed entity/country LeavePolicy (LVE-03).
      *
      * GET /api/v1/leave/categories
      */
-    public function categories(): JsonResponse
+    public function categories(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $selfEmployee = $user ? RoleAuthorization::resolveEmployee($user)?->loadMissing('entity') : null;
+        $entityId = $request->filled('entityId')
+            ? Entity::resolveStoredEntityId($request->string('entityId')->toString())
+            : ($selfEmployee?->entity_id ?? $user?->entity_id);
+        $countryCode = $request->filled('countryCode')
+            ? strtoupper($request->string('countryCode')->toString())
+            : ($selfEmployee?->work_country ?: $selfEmployee?->entity?->country_code ?: 'NG');
+
         $categories = LeaveCategory::query()
             ->where('is_active', true)
             ->with(['policies' => fn ($q) => $q->where('is_active', true)])
             ->orderBy('name')
             ->get()
-            ->map(fn (LeaveCategory $cat) => $this->presentCategory($cat));
+            ->map(function (LeaveCategory $cat) use ($entityId, $countryCode): array {
+                $effectivePolicy = $this->leaves->resolveEffectivePolicy((int) $cat->id, $entityId, $countryCode);
+
+                return $this->presentCategory($cat, $effectivePolicy);
+            });
 
         return response()->json(['data' => $categories]);
+    }
+
+    /**
+     * LVE-03: Create or update an entity/country-specific or global LeavePolicy override (HR/Admin only).
+     *
+     * POST /api/v1/leave/policies
+     */
+    public function storePolicy(Request $request): JsonResponse
+    {
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR or Admin can configure leave policies.');
+
+        $input = $request->all();
+        if (! empty($input['entityId'])) {
+            $input['entityId'] = Entity::resolveStoredEntityId((string) $input['entityId']) ?? $input['entityId'];
+        }
+        $request->replace($input);
+
+        $data = $request->validate([
+            'leaveCategoryId' => ['required', 'integer', 'exists:leave_categories,id'],
+            'entityId' => ['nullable', 'string', 'exists:entities,id'],
+            'countryCode' => ['nullable', 'string', 'size:2'],
+            'name' => ['nullable', 'string', 'max:180'],
+            'effectiveYear' => ['sometimes', 'integer', 'min:2020', 'max:2050'],
+            'daysAllowed' => ['required', 'integer', 'min:0', 'max:366'],
+            'carryForwardDays' => ['sometimes', 'integer', 'min:0', 'max:366'],
+            'requiresConfirmed' => ['sometimes', 'boolean'],
+            'minServiceMonths' => ['sometimes', 'integer', 'min:0', 'max:240'],
+            'requiresAttachment' => ['sometimes', 'boolean'],
+            'approvalRoute' => ['sometimes', Rule::in(['TWO_STAGE', 'DIRECT_HR'])],
+            'countCalendarDays' => ['sometimes', 'boolean'],
+            'effectiveFrom' => ['nullable', 'date_format:Y-m-d'],
+            'effectiveTo' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:effectiveFrom'],
+        ]);
+
+        $category = LeaveCategory::query()->findOrFail($data['leaveCategoryId']);
+        $year = (int) ($data['effectiveYear'] ?? date('Y'));
+        $entityId = $data['entityId'] ?? null;
+        $countryCode = ! empty($data['countryCode']) ? strtoupper((string) $data['countryCode']) : null;
+
+        $policy = LeavePolicy::query()->updateOrCreate(
+            [
+                'leave_category_id' => $category->id,
+                'entity_id' => $entityId,
+                'country_code' => $countryCode,
+                'effective_year' => $year,
+            ],
+            [
+                'name' => $data['name'] ?? trim("{$category->name} Policy ".($entityId ?: ($countryCode ?: 'Global'))." {$year}"),
+                'days_allowed' => (int) $data['daysAllowed'],
+                'carry_forward_days' => (int) ($data['carryForwardDays'] ?? 0),
+                'requires_confirmed' => (bool) ($data['requiresConfirmed'] ?? false),
+                'min_service_months' => (int) ($data['minServiceMonths'] ?? 0),
+                'requires_attachment' => (bool) ($data['requiresAttachment'] ?? false),
+                'approval_route' => $data['approvalRoute'] ?? 'TWO_STAGE',
+                'count_calendar_days' => (bool) ($data['countCalendarDays'] ?? false),
+                'effective_from' => $data['effectiveFrom'] ?? null,
+                'effective_to' => $data['effectiveTo'] ?? null,
+                'is_active' => true,
+            ]
+        );
+
+        AuditLogger::record($request, 'Leave Management', 'Configured leave policy', (string) $policy->id, $policy->name, null, "{$policy->days_allowed}d");
+
+        return response()->json(['data' => $policy], 201);
     }
 
     public function storeCategory(Request $request): JsonResponse
@@ -591,11 +704,12 @@ class LeaveController extends Controller
         return $input;
     }
 
-    private function presentCategory(LeaveCategory $category): array
+    private function presentCategory(LeaveCategory $category, ?LeavePolicy $effectivePolicy = null): array
     {
-        $activePolicy = $category->policies->first();
-        $annualQuota = (int) ($category->annual_quota ?? ($activePolicy?->days_allowed ?? 0));
-        $carryForward = (int) ($category->carry_forward_limit ?? ($activePolicy?->carry_forward_days ?? 0));
+        $activePolicy = $effectivePolicy ?? $category->policies->first();
+        $annualQuota = (int) ($activePolicy?->days_allowed ?? $category->annual_quota ?? 0);
+        $carryForward = (int) ($activePolicy?->carry_forward_days ?? $category->carry_forward_limit ?? 0);
+        $directHrFallback = in_array($category->name, ['Exam Leave', 'Compassionate Leave'], true) ? 'DIRECT_HR' : 'TWO_STAGE';
 
         return [
             'id' => $category->id,
@@ -610,6 +724,20 @@ class LeaveController extends Controller
             'carry_forward_limit' => $carryForward,
             'description' => $category->description,
             'is_active' => (bool) $category->is_active,
+            'effectivePolicy' => [
+                'id' => $activePolicy?->id,
+                'entityId' => $activePolicy?->entity_id,
+                'countryCode' => $activePolicy?->country_code,
+                'daysAllowed' => $annualQuota,
+                'carryForwardDays' => $carryForward,
+                'requiresConfirmed' => (bool) ($activePolicy?->requires_confirmed ?? (strtolower($category->name) === 'annual leave')),
+                'minServiceMonths' => (int) ($activePolicy?->min_service_months ?? 0),
+                'requiresAttachment' => (bool) ($activePolicy?->requires_attachment ?? false),
+                'approvalRoute' => $activePolicy?->approval_route ?: $directHrFallback,
+                'countCalendarDays' => (bool) ($activePolicy?->count_calendar_days ?? false),
+                'effectiveFrom' => $activePolicy?->effective_from?->format('Y-m-d'),
+                'effectiveTo' => $activePolicy?->effective_to?->format('Y-m-d'),
+            ],
             'policies' => $category->policies,
         ];
     }
@@ -632,6 +760,10 @@ class LeaveController extends Controller
             'endDate' => $record->end_date->format('Y-m-d'),
             'totalDays' => $record->total_days,
             'reason' => $record->reason,
+            'hasAttachment' => ! empty($record->attachment_path),
+            'attachmentName' => $record->attachment_name,
+            'attachmentMime' => $record->attachment_mime,
+            'attachmentSize' => $record->attachment_size,
             'relievingStaffId' => $record->relieving_staff_id,
             'relievingStaffName' => $record->relieving_staff_name,
             'handoverColleague' => $record->handover_colleague,

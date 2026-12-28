@@ -33,17 +33,30 @@ class OrganizationController extends Controller
             ->groupBy('entity_id')
             ->pluck('total', 'entity_id');
 
-        return response()->json(['data' => $entities->map(fn (Entity $entity) => [
-            'id' => $entity->id,
-            'name' => $entity->name,
-            'shortCode' => $entity->short_code,
-            'code' => $entity->short_code,
-            'description' => $entity->description,
-            'headOfEntity' => $entity->head_of_entity,
-            'isActive' => $entity->is_active,
-            'departmentCount' => (int) ($entity->departments_count ?? $entity->departments()->count()),
-            'employeeCount' => (int) ($employeeCounts[$entity->id] ?? 0),
-        ])]);
+        return response()->json(['data' => $entities->map(function (Entity $entity) use ($employeeCounts): array {
+            $count = 0;
+            foreach (Entity::matchingEntityIds($entity->id) as $alias) {
+                $count += (int) ($employeeCounts[$alias] ?? 0);
+            }
+
+            return [
+                'id' => $entity->id,
+                'name' => $entity->name,
+                'shortCode' => $entity->short_code,
+                'code' => $entity->short_code,
+                'countryCode' => $entity->country_code ?? 'NG',
+                'currency' => $entity->currency ?? 'NGN',
+                'timezone' => $entity->timezone ?? 'Africa/Lagos',
+                'taxRuleSetCode' => $entity->tax_rule_set_code,
+                'weekendDays' => $entity->weekend_days ?? ['Saturday', 'Sunday'],
+                'probationMonths' => (int) ($entity->probation_months ?? 3),
+                'description' => $entity->description,
+                'headOfEntity' => $entity->head_of_entity,
+                'isActive' => $entity->is_active,
+                'departmentCount' => (int) ($entity->departments_count ?? $entity->departments()->count()),
+                'employeeCount' => $count,
+            ];
+        })]);
     }
 
     public function createEntity(Request $request): JsonResponse
@@ -52,6 +65,13 @@ class OrganizationController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:180'],
             'shortCode' => ['required', 'string', 'max:30', 'alpha_dash', 'unique:entities,short_code'],
+            'countryCode' => ['sometimes', 'string', 'size:2'],
+            'currency' => ['sometimes', 'string', 'size:3'],
+            'timezone' => ['sometimes', 'string', 'max:64', 'timezone:all'],
+            'taxRuleSetCode' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'weekendDays' => ['sometimes', 'array', 'min:1', 'max:3'],
+            'weekendDays.*' => ['string', Rule::in(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'])],
+            'probationMonths' => ['sometimes', 'integer', 'min:0', 'max:24'],
             'description' => ['nullable', 'string', 'max:2000'],
             'headOfEntity' => ['nullable', 'string', 'max:180'],
             'isActive' => ['sometimes', 'boolean'],
@@ -61,6 +81,12 @@ class OrganizationController extends Controller
                 'id' => strtoupper($data['shortCode']),
                 'name' => $data['name'],
                 'short_code' => strtoupper($data['shortCode']),
+                'country_code' => strtoupper($data['countryCode'] ?? 'NG'),
+                'currency' => strtoupper($data['currency'] ?? 'NGN'),
+                'timezone' => $data['timezone'] ?? 'Africa/Lagos',
+                'tax_rule_set_code' => $data['taxRuleSetCode'] ?? null,
+                'weekend_days' => $data['weekendDays'] ?? ['Saturday', 'Sunday'],
+                'probation_months' => $data['probationMonths'] ?? 3,
                 'description' => $data['description'] ?? null,
                 'head_of_entity' => $data['headOfEntity'] ?? null,
                 'is_active' => $data['isActive'] ?? true,
@@ -76,6 +102,12 @@ class OrganizationController extends Controller
             'name' => $entity->name,
             'shortCode' => $entity->short_code,
             'code' => $entity->short_code,
+            'countryCode' => $entity->country_code ?? 'NG',
+            'currency' => $entity->currency ?? 'NGN',
+            'timezone' => $entity->timezone ?? 'Africa/Lagos',
+            'taxRuleSetCode' => $entity->tax_rule_set_code,
+            'weekendDays' => $entity->weekend_days ?? ['Saturday', 'Sunday'],
+            'probationMonths' => (int) ($entity->probation_months ?? 3),
             'description' => $entity->description,
             'headOfEntity' => $entity->head_of_entity,
             'isActive' => $entity->is_active,
@@ -128,7 +160,7 @@ class OrganizationController extends Controller
     {
         $this->authorizeAdmin($request);
         if ($request->filled('entityId')) {
-            $request->merge(['entityId' => Entity::normalizeEntityId($request->string('entityId')->toString()) ?? $request->input('entityId')]);
+            $request->merge(['entityId' => Entity::resolveStoredEntityId($request->string('entityId')->toString()) ?? $request->input('entityId')]);
         }
 
         $data = $request->validate([

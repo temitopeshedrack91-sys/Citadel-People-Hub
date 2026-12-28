@@ -493,6 +493,7 @@ export interface AuthSessionOptions {
 
 export interface RegisterOptions extends AuthSessionOptions {
   passwordConfirmation?: string;
+  inviteToken?: string;
 }
 
 export interface PasswordResetRequestResult {
@@ -711,10 +712,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (backendEnabled) {
       const response = await requestLaravel<{
         message?: string;
-        token: string;
+        pending_approval?: boolean;
+        registration_status?: string;
+        token?: string;
         expires_at?: string;
         remember?: boolean;
-        user: Parameters<typeof createLaravelPersona>[0];
+        user?: Parameters<typeof createLaravelPersona>[0];
       }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify({
@@ -722,10 +725,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           email: cleanEmail,
           password,
           password_confirmation: passwordConfirmation,
+          invite_token: options?.inviteToken || undefined,
           remember,
           device_name: 'Citadel People Hub Web',
         }),
       });
+
+      if (response.pending_approval || !response.token || !response.user) {
+        setLaravelAccessToken(null);
+        setIsAuthenticated(false);
+        return {
+          requiresEmailConfirmation: true,
+          message:
+            response.message ||
+            'Your registration request has been received and is pending HR verification and approval.',
+        };
+      }
 
       setLaravelAccessToken(response.token, {
         remember,

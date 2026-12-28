@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AttendanceRecord;
 use App\Models\Employee;
+use App\Models\Entity;
 use App\Models\Holiday;
 use App\Models\HrmSetting;
 use App\Models\LeaveRequest;
@@ -47,7 +48,8 @@ class AttendanceController extends Controller
         $query = DB::table('biometric_attendance_punches');
         $role = strtoupper($request->user()->role);
         if ($role === 'BUSINESS_HEAD') {
-            $query->where('scope_entity_id', $request->user()->entity_id ?? '');
+            $entityMatches = Entity::matchingEntityIds($request->user()->entity_id);
+            $query->whereIn('scope_entity_id', $entityMatches !== [] ? $entityMatches : ['']);
         } elseif ($role === 'DEPARTMENT_HEAD') {
             $query->where('scope_department_id', $request->user()->department_id ?? 0);
         }
@@ -688,7 +690,8 @@ class AttendanceController extends Controller
         $query = DB::table('biometric_attendance_punches');
         $role = strtoupper($request->user()->role);
         if ($role === 'BUSINESS_HEAD') {
-            $query->where('scope_entity_id', $request->user()->entity_id ?? '');
+            $entityMatches = Entity::matchingEntityIds($request->user()->entity_id);
+            $query->whereIn('scope_entity_id', $entityMatches !== [] ? $entityMatches : ['']);
         } elseif ($role === 'DEPARTMENT_HEAD') {
             $query->where('scope_department_id', $request->user()->department_id ?? 0);
         }

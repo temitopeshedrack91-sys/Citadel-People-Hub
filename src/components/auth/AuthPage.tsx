@@ -168,6 +168,7 @@ export const AuthPage: React.FC = () => {
 
   // Registration fields
   const [fullName, setFullName] = useState('');
+  const [inviteToken, setInviteToken] = useState('');
 
   // Forgot / Reset Password state
   const [resetCode, setResetCode] = useState('');
@@ -194,12 +195,18 @@ export const AuthPage: React.FC = () => {
       const urlMode = params.get('mode');
       const urlEmail = params.get('email');
       const urlCode = params.get('code') || params.get('token');
-      if (urlMode === 'reset' || urlCode) {
+      const urlInvite = params.get('invite') || params.get('invite_token');
+      if (urlInvite) {
+        setActiveMode('register');
+        setInviteToken(urlInvite);
+        if (urlEmail) setEmail(urlEmail);
+      } else if (urlMode === 'reset' || urlCode) {
         setActiveMode('reset');
         if (urlEmail) setEmail(urlEmail);
         if (urlCode) setResetCode(urlCode);
       } else if (urlMode === 'register') {
         setActiveMode('register');
+        if (urlEmail) setEmail(urlEmail);
       } else if (urlMode === 'forgot') {
         setActiveMode('forgot');
       }
@@ -300,6 +307,7 @@ export const AuthPage: React.FC = () => {
       const result = await register(cleanEmail, password, cleanName, {
         remember: rememberDevice,
         passwordConfirmation: confirmPassword,
+        inviteToken: inviteToken.trim() || undefined,
       });
       setSuccessMessage(
         result.message ||

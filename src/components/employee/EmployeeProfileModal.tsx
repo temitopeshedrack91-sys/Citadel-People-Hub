@@ -2005,6 +2005,58 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                         </div>
                       )}
                     </div>
+
+                    {/* Full Saved Appraisal History against Employee Profile */}
+                    {empReviews.length > 0 && (
+                      <div className="space-y-2.5" data-testid="employee-profile-appraisal-history">
+                        <h4 className="font-bold text-slate-900 uppercase tracking-wider text-xs pb-1 border-b border-slate-200">
+                          Saved Appraisal Records ({empReviews.length})
+                        </h4>
+                        <div className="space-y-2">
+                          {empReviews.map((rev) => {
+                            const revScore =
+                              rev.finalRating !== null && rev.finalRating !== undefined
+                                ? Number(rev.finalRating)
+                                : null;
+                            return (
+                              <div
+                                key={rev.id}
+                                className="p-3.5 rounded-xl bg-white border border-slate-200/90 space-y-1.5 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="font-semibold text-slate-900">
+                                    Cycle {rev.reviewPeriodStart} – {rev.reviewPeriodEnd}
+                                    {rev.reviewerName ? (
+                                      <span className="text-slate-500 font-normal"> · Reviewer: {rev.reviewerName}</span>
+                                    ) : null}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold uppercase">
+                                      {rev.status.replace(/_/g, ' ')}
+                                    </span>
+                                    <span className="font-mono font-bold text-[#174EA6]">
+                                      {revScore !== null ? `${revScore.toFixed(2)} / 5.0` : 'Pending Score'}
+                                    </span>
+                                  </div>
+                                </div>
+                                {rev.reviewerComments && (
+                                  <p className="text-[11px] text-slate-700">
+                                    <span className="font-semibold text-slate-800">Manager Justification:</span>{' '}
+                                    {rev.reviewerComments}
+                                  </p>
+                                )}
+                                {rev.employeeComments && (
+                                  <p className="text-[11px] text-slate-600 italic">
+                                    <span className="font-semibold not-italic text-slate-700">Employee Reflection:</span>{' '}
+                                    &ldquo;{rev.employeeComments}&rdquo;
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </>
                 );
               })()}

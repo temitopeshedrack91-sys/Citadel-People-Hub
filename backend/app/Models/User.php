@@ -17,6 +17,14 @@ class User extends Authenticatable
     use HasApiTokens, HasFactory, Notifiable;
 
     /**
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'is_active' => true,
+        'registration_status' => 'active',
+    ];
+
+    /**
      * @var list<string>
      */
     protected $fillable = [
@@ -29,6 +37,10 @@ class User extends Authenticatable
         'entity_id',
         'department_id',
         'is_active',
+        'registration_status',
+        'approved_by',
+        'approved_at',
+        'rejection_reason',
     ];
 
     /**
@@ -48,6 +60,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'approved_at' => 'datetime',
             'is_active' => 'boolean',
             'password' => 'hashed',
         ];

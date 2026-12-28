@@ -10,13 +10,25 @@ class OnboardingJourney extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['employee_id', 'employee_record_id', 'journey_data', 'version'];
+    protected $fillable = [
+        'employee_id',
+        'employee_record_id',
+        'journey_data',
+        'version',
+        'probation_status',
+        'probation_end_date',
+        'probation_decision_by',
+        'probation_decided_at',
+        'probation_decision_notes',
+    ];
 
     protected function casts(): array
     {
         return [
             'journey_data' => 'array',
             'version' => 'integer',
+            'probation_end_date' => 'date:Y-m-d',
+            'probation_decided_at' => 'datetime',
         ];
     }
 

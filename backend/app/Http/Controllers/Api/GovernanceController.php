@@ -10,6 +10,7 @@ use App\Models\Entity;
 use App\Models\ProfileChangeRequest;
 use App\Services\EmployeeHierarchyService;
 use App\Services\EmployeeProvisioningService;
+use App\Services\EmployeeUserSyncService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -146,7 +147,10 @@ class GovernanceController extends Controller
             ]);
 
             if ($autoApprove) {
+                $previousStaffId = $employee->staff_id;
+                $previousEmail = $employee->email;
                 $this->applyProfileChangesToEmployee($employee, $data['changes']);
+                EmployeeUserSyncService::syncFromEmployee($employee->fresh(), $previousStaffId, $previousEmail);
             }
 
             AuditLogger::record(
@@ -211,7 +215,10 @@ class GovernanceController extends Controller
             ]);
 
             if ($data['decision'] === 'APPROVED') {
+                $previousStaffId = $employee->staff_id;
+                $previousEmail = $employee->email;
                 $this->applyProfileChangesToEmployee($employee, $record->changes ?? []);
+                EmployeeUserSyncService::syncFromEmployee($employee->fresh(), $previousStaffId, $previousEmail);
             }
 
             AuditLogger::record(
@@ -344,6 +351,8 @@ class GovernanceController extends Controller
             abort_if($event->status !== 'PENDING_HR_APPROVAL', 409, 'Only pending lifecycle events can be approved.');
 
             $employee = Employee::query()->lockForUpdate()->findOrFail($event->employee_id);
+            $previousStaffId = $employee->staff_id;
+            $previousEmail = $employee->email;
             $details = is_array($event->details) ? $event->details : [];
 
             if ($event->event_type === 'CONFIRMATION') {
@@ -386,6 +395,14 @@ class GovernanceController extends Controller
                 $employee->status = 'Suspended';
             }
             $employee->save();
+
+            // EMP-01: Atomically synchronize User placement/title/status and revoke Sanctum tokens on suspension
+            EmployeeUserSyncService::syncFromEmployee(
+                $employee,
+                $previousStaffId,
+                $previousEmail,
+                $event->event_type !== 'SUSPENSION'
+            );
 
             $event->update([
                 'status' => 'APPROVED',

@@ -131,6 +131,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
   const [reason, setReason] = useState('');
   const [handoverColleague, setHandoverColleague] = useState('');
   const [attachmentName, setAttachmentName] = useState('');
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [policyWarnings, setPolicyWarnings] = useState<string[]>([]);
@@ -395,7 +396,37 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
     return names.length > 0 ? names : DEFAULT_LEAVE_TYPES;
   }, [categories]);
 
-  const activeLeavePolicy = useMemo(() => getWorkbookLeavePolicy(leaveType), [leaveType]);
+  const selectedCategoryRecord = useMemo(
+    () => categories.find((c) => c.name.toLowerCase() === leaveType.toLowerCase()) || null,
+    [categories, leaveType]
+  );
+
+  // LVE-03: Prefer authoritative DB-backed policy from GET /api/v1/leave/categories; fall back to workbook reference only offline
+  const activeLeavePolicy = useMemo(() => {
+    const workbookFallback = getWorkbookLeavePolicy(leaveType);
+    const serverPolicy = selectedCategoryRecord?.effectivePolicy;
+    if (!serverPolicy) {
+      return workbookFallback;
+    }
+    return {
+      leaveType,
+      entitlementLabel: `${serverPolicy.daysAllowed} ${serverPolicy.countCalendarDays ? 'Calendar' : 'Working'} Days`,
+      entitlementDays: serverPolicy.daysAllowed,
+      approvalRoute: serverPolicy.approvalRoute,
+      attachmentRequirement: serverPolicy.requiresAttachment ? ('REQUIRED' as const) : ('OPTIONAL' as const),
+      attachmentLabel: workbookFallback?.attachmentLabel || 'Supporting Document',
+      requiresConfirmed: serverPolicy.requiresConfirmed,
+      minServiceMonths: serverPolicy.minServiceMonths,
+      notes:
+        workbookFallback?.notes ||
+        selectedCategoryRecord?.description ||
+        `${serverPolicy.requiresConfirmed ? 'Confirmed staff only. ' : ''}${
+          serverPolicy.minServiceMonths > 0 ? `Minimum ${serverPolicy.minServiceMonths} months service. ` : ''
+        }${serverPolicy.requiresAttachment ? 'Supporting document upload required.' : ''}`.trim() ||
+        'Configured organizational leave policy.',
+    };
+  }, [selectedCategoryRecord, leaveType]);
+
   const isDirectHrLeave = activeLeavePolicy?.approvalRoute === 'DIRECT_HR';
 
   const handleApply = async (e: React.FormEvent) => {
@@ -454,12 +485,11 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
         endDate,
         totalDays: daysRequested,
         daysRequested,
-        managerId: isDirectHrLeave ? undefined : effectiveManagerId || undefined,
-        managerName: isDirectHrLeave ? undefined : effectiveManagerName || undefined,
         approvalStage: validation.initialApprovalStage,
-        reason: attachmentName.trim()
-          ? `${reason.trim()} [Attachment: ${attachmentName.trim()}]`
-          : reason.trim(),
+        managerId: !isDirectHrLeave && !directSupervisorId && selectedManagerId ? selectedManagerId : undefined,
+        managerName: !isDirectHrLeave && !directSupervisorId && effectiveManagerName ? effectiveManagerName : undefined,
+        reason: reason.trim(),
+        attachmentFile: attachmentFile || undefined,
         handoverColleague: handoverColleague.trim() || undefined,
       });
 
@@ -481,12 +511,16 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
       setReason('');
       setHandoverColleague('');
       setAttachmentName('');
+      setAttachmentFile(null);
       setPolicyWarnings([]);
       await loadData();
+      window.dispatchEvent(new CustomEvent('citadel:leave-updated', { detail: { id: created.id } }));
       setSelectedRequestId(created.id);
-      const routedTarget = isDirectHrLeave
-        ? 'HR Direct Approval (Sheet 7)'
-        : created.managerName || effectiveManagerName || 'HR Final Review';
+      // LVE-04: Always report the actual server-returned approver/stage
+      const routedTarget =
+        created.approvalStage === 'HR' || isDirectHrLeave
+          ? 'HR Final Review'
+          : created.managerName || 'HR Final Review';
       showToast(`Leave request submitted and routed to ${routedTarget}.`);
     } catch (err: any) {
       const msg = err?.message || 'Unable to submit leave request.';
@@ -1575,23 +1609,42 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
               {!isDirectHrLeave ? (
                 <div>
                   <label className="block text-slate-800 font-semibold mb-1.5">
-                    Assigned Reviewing Manager (Stage 1 Approver)
+                    {directSupervisorName
+                      ? 'Assigned Reviewing Manager (Stage 1 Approver)'
+                      : 'Select Reviewing Manager (Stage 1 Approver)'}
                   </label>
-                  <div
-                    data-testid="leave-manager-display"
-                    className="w-full p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 font-medium flex items-center justify-between gap-2"
-                  >
-                    <span>
-                      {isLoadingOptions && !directSupervisorName
-                        ? 'Resolving assigned line manager...'
-                        : directSupervisorName
-                        ? `${directSupervisorName} (Assigned Line Manager)`
-                        : 'No line manager assigned — routes directly to HR Final Review'}
-                    </span>
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 shrink-0">
-                      Reporting Line
-                    </span>
-                  </div>
+                  {directSupervisorName ? (
+                    <div
+                      data-testid="leave-manager-display"
+                      className="w-full p-2.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 font-medium flex items-center justify-between gap-2"
+                    >
+                      <span>{directSupervisorName} (Assigned Line Manager)</span>
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 shrink-0">
+                        Reporting Line
+                      </span>
+                    </div>
+                  ) : (
+                    <select
+                      data-testid="leave-manager-select"
+                      value={selectedManagerId}
+                      onChange={(e) => setSelectedManagerId(e.target.value)}
+                      disabled={isLoadingOptions}
+                      className="w-full p-2.5 rounded-lg border border-slate-200 bg-white text-slate-900 font-medium focus:outline-none focus:border-[#174EA6] focus:ring-2 focus:ring-[#174EA6]/15"
+                    >
+                      <option value="">
+                        {isLoadingOptions
+                          ? 'Loading managers...'
+                          : availableManagers.length > 0
+                          ? '— Select Reviewing Manager (or leave blank for Direct HR) —'
+                          : 'No managers loaded — routes directly to HR Final Review'}
+                      </option>
+                      {availableManagers.map((mgr) => (
+                        <option key={mgr.id} value={String(mgr.id)}>
+                          {mgr.fullName} — {mgr.jobTitle || mgr.departmentName || 'Supervisor'}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   {directoryLoadError && (
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#111827] font-medium">
                       <span>{directoryLoadError}</span>
@@ -1639,9 +1692,11 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                     Choose File
                     <input
                       type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx"
                       className="sr-only"
                       onChange={(ev) => {
-                        const file = ev.target.files?.[0];
+                        const file = ev.target.files?.[0] || null;
+                        setAttachmentFile(file);
                         if (file) setAttachmentName(file.name);
                       }}
                     />

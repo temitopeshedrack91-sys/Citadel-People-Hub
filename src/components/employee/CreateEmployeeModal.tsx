@@ -103,7 +103,11 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
       const [ents, depts, emps, grades, titles, shiftList] = await Promise.all([
         entities.length > 0 ? Promise.resolve(entities) : organizationRepository.getEntities(),
         departments.length > 0 ? Promise.resolve(departments) : organizationRepository.getDepartments(),
-        employees && employees.length > 0 ? Promise.resolve(employees) : employeeRepository.getAll(),
+        employees && employees.length > 0
+          ? Promise.resolve(employees)
+          : employeeRepository.getDirectory
+            ? employeeRepository.getDirectory().catch(() => employeeRepository.getAll())
+            : employeeRepository.getAll(),
         classificationRepository.getPayGrades().catch(() => [] as PayGrade[]),
         classificationRepository.getJobTitles().catch(() => [] as JobTitle[]),
         shiftRepository.getAll().catch(() => [] as ShiftRecord[]),

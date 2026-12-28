@@ -160,6 +160,10 @@ export interface OnboardingJourney {
   requiredDocuments?: OnboardingRequiredDoc[];
   orientationItems?: OnboardingOrientationItem[];
   teamRoster?: OnboardingTeamRoster;
+  teamRosterIds?: Record<string, number | null>;
+  probationStatus?: 'in_progress' | 'pending_confirmation' | 'confirmed' | 'extended' | 'rejected' | string;
+  probationEndDate?: string | null;
+  probationDecisionNotes?: string | null;
   version?: number;
   updatedAt?: string;
 }

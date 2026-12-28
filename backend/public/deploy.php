@@ -6,12 +6,13 @@
  * Designed for locked-down shared cPanel hosting where `shell_exec` / `exec`
  * are disabled in php.ini. Bootstraps Laravel in-process via Console\Kernel.
  *
- * Usage:
- *   1. Ensure `DEPLOY_SECRET=<24+ char random secret>` is set in backend/.env.
- *   2. Visit:
- *      https://api.africabroadcastingacademy.com/deploy.php?secret=YOUR_SECRET
- *      Optional `&action=all|clear|migrate|cache|storage|health` (default: all)
- *   3. DELETE public/deploy.php immediately after seeing DEPLOYMENT COMPLETE.
+ * Usage (ONLY when cPanel Terminal / SSH is disabled):
+ *   1. Prefer authenticated cPanel Terminal (`php artisan migrate --force`) whenever available.
+ *   2. If Terminal is disabled, ensure `DEPLOY_SECRET=<24+ char random secret>` is set in backend/.env.
+ *   3. Trigger via HTTP POST with secret in the `X-Deploy-Secret` header (NEVER in URL query strings):
+ *        curl -X POST "https://api.africabroadcastingacademy.com/deploy.php" \
+ *          -H "X-Deploy-Secret: YOUR_SECRET" -d "action=all"
+ *   4. DELETE public/deploy.php immediately after seeing DEPLOYMENT COMPLETE.
  */
 
 declare(strict_types=1);
@@ -19,6 +20,21 @@ declare(strict_types=1);
 header('Content-Type: text/plain; charset=utf-8');
 header('X-Robots-Tag: noindex, nofollow', true);
 header('Cache-Control: no-store, no-cache, must-revalidate', true);
+
+// AUD-03: Never accept deployment secrets in URL query strings (leaks into access logs & browser history)
+if (isset($_GET['secret'])) {
+    http_response_code(400);
+    echo "400 Bad Request — Passing DEPLOY_SECRET in URL query parameters is disabled for security.\n";
+    echo "Use authenticated cPanel Terminal or send an HTTP POST with header `X-Deploy-Secret`.\n";
+    exit(1);
+}
+
+if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    echo "405 Method Not Allowed — Deployment endpoint requires HTTP POST with `X-Deploy-Secret` header.\n";
+    exit(1);
+}
 
 @set_time_limit(300);
 @ignore_user_abort(true);
@@ -68,26 +84,24 @@ function readEnvValue(string $envPath, string $key): ?string
 }
 
 $configuredSecret = readEnvValue($envFile, 'DEPLOY_SECRET') ?? '';
-$providedSecret = (string) ($_GET['secret'] ?? $_POST['secret'] ?? $_SERVER['HTTP_X_DEPLOY_SECRET'] ?? '');
+$providedSecret = (string) ($_SERVER['HTTP_X_DEPLOY_SECRET'] ?? $_POST['secret'] ?? '');
 
 if (strlen($configuredSecret) < 24) {
     http_response_code(503);
     echo "Citadel People Hub — Deployment Guard\n";
     echo "=====================================\n";
     echo "ERROR: DEPLOY_SECRET is missing or shorter than 24 characters in {$envFile}.\n";
-    echo "Add a 24+ character DEPLOY_SECRET=... line to .env, then visit:\n";
-    echo "  /deploy.php?secret=YOUR_SECRET\n";
+    echo "Add a 24+ character DEPLOY_SECRET=... line to .env, then trigger via POST with X-Deploy-Secret header.\n";
     exit(1);
 }
 
 if ($providedSecret === '' || ! hash_equals($configuredSecret, $providedSecret)) {
     http_response_code(403);
-    echo "403 Forbidden — Invalid or missing deploy secret.\n";
-    echo "Pass ?secret=YOUR_DEPLOY_SECRET or X-Deploy-Secret header.\n";
+    echo "403 Forbidden — Invalid or missing X-Deploy-Secret header.\n";
     exit(1);
 }
 
-$action = strtolower(trim((string) ($_GET['action'] ?? 'all')));
+$action = strtolower(trim((string) ($_POST['action'] ?? 'all')));
 $allowedActions = ['all', 'clear', 'migrate', 'cache', 'storage', 'health'];
 if (! in_array($action, $allowedActions, true)) {
     $action = 'all';

@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\EmployeeTraining;
 use App\Models\TrainingCourse;
 use App\Models\TrainingSession;
+use App\Services\EmployeeHierarchyService;
 use App\Services\EmployeeProvisioningService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -113,7 +114,17 @@ class TrainingController extends Controller
         $selfEmployee = ! $isHrOrAdmin
             ? (RoleAuthorization::resolveEmployee($user) ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user))
             : null;
-        $selfEmployeeId = $selfEmployee?->id;
+        $visibleEmployeeIds = null;
+        if (! $isHrOrAdmin) {
+            if ($selfEmployee === null) {
+                $visibleEmployeeIds = [];
+            } elseif (RoleAuthorization::isSupervisor($user)) {
+                $teamIds = app(EmployeeHierarchyService::class)->getSubtreeEmployeeIds((int) $selfEmployee->id);
+                $visibleEmployeeIds = array_values(array_unique(array_merge([(int) $selfEmployee->id], $teamIds)));
+            } else {
+                $visibleEmployeeIds = [(int) $selfEmployee->id];
+            }
+        }
 
         $query = TrainingSession::query()->with(['course', 'enrollments.employee:id,staff_id,full_name']);
         if ($request->filled('courseId')) {
@@ -124,10 +135,10 @@ class TrainingController extends Controller
         }
 
         return response()->json([
-            'data' => $query->latest('start_date')->get()->map(function (TrainingSession $s) use ($isHrOrAdmin, $selfEmployeeId) {
+            'data' => $query->latest('start_date')->get()->map(function (TrainingSession $s) use ($isHrOrAdmin, $visibleEmployeeIds) {
                 $visibleEnrollments = $isHrOrAdmin
                     ? $s->enrollments
-                    : $s->enrollments->filter(fn (EmployeeTraining $e) => $selfEmployeeId !== null && (int) $e->employee_id === (int) $selfEmployeeId)->values();
+                    : $s->enrollments->filter(fn (EmployeeTraining $e) => in_array((int) $e->employee_id, $visibleEmployeeIds ?? [], true))->values();
 
                 return [
                     'id' => $s->id,
@@ -248,13 +259,41 @@ class TrainingController extends Controller
 
     public function enrollEmployee(Request $request, TrainingSession $trainingSession): JsonResponse
     {
-        $this->authorizeAdminOrHr($request);
+        $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only users cannot enroll in training sessions.');
+
+        $isHrOrAdmin = RoleAuthorization::isGlobalHrOrAdmin($user);
+        $selfEmployee = RoleAuthorization::resolveEmployee($user)
+            ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
+
+        if (! $isHrOrAdmin && ! $request->filled('employeeId') && $selfEmployee !== null) {
+            $request->merge(['employeeId' => $selfEmployee->id]);
+        }
 
         $data = $request->validate([
             'employeeId' => ['required', 'exists:employees,id'],
         ]);
 
-        $enrollment = DB::transaction(function () use ($request, $trainingSession, $data) {
+        $targetEmployeeId = (int) $data['employeeId'];
+
+        // PERF-03: Employees may self-request enrollment; Managers may request for direct reports; HR/Admin enrolls directly
+        if (! $isHrOrAdmin) {
+            $isSelf = $selfEmployee !== null && (int) $selfEmployee->id === $targetEmployeeId;
+            $isSubordinate = false;
+            if (! $isSelf && $selfEmployee !== null && RoleAuthorization::isSupervisor($user)) {
+                $subtree = app(EmployeeHierarchyService::class)->getSubtreeEmployeeIds((int) $selfEmployee->id);
+                $isSubordinate = in_array($targetEmployeeId, $subtree, true);
+            }
+            abort_unless(
+                $isSelf || $isSubordinate,
+                403,
+                'You can only request training enrollment for yourself or your direct reporting team.'
+            );
+        }
+
+        $initialStatus = $isHrOrAdmin ? 'Enrolled' : 'Pending Approval';
+
+        $enrollment = DB::transaction(function () use ($request, $trainingSession, $targetEmployeeId, $initialStatus) {
             $lockedSession = TrainingSession::query()->with('course')->lockForUpdate()->findOrFail($trainingSession->id);
             abort_if(
                 in_array($lockedSession->status, ['Completed', 'Cancelled'], true),
@@ -267,33 +306,43 @@ class TrainingController extends Controller
                 'Cannot enroll employees in an inactive training course.'
             );
 
-            $employee = Employee::query()->findOrFail($data['employeeId']);
+            $employee = Employee::query()->findOrFail($targetEmployeeId);
             abort_if(
                 in_array($employee->status, ['Inactive', 'Resigned', 'Terminated', 'Offboarded', 'Suspended', 'Retired'], true),
                 422,
                 'Inactive or separated employees cannot be enrolled in training sessions.'
             );
 
-            if ($lockedSession->enrollments()->count() >= $lockedSession->max_capacity) {
+            $activeCount = $lockedSession->enrollments()->where('status', '!=', 'Rejected')->count();
+            if ($activeCount >= $lockedSession->max_capacity) {
                 abort(422, 'This training session has reached maximum attendee capacity.');
             }
 
             $alreadyEnrolled = EmployeeTraining::query()
                 ->where('session_id', $lockedSession->id)
-                ->where('employee_id', $data['employeeId'])
+                ->where('employee_id', $targetEmployeeId)
+                ->where('status', '!=', 'Rejected')
                 ->exists();
 
             if ($alreadyEnrolled) {
-                abort(409, 'Employee is already enrolled in this training session.');
+                abort(409, 'Employee is already enrolled or has a pending enrollment request in this training session.');
             }
 
             $enrollment = EmployeeTraining::create([
                 'session_id' => $lockedSession->id,
-                'employee_id' => $data['employeeId'],
-                'status' => 'Enrolled',
+                'employee_id' => $targetEmployeeId,
+                'status' => $initialStatus,
             ]);
 
-            AuditLogger::record($request, 'Training', 'Enrolled Employee', (string) $enrollment->id, "{$employee->full_name} in {$lockedSession->session_name}", null, 'Enrolled');
+            AuditLogger::record(
+                $request,
+                'Training',
+                $initialStatus === 'Enrolled' ? 'Enrolled Employee' : 'Requested Training Enrollment',
+                (string) $enrollment->id,
+                "{$employee->full_name} in {$lockedSession->session_name}",
+                null,
+                $initialStatus
+            );
 
             return $enrollment;
         });
@@ -306,7 +355,7 @@ class TrainingController extends Controller
         $this->authorizeAdminOrHr($request);
 
         $data = $request->validate([
-            'status' => ['required', Rule::in(['Enrolled', 'Attended', 'Completed', 'Incomplete'])],
+            'status' => ['required', Rule::in(['Pending Approval', 'Enrolled', 'Rejected', 'Attended', 'Completed', 'Incomplete'])],
             'completionDate' => ['nullable', 'date_format:Y-m-d'],
             'score' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'feedback' => ['nullable', 'string', 'max:1000'],

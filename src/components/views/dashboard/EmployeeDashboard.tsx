@@ -238,6 +238,13 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   useEffect(() => {
     void loadEmployeeData();
+    const onRefresh = () => void loadEmployeeData();
+    window.addEventListener('citadel:leave-updated', onRefresh);
+    window.addEventListener('citadel:offboarding-updated', onRefresh);
+    return () => {
+      window.removeEventListener('citadel:leave-updated', onRefresh);
+      window.removeEventListener('citadel:offboarding-updated', onRefresh);
+    };
   }, [loadEmployeeData]);
 
   useRealtimeTable('leave_requests', () => {
@@ -1191,32 +1198,73 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 />
               </div>
               <div className="divide-y divide-slate-100">
-                {myOnboarding.tasks.slice(0, 5).map((task) => (
-                  <label
-                    key={task.id}
-                    className="py-2.5 flex items-start gap-2.5 text-xs cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={task.isCompleted}
-                      disabled={togglingTaskId === task.id || currentUser.role === 'VIEWER'}
-                      onChange={(e) => void handleToggleOnboardingTask(task.id, e.target.checked)}
-                      className="mt-0.5 rounded border-slate-300 text-[#174EA6] focus:ring-[#174EA6]"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className={`font-medium block ${
-                          task.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
-                        }`}
+                {myOnboarding.tasks.slice(0, 6).map((task) => {
+                  const isSelfOwned =
+                    String((task as any).assignedRole || '').toLowerCase() === 'employee';
+                  const ownerLabel =
+                    (task as any).department || (task as any).assignedRole || 'HR';
+
+                  if (!isSelfOwned) {
+                    return (
+                      <div
+                        key={task.id}
+                        data-testid={`onboarding-readonly-task-${task.id}`}
+                        className="py-2.5 flex items-start gap-2.5 text-xs"
                       >
-                        {task.title}
-                      </span>
-                      <span className="text-[10px] text-slate-500">
-                        Due: {task.dueDate} · {task.category}
-                      </span>
-                    </div>
-                  </label>
-                ))}
+                        <span
+                          aria-label={task.isCompleted ? 'Completed by department' : 'Pending department action'}
+                          className={`mt-0.5 w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                            task.isCompleted
+                              ? 'bg-[#DBEAFE] text-[#174EA6]'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {task.isCompleted ? '✓' : '·'}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <span
+                            className={`font-medium block ${
+                              task.isCompleted ? 'line-through text-slate-400' : 'text-slate-700'
+                            }`}
+                          >
+                            {task.title}
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            {task.isCompleted ? 'Completed' : 'In progress'} · Owned by {ownerLabel} · Due: {task.dueDate}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <label
+                      key={task.id}
+                      data-testid={`onboarding-self-task-${task.id}`}
+                      className="py-2.5 flex items-start gap-2.5 text-xs cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={task.isCompleted}
+                        disabled={togglingTaskId === task.id || currentUser.role === 'VIEWER'}
+                        onChange={(e) => void handleToggleOnboardingTask(task.id, e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-[#174EA6] focus:ring-[#174EA6]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span
+                          className={`font-medium block ${
+                            task.isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
+                          }`}
+                        >
+                          {task.title}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          Your action · Due: {task.dueDate} · {task.category}
+                        </span>
+                      </div>
+                    </label>
+                  );
+                })}
               </div>
             </div>
           ) : (

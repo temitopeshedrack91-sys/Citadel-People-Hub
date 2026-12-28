@@ -67,6 +67,7 @@ export const RecruitmentView: React.FC = () => {
     hiringManagerId: '',
     positionsCount: 1,
     description: '',
+    executiveWaiverReason: '',
   });
 
   // Candidate Form State
@@ -81,8 +82,21 @@ export const RecruitmentView: React.FC = () => {
     notes: '',
   });
 
-  // Schedule Interview Form State
-  const [interviewForm, setInterviewForm] = useState({
+  // Schedule Interview Form State (Sheet 8 Two-Stage SOP)
+  const [interviewForm, setInterviewForm] = useState<{
+    interviewStage: 1 | 2;
+    interviewMode: 'Physical - Technical' | 'Virtual - Competency-Based';
+    title: string;
+    interviewerId: string;
+    interviewerName: string;
+    scheduledDate: string;
+    scheduledTime: string;
+    location: string;
+    notes: string;
+    isHistorical: boolean;
+  }>({
+    interviewStage: 1,
+    interviewMode: 'Physical - Technical',
     title: 'Stage 1: Physical Technical Interview',
     interviewerId: '',
     interviewerName: 'Sussan Afuwape (PCCM)',
@@ -90,6 +104,7 @@ export const RecruitmentView: React.FC = () => {
     scheduledTime: '10:00 AM',
     location: 'Citadel Boardroom / GEC Panel Suite',
     notes: 'Verify technical proficiency, job description competencies, and institutional alignment.',
+    isHistorical: false,
   });
 
   // Record Result Form State
@@ -109,7 +124,9 @@ export const RecruitmentView: React.FC = () => {
         talentRepository.getRequisitions(),
         organizationRepository.getEntities(),
         organizationRepository.getDepartments(),
-        employeeRepository.getAll(),
+        employeeRepository.getDirectory
+          ? employeeRepository.getDirectory().catch(() => employeeRepository.getAll())
+          : employeeRepository.getAll(),
         recruitmentPipelineRepository.getCandidates(),
         typeof recruitmentPipelineRepository.getVacancies === 'function'
           ? recruitmentPipelineRepository.getVacancies({ activeOnly: true }).catch(() => [])
@@ -178,7 +195,10 @@ export const RecruitmentView: React.FC = () => {
         positionsCount: Math.max(1, Number(vacancyForm.positionsCount) || 1),
         description: vacancyForm.description.trim() || null,
         status: 'Active',
-      });
+        ...(vacancyForm.executiveWaiverReason.trim()
+          ? { executiveWaiverReason: vacancyForm.executiveWaiverReason.trim() }
+          : {}),
+      } as any);
       setVacancies((prev) => [created, ...prev]);
       setIsCreateVacancyOpen(false);
       setVacancyForm({
@@ -188,6 +208,7 @@ export const RecruitmentView: React.FC = () => {
         hiringManagerId: '',
         positionsCount: 1,
         description: '',
+        executiveWaiverReason: '',
       });
       setSuccessBanner(`Job vacancy "${created.title}" published for candidate intake.`);
       setTimeout(() => setSuccessBanner(null), 5000);
@@ -275,6 +296,9 @@ export const RecruitmentView: React.FC = () => {
       const scheduled = await recruitmentPipelineRepository.scheduleInterview(selectedCandidate.id, {
         title: interviewForm.title,
         interviewTitle: interviewForm.title,
+        interviewStage: interviewForm.interviewStage,
+        interviewMode: interviewForm.interviewMode,
+        isHistorical: interviewForm.isHistorical,
         interviewerId: parsedInterviewerId,
         interviewerName: interviewForm.interviewerName,
         scheduledDate: interviewForm.scheduledDate,
@@ -1169,17 +1193,35 @@ export const RecruitmentView: React.FC = () => {
 
             <form onSubmit={handleScheduleInterviewSubmit} className="space-y-3.5">
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Interview Assessment Stage (Sheet 8)</label>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Interview Assessment Stage (Sheet 8 — Both Stages Required Before Offer)</label>
                 <select
                   value={interviewForm.title}
-                  onChange={(e) => setInterviewForm({ ...interviewForm, title: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const isStage2 = val.startsWith('Stage 2') || val.startsWith('Stage 3');
+                    setInterviewForm({
+                      ...interviewForm,
+                      title: val,
+                      interviewStage: isStage2 ? 2 : 1,
+                      interviewMode: isStage2 ? 'Virtual - Competency-Based' : 'Physical - Technical',
+                    });
+                  }}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-[#D4AF37] bg-white"
                 >
                   <option value="Stage 1: Physical Technical Interview">Stage 1: Physical Technical Interview (Technical Competencies &amp; Whiteboard)</option>
                   <option value="Stage 2: Virtual Competency Assessment">Stage 2: Virtual Competency Assessment (Values &amp; Leadership Alignment)</option>
-                  <option value="Stage 3: Executive GEC Final Panel">Stage 3: Executive GEC Final Panel (Leadership Ratification)</option>
+                  <option value="Stage 3: Executive GEC Final Panel">Stage 3: Executive GEC Final Panel (Leadership Ratification — Counts as Stage 2)</option>
                 </select>
               </div>
+              <label className="flex items-center gap-2 text-[11px] font-medium text-slate-600 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={interviewForm.isHistorical}
+                  onChange={(e) => setInterviewForm({ ...interviewForm, isHistorical: e.target.checked })}
+                  className="rounded border-slate-300 text-[#174EA6] focus:ring-[#174EA6]"
+                />
+                <span>Record completed / historical interview date (allows past dates for audit backfill)</span>
+              </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1404,7 +1446,7 @@ export const RecruitmentView: React.FC = () => {
             </div>
             <form onSubmit={handleCreateVacancySubmit} className="space-y-3.5">
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Linked Requisition (Optional)</label>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Linked Approved Manpower Requisition (Sheet 8 Gate)</label>
                 <select
                   value={vacancyForm.requisitionId}
                   onChange={(e) => {
@@ -1420,14 +1462,26 @@ export const RecruitmentView: React.FC = () => {
                   }}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-[#D4AF37] bg-white"
                 >
-                  <option value="">Standalone Vacancy (No Requisition Link)</option>
+                  <option value="">Standalone Vacancy (Requires HR Executive Waiver Below)</option>
                   {requisitions.map((r) => (
                     <option key={r.id} value={String(r.id)}>
-                      {r.requisitionCode} — {r.jobTitle} ({r.departmentName})
+                      [{r.status}] {r.requisitionCode} — {r.jobTitle} ({r.departmentName})
                     </option>
                   ))}
                 </select>
               </div>
+              {!vacancyForm.requisitionId && (
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">Executive Waiver Reason (If No Approved Requisition)</label>
+                  <input
+                    type="text"
+                    value={vacancyForm.executiveWaiverReason}
+                    onChange={(e) => setVacancyForm({ ...vacancyForm, executiveWaiverReason: e.target.value })}
+                    placeholder="e.g. GEC urgent replacement authorization"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs focus:ring-1 focus:ring-[#D4AF37]"
+                  />
+                </div>
+              )}
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">Vacancy Title *</label>
                 <input

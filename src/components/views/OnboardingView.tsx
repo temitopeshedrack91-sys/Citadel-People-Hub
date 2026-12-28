@@ -60,7 +60,12 @@ import { talentRepository, employeeRepository, auditRepository } from '../../ser
 import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { ChevronStepper } from '../common/ChevronStepper';
-import { parseOnboardingChecklistFile, generateSampleOnboardingCsv } from '../../utils/checklistParser';
+import {
+  parseOnboardingChecklistFile,
+  parseOnboardingChecklistWorkbook,
+  generateSampleOnboardingCsv,
+  generateSampleOnboardingXlsx,
+} from '../../utils/checklistParser';
 
 interface TemplateDraftTask {
   id: string;
@@ -561,6 +566,28 @@ export const OnboardingView: React.FC = () => {
     }
   };
 
+  const handleDownloadSampleChecklistXlsx = () => {
+    try {
+      const bytes = generateSampleOnboardingXlsx();
+      if (typeof window !== 'undefined' && typeof window.Blob !== 'undefined' && typeof window.URL?.createObjectURL === 'function') {
+        const blob = new Blob([bytes as BlobPart], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'CGCC_Onboarding_Checklist_Template.xlsx';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+      showToast('Official Excel (.xlsx) onboarding checklist template downloaded.');
+    } catch (error) {
+      showToast(`Could not download sample Excel template: ${errorMessage(error)}`, true);
+    }
+  };
+
   const handleChecklistFileUpload = async (
     event: React.ChangeEvent<HTMLInputElement>,
     openModalAfterParse = false
@@ -573,8 +600,11 @@ export const OnboardingView: React.FC = () => {
     setChecklistUploadWarnings([]);
 
     try {
-      const text = await file.text();
-      const parsed = parseOnboardingChecklistFile(text, file.name, file.size);
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const parsed =
+        ext === 'xlsx' || ext === 'xls'
+          ? parseOnboardingChecklistWorkbook(await file.arrayBuffer(), file.name, file.size)
+          : parseOnboardingChecklistFile(await file.text(), file.name, file.size);
 
       if (openModalAfterParse) {
         setEditingTemplateId(null);
@@ -1254,7 +1284,7 @@ export const OnboardingView: React.FC = () => {
                 <input
                   type="file"
                   data-testid="upload-checklist-header-input"
-                  accept=".csv,.tsv,.json,.txt,.md"
+                  accept=".xlsx,.xls,.csv,.tsv,.json,.txt,.md"
                   onChange={(e) => void handleChecklistFileUpload(e, true)}
                   className="hidden"
                 />
@@ -3056,7 +3086,15 @@ export const OnboardingView: React.FC = () => {
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={handleDownloadSampleChecklistXlsx}
+                    className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-50 text-[#174EA6] border border-[#BFDBFE] font-semibold text-[11px] transition-colors inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Sample Excel (.xlsx)</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handleDownloadSampleChecklistCsv}
@@ -3070,11 +3108,11 @@ export const OnboardingView: React.FC = () => {
                     className="h-8 px-3 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-[11px] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Upload File</span>
+                    <span>Upload Excel / CSV</span>
                     <input
                       type="file"
                       data-testid="upload-checklist-modal-input"
-                      accept=".csv,.tsv,.json,.txt,.md"
+                      accept=".xlsx,.xls,.csv,.tsv,.json,.txt,.md"
                       onChange={(e) => void handleChecklistFileUpload(e, false)}
                       className="hidden"
                     />

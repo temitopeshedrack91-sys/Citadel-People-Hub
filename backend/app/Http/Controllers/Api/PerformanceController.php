@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Models\EmployeeLifecycleEvent;
 use App\Models\Kpi;
 use App\Models\PerformanceReview;
 use App\Models\ReviewRating;
@@ -15,6 +16,7 @@ use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 /**
  * Manages Key Performance Indicators (KPIs), weighted appraisals, and review evaluations.
@@ -336,7 +338,6 @@ class PerformanceController extends Controller
             'ratings.*.comment' => ['nullable', 'string', 'max:1000'],
             'ratings.*.comments' => ['nullable', 'string', 'max:1000'],
             'reviewerComments' => ['nullable', 'string', 'max:2000'],
-            'employeeComments' => ['nullable', 'string', 'max:2000'],
             'version' => ['sometimes', 'integer', 'min:1'],
         ]);
 
@@ -453,11 +454,11 @@ class PerformanceController extends Controller
 
             $finalRating = round($totalWeightedScore / $totalWeight, 2);
 
+            // PERF-01: Evaluators MUST NEVER overwrite employee_comments; preserve employee self-reflection verbatim
             $locked->update([
                 'status' => 'EVALUATED',
                 'final_rating' => $finalRating,
                 'reviewer_comments' => $data['reviewerComments'] ?? $locked->reviewer_comments,
-                'employee_comments' => $data['employeeComments'] ?? $locked->employee_comments,
                 'version' => ((int) $locked->version) + 1,
             ]);
 
@@ -499,9 +500,9 @@ class PerformanceController extends Controller
             $locked = PerformanceReview::query()->lockForUpdate()->findOrFail($performanceReview->id);
 
             abort_if(
-                $locked->status === 'APPROVED',
+                in_array($locked->status, ['EVALUATED', 'APPROVED'], true),
                 409,
-                'This appraisal has been finalized and approved; self-reflection is locked.'
+                'This appraisal has already been evaluated or approved; self-reflection is locked unless HR returns it for calibration.'
             );
 
             if (isset($data['version']) && (int) $locked->version !== (int) $data['version']) {
@@ -538,6 +539,135 @@ class PerformanceController extends Controller
         });
 
         return response()->json(['data' => $this->presentReview($updated->load(['employee', 'reviewer', 'ratings.kpi']))]);
+    }
+
+    /**
+     * PERF-01: Return an EVALUATED performance review to IN_PROGRESS for calibration (HR/Admin only).
+     * Preserves employee self-reflection and prior review history with an audited calibration reason.
+     *
+     * POST /api/v1/performance/reviews/{performanceReview}/return-for-calibration
+     */
+    public function returnForCalibration(Request $request, PerformanceReview $performanceReview): JsonResponse
+    {
+        $this->authorizeAdminOrHr($request);
+
+        $selfEmployee = RoleAuthorization::resolveEmployee($request->user());
+        abort_if(
+            $selfEmployee !== null && (int) $selfEmployee->id === (int) $performanceReview->employee_id,
+            403,
+            'You cannot calibrate your own performance review.'
+        );
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:5', 'max:2000'],
+            'version' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $updated = DB::transaction(function () use ($request, $performanceReview, $data) {
+            $locked = PerformanceReview::query()->lockForUpdate()->findOrFail($performanceReview->id);
+
+            abort_unless($locked->status === 'EVALUATED', 409, 'Only EVALUATED reviews can be returned for calibration.');
+
+            if (isset($data['version']) && (int) $locked->version !== (int) $data['version']) {
+                abort(409, 'This appraisal was updated by another user. Refresh before returning for calibration.');
+            }
+
+            $calibrationNote = sprintf(
+                '[Calibration Returned by %s on %s]: %s',
+                $request->user()->name,
+                now()->toDateString(),
+                trim($data['reason'])
+            );
+            $existingReviewerNotes = trim((string) ($locked->reviewer_comments ?? ''));
+            $combinedNotes = $existingReviewerNotes !== ''
+                ? $existingReviewerNotes."\n\n".$calibrationNote
+                : $calibrationNote;
+
+            $locked->update([
+                'status' => 'IN_PROGRESS',
+                'reviewer_comments' => $combinedNotes,
+                'version' => ((int) $locked->version) + 1,
+            ]);
+
+            AuditLogger::record(
+                $request,
+                'Performance',
+                'Returned Review for Calibration',
+                (string) $locked->id,
+                "Review #{$locked->id}: ".trim($data['reason']),
+                'EVALUATED',
+                'IN_PROGRESS',
+                'Warning'
+            );
+            RealtimeEventService::publish('performance_reviews', 'UPDATE', $locked->id, [
+                'employeeId' => $locked->employee_id,
+                'status' => 'IN_PROGRESS',
+            ], (int) $request->user()->id);
+
+            return $locked->fresh();
+        });
+
+        return response()->json(['data' => $this->presentReview($updated->load(['employee', 'reviewer', 'ratings.kpi']))]);
+    }
+
+    /**
+     * PERF-03: Create an auditable, HR-gated lifecycle/compensation recommendation from an APPROVED appraisal.
+     * Never modifies compensation directly without explicit HR/Finance approval.
+     *
+     * POST /api/v1/performance/reviews/{performanceReview}/recommend-action
+     */
+    public function recommendLifecycleAction(Request $request, PerformanceReview $performanceReview): JsonResponse
+    {
+        $this->ensureCanEvaluateReview($request, $performanceReview);
+
+        $data = $request->validate([
+            'actionType' => ['required', Rule::in(['PROMOTION', 'CONFIRMATION', 'SALARY_REVIEW', 'BONUS_RECOMMENDATION'])],
+            'justification' => ['required', 'string', 'min:5', 'max:2000'],
+            'details' => ['nullable', 'array'],
+        ]);
+
+        abort_unless($performanceReview->status === 'APPROVED', 409, 'Lifecycle or compensation recommendations require an APPROVED performance review.');
+
+        $employee = Employee::query()->findOrFail($performanceReview->employee_id);
+        $mappedEventType = in_array($data['actionType'], ['PROMOTION', 'CONFIRMATION'], true)
+            ? $data['actionType']
+            : 'PROMOTION';
+
+        $event = EmployeeLifecycleEvent::create([
+            'employee_id' => $employee->id,
+            'employee_staff_id' => $employee->staff_id,
+            'employee_name' => $employee->full_name,
+            'event_type' => $mappedEventType,
+            'trigger_reason' => "[Appraisal #{$performanceReview->id} | Score {$performanceReview->final_rating}/5.0] ".trim($data['justification']),
+            'initiated_by_name' => $request->user()->name,
+            'status' => 'PENDING_HR_APPROVAL',
+            'details' => array_merge($data['details'] ?? [], [
+                'recommendationType' => $data['actionType'],
+                'appraisalReviewId' => $performanceReview->id,
+                'appraisalFinalRating' => (float) $performanceReview->final_rating,
+                'requiresExplicitCompensationApproval' => in_array($data['actionType'], ['SALARY_REVIEW', 'BONUS_RECOMMENDATION'], true),
+            ]),
+        ]);
+
+        AuditLogger::record(
+            $request,
+            'Performance',
+            "Recommended {$data['actionType']} from Appraisal",
+            (string) $event->id,
+            $employee->full_name,
+            'APPROVED',
+            'PENDING_HR_APPROVAL'
+        );
+
+        return response()->json([
+            'data' => [
+                'id' => (string) $event->id,
+                'employeeId' => (string) $event->employee_id,
+                'actionType' => $data['actionType'],
+                'appraisalReviewId' => $performanceReview->id,
+                'status' => $event->status,
+            ],
+        ], 201);
     }
 
     public function approveReview(Request $request, PerformanceReview $performanceReview): JsonResponse

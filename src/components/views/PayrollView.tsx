@@ -42,11 +42,23 @@ import {
   type StatutoryRateSettings,
 } from '../../domain/payroll/statutoryCalculator';
 import {
+  buildCitadelWorksheetRows,
+  CITADEL_PROFILE_SPLITS,
+  computeCitadelPayrollSummary,
+  exportCitadelPayrollXlsx,
+  parseCitadelPayrollFile,
+  recalculateCitadelPayrollRow,
+  type CitadelPayrollRow,
+  type CitadelTemplateProfile,
+} from '../../domain/payroll/citadelWorkbook';
+import {
   loadStatutoryRates,
-  saveStatutoryRates,
+  persistStatutoryRatesToServer,
+  syncStatutoryRatesFromServer,
   resetStatutoryRates,
   lookupStaffBankDetails,
 } from '../../services/payrollStorage';
+import { isLaravelApiConfigured } from '../../services/laravelClient';
 import {
   payrollRepository,
   employeeRepository,
@@ -141,11 +153,28 @@ export const PayrollView: React.FC = () => {
   const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
   const [dataLoadError, setDataLoadError] = useState<string | null>(null);
 
-  // Statutory Rate Settings (Nigerian PAYE, PRA 2014 Pension, NHF)
+  // Statutory Rate Settings (DB-backed via Laravel API when connected; local cache fallback offline)
   const [statutoryRates, setStatutoryRates] = useState<StatutoryRateSettings>(() => loadStatutoryRates());
   const [isStatutoryModalOpen, setIsStatutoryModalOpen] = useState(false);
   const [statutoryDraft, setStatutoryDraft] = useState<StatutoryRateSettings>(() => loadStatutoryRates());
   const [statutoryErrors, setStatutoryErrors] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!isLaravelApiConfigured()) {
+      return;
+    }
+    let active = true;
+    syncStatutoryRatesFromServer()
+      .then((serverRates) => {
+        if (!active) return;
+        setStatutoryRates(serverRates);
+        setStatutoryDraft((prev) => (isStatutoryModalOpen ? prev : serverRates));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Pay Run Edit & Delete Confirmation Modals
   const [editingRun, setEditingRun] = useState<PayrollRun | null>(null);
@@ -224,30 +253,18 @@ export const PayrollView: React.FC = () => {
     notes: '',
   });
 
-  // CGCC Worksheet & Template State
-  interface WorksheetRow {
-    staffId: string;
-    fullName: string;
-    department: string;
-    basic: number;
-    housing: number;
-    transport: number;
-    medical: number;
-    other: number;
-    gross: number;
-    paye: number;
-    pension: number;
-    loan: number;
-    penalty: number;
-    totalDeductions: number;
-    net: number;
-    status: 'valid' | 'warning' | 'error';
-    statusMessage: string;
-  }
-  const [worksheetData, setWorksheetData] = useState<WorksheetRow[]>([]);
+  // Official Citadel Multi-Entity Payroll Workbook State (Summary + 31-Col Payroll Sheet)
+  const [worksheetProfile, setWorksheetProfile] = useState<CitadelTemplateProfile>('CSOG');
+  const [worksheetData, setWorksheetData] = useState<CitadelPayrollRow[]>([]);
   const [worksheetFilename, setWorksheetFilename] = useState<string | null>(null);
+  const [worksheetWarnings, setWorksheetWarnings] = useState<string[]>([]);
   const [uploadedWorksheetFile, setUploadedWorksheetFile] = useState<File | null>(null);
   const [isCommittingWorksheet, setIsCommittingWorksheet] = useState(false);
+
+  const worksheetSummary = useMemo(
+    () => computeCitadelPayrollSummary(worksheetData),
+    [worksheetData]
+  );
 
   // Load payroll data scoped to user permissions (prevents 403 calls for self-service staff)
   const loadData = async () => {
@@ -500,6 +517,81 @@ export const PayrollView: React.FC = () => {
     }
   };
 
+  // Handle Pay Run Maker-Checker Submission (Draft -> Pending Approval)
+  const handleSubmitRun = async (runId: string) => {
+    if (!('submitPayrollRun' in payrollRepository) || typeof payrollRepository.submitPayrollRun !== 'function') {
+      showError('Pay run submission is unavailable in this adapter.');
+      return;
+    }
+    try {
+      const submitted = await payrollRepository.submitPayrollRun(runId);
+      await auditRepository.logAction({
+        userId: currentUser?.id || 'sys-admin',
+        userName: currentUser?.name || 'Administrator',
+        userRole: (currentUser?.role as any) || 'ADMIN',
+        module: 'Payroll',
+        action: 'SUBMIT_PAY_RUN',
+        recordAffectedId: submitted.id,
+        recordAffectedTitle: `Submitted pay run ${submitted.run_number || submitted.id} for checker approval`,
+        severity: 'Info',
+      });
+      showNotification(`Pay run ${submitted.run_number || submitted.id} submitted for independent Finance/HR approval.`);
+      loadData();
+    } catch (err: any) {
+      showError(`Could not submit run: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  // Handle Pay Run Checker Approval (Pending Approval -> Approved; server blocks self-approval)
+  const handleApproveRun = async (runId: string) => {
+    if (!('approvePayrollRun' in payrollRepository) || typeof payrollRepository.approvePayrollRun !== 'function') {
+      showError('Pay run approval is unavailable in this adapter.');
+      return;
+    }
+    try {
+      const approved = await payrollRepository.approvePayrollRun(runId);
+      await auditRepository.logAction({
+        userId: currentUser?.id || 'sys-admin',
+        userName: currentUser?.name || 'Administrator',
+        userRole: (currentUser?.role as any) || 'ADMIN',
+        module: 'Payroll',
+        action: 'APPROVE_PAY_RUN',
+        recordAffectedId: approved.id,
+        recordAffectedTitle: `Approved pay run ${approved.run_number || approved.id}`,
+        severity: 'Info',
+      });
+      showNotification(`Pay run ${approved.run_number || approved.id} approved and ready for finalization.`);
+      loadData();
+    } catch (err: any) {
+      showError(`Could not approve run: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  // Handle Pay Run Return to Draft (Pending Approval -> Draft)
+  const handleRejectRun = async (runId: string) => {
+    if (!('rejectPayrollRun' in payrollRepository) || typeof payrollRepository.rejectPayrollRun !== 'function') {
+      showError('Pay run rejection is unavailable in this adapter.');
+      return;
+    }
+    try {
+      const returned = await payrollRepository.rejectPayrollRun(runId, 'Returned for payroll verification before approval');
+      await auditRepository.logAction({
+        userId: currentUser?.id || 'sys-admin',
+        userName: currentUser?.name || 'Administrator',
+        userRole: (currentUser?.role as any) || 'ADMIN',
+        module: 'Payroll',
+        action: 'REJECT_PAY_RUN',
+        recordAffectedId: returned.id,
+        recordAffectedTitle: `Returned pay run ${returned.run_number || returned.id} to draft`,
+        severity: 'Warning',
+      });
+      showNotification(`Pay run ${returned.run_number || returned.id} returned to draft.`);
+      loadData();
+    } catch (err: any) {
+      showError(`Could not return run to draft: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
   // Handle Pay Run Finalization
   const handleFinalizeRun = async (runId: string) => {
     try {
@@ -609,8 +701,8 @@ export const PayrollView: React.FC = () => {
     }
   };
 
-  // Save & Reset Editable Nigerian Statutory Rates
-  const handleSaveStatutoryRates = (e: React.FormEvent) => {
+  // Save & Reset Editable Statutory Rates (DB-backed via Laravel API when connected)
+  const handleSaveStatutoryRates = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validateStatutoryRates(statutoryDraft);
     if (errs.length > 0) {
@@ -618,11 +710,11 @@ export const PayrollView: React.FC = () => {
       return;
     }
     try {
-      const saved = saveStatutoryRates(statutoryDraft);
+      const saved = await persistStatutoryRatesToServer(statutoryDraft);
       setStatutoryRates(saved);
       setStatutoryErrors([]);
       setIsStatutoryModalOpen(false);
-      showNotification('Nigerian statutory payroll rates saved (PAYE, Pension, NHF).');
+      showNotification('Statutory payroll tax rules saved (PAYE, Pension, NHF).');
     } catch (err: any) {
       setStatutoryErrors([err?.message || 'Unable to save statutory rates.']);
     }
@@ -1049,205 +1141,154 @@ export const PayrollView: React.FC = () => {
     }
   };
 
-  // Download official CGCC CSV Payroll Worksheet template
-  const handleDownloadTemplate = () => {
+  // Download genuine 2-sheet Excel (.xlsx) Citadel Payroll Workbook (Summary + <Month> Payroll, 31 cols)
+  const handleDownloadTemplate = (profileOverride?: CitadelTemplateProfile) => {
     try {
-      const headers = [
-        'Staff ID',
-        'Full Name',
-        'Department',
-        'Basic Salary (40%)',
-        'Housing Allowance (25%)',
-        'Transport Allowance (15%)',
-        'Medical Allowance (10%)',
-        'Other Allowance (10%)',
-        'Gross Salary',
-        'PAYE Tax',
-        'Pension Employee (8%)',
-        'Loan Deduction',
-        'Attendance Penalty',
-        'Total Deductions',
-        'Net Salary',
-      ];
+      const activeProfile = profileOverride || worksheetProfile;
+      const staffSource =
+        employees.length > 0
+          ? employees.map((emp) => {
+              const asgn = assignments.find((a) => String(a.employee_id) === String(emp.id));
+              const tpl = asgn
+                ? templates.find((t) => String(t.id) === String(asgn.salary_template_id))
+                : undefined;
+              const monthlyGross = asgn
+                ? Number(asgn.gross_salary || 0) ||
+                  Number(asgn.basic_salary || 0) +
+                    (tpl?.allowances || []).reduce((acc, a) => acc + Number(a.amount || 0), 0)
+                : undefined;
+              return {
+                id: emp.id,
+                staffId: emp.staffId,
+                firstName: emp.firstName,
+                lastName: emp.lastName,
+                fullName: emp.fullName,
+                jobTitle: emp.jobTitle,
+                departmentName: emp.departmentName,
+                monthlyGross,
+              };
+            })
+          : [
+              { staffId: 'CGCC-001', firstName: 'Bukola', lastName: 'Adeleke', jobTitle: 'Chief People Officer', departmentName: 'People, Culture & Change', monthlyGross: 1200000 },
+              { staffId: 'CGCC-002', firstName: 'Femi', lastName: 'Olatunji', jobTitle: 'Head of ICT', departmentName: 'ICT', monthlyGross: 940000 },
+              { staffId: 'CSOG-001', firstName: 'Omoaholo', lastName: 'Omoakhalen', jobTitle: 'Director of Programmes', departmentName: 'Academy & Programmes', monthlyGross: 1010000 },
+              { staffId: 'CSOG-002', firstName: 'Adaobi', lastName: 'Nwosu', jobTitle: 'Academic Coordinator', departmentName: 'Academy & Programmes', monthlyGross: 570000 },
+            ];
 
-      const staffSource = employees.length > 0 ? employees : [
-        { staffId: 'CGCC-001', firstName: 'Christian', lastName: 'Ike', departmentName: 'Facilities & Logistics' },
-        { staffId: 'CGCC-002', firstName: 'Biola', lastName: 'Adeyoola', departmentName: 'Administration & Protocol' },
-        { staffId: 'CGCC-003', firstName: 'Sussan', lastName: 'Afuwape', departmentName: 'People, Culture & Change' },
-        { staffId: 'CGCC-004', firstName: 'Stephen', lastName: 'Anuforo', departmentName: 'Finance & Accounts' },
-      ];
+      const exportRows =
+        worksheetData.length > 0
+          ? worksheetData
+          : buildCitadelWorksheetRows(staffSource, activeProfile, statutoryRates);
 
-      const rows = staffSource.map((emp: any, idx) => {
-        const gross = 600000 + (idx % 3) * 150000;
-        const basic = Math.round(gross * 0.40);
-        const housing = Math.round(gross * 0.25);
-        const transport = Math.round(gross * 0.15);
-        const medical = Math.round(gross * 0.10);
-        const other = Math.round(gross * 0.10);
-        const paye = Math.round(basic * 0.10);
-        const pension = Math.round(basic * 0.08);
-        const loan = idx === 1 ? 25000 : 0;
-        const penalty = 0;
-        const deductions = paye + pension + loan + penalty;
-        const net = gross - deductions;
-
-        return [
-          emp.staffId || `CGCC-${100 + idx}`,
-          `"${emp.firstName} ${emp.lastName}"`,
-          `"${emp.departmentName || 'Operations'}"`,
-          basic,
-          housing,
-          transport,
-          medical,
-          other,
-          gross,
-          paye,
-          pension,
-          loan,
-          penalty,
-          deductions,
-          net,
-        ].join(',');
-      });
-
-      const csv = [headers.join(','), ...rows].join('\n');
+      const bytes = exportCitadelPayrollXlsx(exportRows, { profile: activeProfile });
       if (typeof window !== 'undefined' && typeof window.Blob !== 'undefined' && typeof window.URL?.createObjectURL === 'function') {
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const blob = new Blob([bytes as BlobPart], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `CGCC_Monthly_Payroll_Template_${new Date().toISOString().split('T')[0]}.csv`;
+        a.download = `Citadel_${activeProfile}_Payroll_Workbook_${new Date().toISOString().split('T')[0]}.xlsx`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
       }
-      showNotification('CGCC Payroll template generated successfully.');
+      showNotification(`Official Citadel ${activeProfile} 2-sheet Excel (.xlsx) workbook generated.`);
     } catch (e: any) {
-      showError(`Could not download template: ${e?.message || 'Unknown error'}`);
+      showError(`Could not download workbook: ${e?.message || 'Unknown error'}`);
     }
   };
 
-  // Pre-load active CGCC personnel into interactive worksheet preview
-  const handleLoadSampleWorksheet = () => {
-    const staffSource = employees.length > 0 ? employees : [
-      { id: '1', staffId: 'CGCC-001', firstName: 'Christian', lastName: 'Ike', departmentName: 'Facilities & Logistics' },
-      { id: '2', staffId: 'CGCC-002', firstName: 'Biola', lastName: 'Adeyoola', departmentName: 'Administration & Protocol' },
-      { id: '3', staffId: 'CGCC-003', firstName: 'Sussan', lastName: 'Afuwape', departmentName: 'People, Culture & Change' },
-      { id: '4', staffId: 'CGCC-004', firstName: 'Stephen', lastName: 'Anuforo', departmentName: 'Finance & Accounts' },
-      { id: '5', staffId: 'CGCC-005', firstName: 'Segun', lastName: 'Bakare', departmentName: 'ICT & Systems' },
-    ];
+  // Pre-load active Citadel personnel into interactive 31-column worksheet preview
+  const handleLoadSampleWorksheet = (profileOverride?: CitadelTemplateProfile) => {
+    const activeProfile = profileOverride || worksheetProfile;
+    const staffSource =
+      employees.length > 0
+        ? employees.map((emp) => {
+            const asgn = assignments.find((a) => String(a.employee_id) === String(emp.id));
+            const tpl = asgn
+              ? templates.find((t) => String(t.id) === String(asgn.salary_template_id))
+              : undefined;
+            const monthlyGross = asgn
+              ? Number(asgn.gross_salary || 0) ||
+                Number(asgn.basic_salary || 0) +
+                  (tpl?.allowances || []).reduce((acc, a) => acc + Number(a.amount || 0), 0)
+              : undefined;
+            const activeLoan = loans
+              .filter((l) => String(l.employee_id) === String(emp.id) && l.status === 'active')
+              .reduce((sum, l) => sum + Number(l.monthly_installment || 0), 0);
+            return {
+              id: emp.id,
+              staffId: emp.staffId,
+              firstName: emp.firstName,
+              lastName: emp.lastName,
+              fullName: emp.fullName,
+              jobTitle: emp.jobTitle,
+              departmentName: emp.departmentName,
+              monthlyGross,
+              loanDeduction: activeLoan,
+            };
+          })
+        : [
+            { id: '1', staffId: 'CGCC-001', firstName: 'Bukola', lastName: 'Adeleke', jobTitle: 'Chief People Officer', departmentName: 'People, Culture & Change', monthlyGross: 1200000 },
+            { id: '2', staffId: 'CGCC-002', firstName: 'Femi', lastName: 'Olatunji', jobTitle: 'Head of ICT', departmentName: 'ICT', monthlyGross: 940000, loanDeduction: 25000 },
+            { id: '3', staffId: 'CSOG-001', firstName: 'Omoaholo', lastName: 'Omoakhalen', jobTitle: 'Director of Programmes', departmentName: 'Academy & Programmes', monthlyGross: 1010000 },
+            { id: '4', staffId: 'CSOG-002', firstName: 'Adaobi', lastName: 'Nwosu', jobTitle: 'Academic Coordinator', departmentName: 'Academy & Programmes', monthlyGross: 570000 },
+          ];
 
-    const list: WorksheetRow[] = staffSource.map((emp: any, idx) => {
-      const gross = 650000 + (idx % 3) * 120000;
-      const basic = Math.round(gross * 0.40);
-      const housing = Math.round(gross * 0.25);
-      const transport = Math.round(gross * 0.15);
-      const medical = Math.round(gross * 0.10);
-      const other = Math.round(gross * 0.10);
-      const paye = Math.round(basic * 0.10);
-      const pension = Math.round(basic * 0.08);
-      const loan = idx === 1 ? 25000 : 0;
-      const penalty = idx === 3 ? 15000 : 0;
-      const totalDeductions = paye + pension + loan + penalty;
-      const net = gross - totalDeductions;
-
-      return {
-        staffId: emp.staffId || `CGCC-${100 + idx}`,
-        fullName: `${emp.firstName} ${emp.lastName}`,
-        department: emp.departmentName || 'Operations',
-        basic,
-        housing,
-        transport,
-        medical,
-        other,
-        gross,
-        paye,
-        pension,
-        loan,
-        penalty,
-        totalDeductions,
-        net,
-        status: 'valid',
-        statusMessage: 'Matched Active Employee Record',
-      };
-    });
-
+    const list = buildCitadelWorksheetRows(staffSource, activeProfile, statutoryRates);
     setWorksheetData(list);
-    setWorksheetFilename('CGCC_Official_Monthly_Payroll_Worksheet.csv');
-    showNotification(`Loaded ${list.length} active CGCC employee records into worksheet.`);
+    setWorksheetWarnings([]);
+    setWorksheetFilename(`Citadel_${activeProfile}_Official_Monthly_Payroll.xlsx`);
+    showNotification(`Loaded ${list.length} active Citadel personnel into the ${activeProfile} 31-column payroll workbook.`);
   };
 
-  // Upload and parse user-provided CSV worksheet
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Inline cell edit inside the Citadel Payroll Worksheet (recalculates PAYE ETR, Pension, NSITF, Net Pay live)
+  const handleWorksheetCellChange = (
+    rowIndex: number,
+    field: 'daysWorked' | 'leaveAllowance' | 'loanDeduction' | 'developmentLevy' | 'rentPaid',
+    rawValue: number
+  ) => {
+    setWorksheetData((prev) =>
+      prev.map((row, idx) =>
+        idx === rowIndex
+          ? recalculateCitadelPayrollRow(
+              { ...row, [field]: Number.isFinite(rawValue) ? rawValue : 0 },
+              statutoryRates
+            )
+          : row
+      )
+    );
+  };
+
+  // Upload and parse HR's Excel (.xlsx / .xls) or CSV Citadel Payroll Workbook
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     setWorksheetFilename(file.name);
     setUploadedWorksheetFile(file);
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      try {
-        const text = event.target?.result as string;
-        const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
-        if (lines.length <= 1) {
-          showError('Uploaded CSV has no data rows.');
-          return;
-        }
-
-        const dataRows: WorksheetRow[] = lines.slice(1).map((line) => {
-          const cols = line.split(',').map((c) => c.replace(/^"|"$/g, '').trim());
-          const staffId = cols[0] || '';
-          const fullName = cols[1] || 'Staff Member';
-          const department = cols[2] || 'Operations';
-          const basic = Number(cols[3]) || 0;
-          const housing = Number(cols[4]) || 0;
-          const transport = Number(cols[5]) || 0;
-          const medical = Number(cols[6]) || 0;
-          const other = Number(cols[7]) || 0;
-          const gross = Number(cols[8]) || (basic + housing + transport + medical + other);
-          const paye = Number(cols[9]) || 0;
-          const pension = Number(cols[10]) || 0;
-          const loan = Number(cols[11]) || 0;
-          const penalty = Number(cols[12]) || 0;
-          const totalDeductions = Number(cols[13]) || (paye + pension + loan + penalty);
-          const net = Number(cols[14]) || (gross - totalDeductions);
-
-          const matchedEmp = employees.find(
-            (e) => e.staffId?.toLowerCase() === staffId.toLowerCase()
-          );
-
-          return {
-            staffId,
-            fullName: matchedEmp ? `${matchedEmp.firstName} ${matchedEmp.lastName}` : fullName,
-            department: matchedEmp?.departmentName || department,
-            basic,
-            housing,
-            transport,
-            medical,
-            other,
-            gross,
-            paye,
-            pension,
-            loan,
-            penalty,
-            totalDeductions,
-            net,
-            status: matchedEmp ? 'valid' : 'warning',
-            statusMessage: matchedEmp ? 'Verified active staff' : 'Unmatched Staff ID (will skip or require manual mapping)',
-          };
-        });
-
-        setWorksheetData(dataRows);
-        showNotification(`Parsed ${dataRows.length} rows from ${file.name}`);
-      } catch (err: any) {
-        showError(`Failed to parse worksheet: ${err?.message || 'Unknown error'}`);
-      }
-    };
-    reader.readAsText(file);
+    try {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const input = ext === 'xlsx' || ext === 'xls' ? await file.arrayBuffer() : await file.text();
+      const parsed = parseCitadelPayrollFile(input, file.name, employees, statutoryRates);
+      setWorksheetProfile(parsed.profile);
+      setWorksheetData(parsed.rows);
+      setWorksheetWarnings(parsed.warnings);
+      showNotification(
+        `Parsed ${parsed.rows.length} staff row(s) from ${file.name} (${parsed.profile} template).` +
+          (parsed.repairedFormulaCount > 0
+            ? ` Auto-repaired ${parsed.repairedFormulaCount} broken Excel formula cell(s).`
+            : '')
+      );
+    } catch (err: any) {
+      showError(`Failed to parse payroll workbook: ${err?.message || 'Unknown error'}`);
+    }
   };
 
-  // Commit verified worksheet into a formal Pay Run (preserves uploaded CSV figures via Excel import pipeline when available)
+  // Commit verified worksheet into a formal Pay Run (preserves exact uploaded/computed figures)
   const handleCommitWorksheet = async () => {
     if (worksheetData.length === 0) {
       showError('No worksheet data to commit. Please load or upload worksheet rows first.');
@@ -1263,7 +1304,7 @@ export const PayrollView: React.FC = () => {
       const periodStart = `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
       const periodEnd = `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
       const payDate = `${yearStr}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(Math.min(28, lastDay)).padStart(2, '0')}`;
-      const periodLabel = `${monthStr} ${yearStr} CGCC Official Worksheet Pay Run`;
+      const periodLabel = `${monthStr} ${yearStr} Citadel ${worksheetProfile} Official Worksheet Pay Run`;
 
       let createdRunId = '';
       let createdRunLabel = periodLabel;
@@ -1274,24 +1315,28 @@ export const PayrollView: React.FC = () => {
         'processImportBatch' in payrollRepository &&
         typeof payrollRepository.processImportBatch === 'function'
       ) {
-        let fileToImport = uploadedWorksheetFile;
-        if (!fileToImport && worksheetData.length > 0 && typeof File !== 'undefined') {
+        let fileToImport: File | null = null;
+        if (worksheetData.length > 0 && typeof File !== 'undefined') {
           const csvHeaders = [
             'Staff ID',
             'Full Name',
             'Department',
-            'Basic Salary (40%)',
-            'Housing Allowance (25%)',
-            'Transport Allowance (15%)',
-            'Medical Allowance (10%)',
-            'Other Allowance (10%)',
-            'Gross Salary (100%)',
+            'Basic Salary',
+            'Housing Allowance',
+            'Transport Allowance',
+            'Medical Allowance',
+            'Other Allowance',
+            'Leave Allowance',
+            'Gross Salary',
             'PAYE Tax',
             'Pension Employee (8%)',
+            'NHF',
             'Loan Deduction',
-            'Attendance Penalty',
+            'Development Levy',
             'Total Deductions',
             'Net Take-Home',
+            'Employer Pension',
+            'NSITF',
           ];
           const csvRows = worksheetData.map((r) =>
             [
@@ -1302,19 +1347,23 @@ export const PayrollView: React.FC = () => {
               r.housing,
               r.transport,
               r.medical,
-              r.other,
-              r.gross,
-              r.paye,
-              r.pension,
-              r.loan,
-              r.penalty,
+              r.otherAllowance + r.benefitInKind,
+              r.leaveAllowance,
+              r.totalGrossWithLeave,
+              r.monthlyTax,
+              r.monthlyPension,
+              r.nhf,
+              r.loanDeduction,
+              r.developmentLevy + r.attendancePenalty,
               r.totalDeductions,
-              r.net,
+              r.monthlyNetSalary,
+              r.employerPension,
+              r.nsitf,
             ].join(',')
           );
           fileToImport = new File(
             [[csvHeaders.join(','), ...csvRows].join('\n')],
-            worksheetFilename || 'CGCC_Official_Monthly_Payroll_Worksheet.csv',
+            (worksheetFilename || `Citadel_${worksheetProfile}_Worksheet.csv`).replace(/\.xlsx?$/i, '.csv'),
             { type: 'text/csv' }
           );
         }
@@ -1322,23 +1371,28 @@ export const PayrollView: React.FC = () => {
         if (fileToImport) {
           const mappings = [
             { excel_column: 'Staff ID', payroll_field: 'staff_id', field_type: 'identifier', is_required: true, is_identifier: true },
-            { excel_column: 'Basic Salary (40%)', payroll_field: 'basic_salary', field_type: 'earning' },
-            { excel_column: 'Housing Allowance (25%)', payroll_field: 'house_rent', field_type: 'earning' },
-            { excel_column: 'Transport Allowance (15%)', payroll_field: 'conveyance_allowance', field_type: 'earning' },
-            { excel_column: 'Medical Allowance (10%)', payroll_field: 'medical_allowance', field_type: 'earning' },
-            { excel_column: 'Other Allowance (10%)', payroll_field: 'other_allowance', field_type: 'earning' },
+            { excel_column: 'Basic Salary', payroll_field: 'basic_salary', field_type: 'earning' },
+            { excel_column: 'Housing Allowance', payroll_field: 'house_rent', field_type: 'earning' },
+            { excel_column: 'Transport Allowance', payroll_field: 'conveyance_allowance', field_type: 'earning' },
+            { excel_column: 'Medical Allowance', payroll_field: 'medical_allowance', field_type: 'earning' },
+            { excel_column: 'Other Allowance', payroll_field: 'other_allowance', field_type: 'earning' },
+            { excel_column: 'Leave Allowance', payroll_field: 'leave_allowance', field_type: 'earning' },
             { excel_column: 'PAYE Tax', payroll_field: 'tax_deduction', field_type: 'deduction' },
             { excel_column: 'Pension Employee (8%)', payroll_field: 'provident_fund_deduction', field_type: 'deduction' },
+            { excel_column: 'NHF', payroll_field: 'nhf_deduction', field_type: 'deduction' },
             { excel_column: 'Loan Deduction', payroll_field: 'loan_deduction', field_type: 'deduction' },
-            { excel_column: 'Attendance Penalty', payroll_field: 'attendance_penalty', field_type: 'deduction' },
+            { excel_column: 'Development Levy', payroll_field: 'attendance_penalty', field_type: 'deduction' },
+            { excel_column: 'Employer Pension', payroll_field: 'employer_pf_contribution', field_type: 'info' },
+            { excel_column: 'NSITF', payroll_field: 'nsitf_contribution', field_type: 'info' },
           ];
           const batch = await payrollRepository.importExcelPayroll({
             file: fileToImport,
             mappings,
-            import_options: { pay_frequency: 'monthly' },
+            import_options: { pay_frequency: 'monthly', entity_id: worksheetProfile },
           });
           const processed = await payrollRepository.processImportBatch(String(batch.id), {
             create_payroll_run: true,
+            entity_id: worksheetProfile,
             period_start: periodStart,
             period_end: periodEnd,
             pay_date: payDate,
@@ -1358,7 +1412,7 @@ export const PayrollView: React.FC = () => {
           period_start: periodStart,
           period_end: periodEnd,
           pay_date: payDate,
-          notes: `Imported from CGCC worksheet: ${worksheetFilename || 'CGCC_Monthly_Worksheet.csv'} (${worksheetData.length} personnel).`,
+          notes: `Imported from Citadel ${worksheetProfile} worksheet: ${worksheetFilename || 'Citadel_Payroll_Workbook.xlsx'} (${worksheetData.length} personnel).`,
         });
         createdRunId = created.id;
         createdRunLabel = created.run_number || periodLabel;
@@ -1794,6 +1848,7 @@ export const PayrollView: React.FC = () => {
                 >
                   <option value="all">All Statuses</option>
                   <option value="draft">Draft</option>
+                  <option value="pending_approval">Pending Approval</option>
                   <option value="approved">Approved</option>
                   <option value="processed">Processed</option>
                   <option value="paid">Paid</option>
@@ -1842,7 +1897,14 @@ export const PayrollView: React.FC = () => {
                       </tr>
                     ) : (
                       filteredRuns.map((run) => {
-                        const isDraft = String(run.status).toLowerCase() === 'draft';
+                        const normalizedStatus = String(run.status).toLowerCase();
+                        const isDraft = normalizedStatus === 'draft';
+                        const isPendingApproval = normalizedStatus === 'pending_approval';
+                        const isApproved = normalizedStatus === 'approved';
+                        const useMakerCheckerFlow =
+                          isLaravelApiConfigured() &&
+                          'submitPayrollRun' in payrollRepository &&
+                          typeof payrollRepository.submitPayrollRun === 'function';
                         return (
                           <tr key={run.id} className="hover:bg-slate-50/80 transition-colors">
                             <td className="py-3.5 px-4">
@@ -1871,14 +1933,16 @@ export const PayrollView: React.FC = () => {
                             <td className="py-3.5 px-4 text-center">
                               <span
                                 className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                  run.status === 'paid'
+                                  normalizedStatus === 'paid'
                                     ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                                    : run.status === 'approved' || (run.status as string) === 'processed'
+                                    : normalizedStatus === 'approved' || normalizedStatus === 'processed'
                                     ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                                    : normalizedStatus === 'pending_approval'
+                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
                                     : 'bg-amber-50 text-amber-800 border border-amber-200'
                                 }`}
                               >
-                                {run.status}
+                                {normalizedStatus === 'pending_approval' ? 'Pending Approval' : run.status}
                               </span>
                             </td>
                             <td className="py-3.5 px-4 text-right">
@@ -1920,14 +1984,51 @@ export const PayrollView: React.FC = () => {
                                       <Trash2 className="w-3 h-3" />
                                       <span>Delete</span>
                                     </button>
+                                    {useMakerCheckerFlow ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleSubmitRun(run.id)}
+                                        className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                      >
+                                        Submit for Approval
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleFinalizeRun(run.id)}
+                                        className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                      >
+                                        Finalize &amp; Approve
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                {useMakerCheckerFlow && isPendingApproval && (
+                                  <>
                                     <button
                                       type="button"
-                                      onClick={() => handleFinalizeRun(run.id)}
+                                      onClick={() => void handleApproveRun(run.id)}
                                       className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
                                     >
-                                      Finalize &amp; Approve
+                                      Approve Run
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleRejectRun(run.id)}
+                                      className="px-2 py-1 bg-white hover:bg-amber-50 text-amber-800 border border-amber-200 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                    >
+                                      Return to Draft
                                     </button>
                                   </>
+                                )}
+                                {useMakerCheckerFlow && isApproved && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleFinalizeRun(run.id)}
+                                    className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white border border-emerald-700 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                  >
+                                    Finalize &amp; Lock
+                                  </button>
                                 )}
                               </div>
                             </td>
@@ -2289,9 +2390,30 @@ export const PayrollView: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center flex-wrap gap-2">
+                <div className="inline-flex rounded-xl bg-white/10 p-1 border border-white/15">
+                  {(['CSOG', 'CGCC'] as CitadelTemplateProfile[]).map((prof) => (
+                    <button
+                      key={prof}
+                      type="button"
+                      onClick={() => {
+                        setWorksheetProfile(prof);
+                        if (worksheetData.length > 0) {
+                          handleLoadSampleWorksheet(prof);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                        worksheetProfile === prof
+                          ? 'bg-white text-[#0B1F3A] shadow-2xs'
+                          : 'text-slate-200 hover:text-white'
+                      }`}
+                    >
+                      {prof === 'CSOG' ? 'CSOG Workbook (40/30/30)' : 'CGCC Split (40/25/15/10/10)'}
+                    </button>
+                  ))}
+                </div>
                 <button
-                  onClick={handleDownloadTemplate}
+                  onClick={() => handleDownloadTemplate()}
                   className="flex items-center gap-2 bg-white hover:bg-slate-100 text-[#0B1F3A] font-bold px-4 py-2.5 rounded-xl text-xs shadow-xs border border-slate-200 transition cursor-pointer active:scale-95"
                 >
                   <Download className="w-4 h-4 text-[#0B1F3A]" />
@@ -2362,18 +2484,18 @@ export const PayrollView: React.FC = () => {
               <div className="flex items-center flex-wrap gap-2">
                 <label className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3.5 py-2 rounded-xl text-xs transition cursor-pointer">
                   <Upload className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Choose CSV File</span>
+                  <span>Upload Excel (.xlsx) / CSV</span>
                   <input
                     type="file"
-                    accept=".csv,.txt"
-                    onChange={handleFileUpload}
+                    accept=".xlsx,.xls,.csv,.txt"
+                    onChange={(e) => void handleFileUpload(e)}
                     className="hidden"
                   />
                 </label>
 
                 <button
                   type="button"
-                  onClick={handleLoadSampleWorksheet}
+                  onClick={() => handleLoadSampleWorksheet()}
                   className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold px-3.5 py-2 rounded-xl text-xs transition cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#174EA6]" />
@@ -2393,6 +2515,18 @@ export const PayrollView: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {worksheetWarnings.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-bold">Spreadsheet Audit &amp; Auto-Repair Applied</p>
+                  {worksheetWarnings.map((w, i) => (
+                    <p key={i}>{w}</p>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Loaded File Banner */}
             {worksheetFilename && (
@@ -2420,97 +2554,193 @@ export const PayrollView: React.FC = () => {
             )}
           </div>
 
-          {/* Worksheet Preview Table */}
+          {/* Official Sheet 1 Executive Summary + Sheet 2 31-Column Worksheet Preview */}
           {worksheetData.length > 0 ? (
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-              {/* Summary Metrics Bar */}
-              <div className="p-4 bg-slate-50/80 border-b border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Total Staff
+              {/* Sheet 1 Summary Remittance Panel (1:1 with Excel Summary Sheet) */}
+              <div className="p-4 bg-slate-50/90 border-b border-slate-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                    Sheet 1 · Executive Payroll Summary ({CITADEL_PROFILE_SPLITS[worksheetProfile].entityHeading})
                   </span>
-                  <span className="text-base font-black text-slate-900">
-                    {worksheetData.length} Personnel
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Gross Volume
-                  </span>
-                  <span className="text-base font-black text-slate-900">
-                    {formatMoney(worksheetData.reduce((acc, r) => acc + r.gross, 0))}
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    {worksheetSummary.headcount} Full-Time Personnel · PRA 2014 (8% EE / 10% ER on BHT) · NSITF 1%
                   </span>
                 </div>
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Total Deductions
-                  </span>
-                  <span className="text-base font-black text-rose-600">
-                    -{formatMoney(worksheetData.reduce((acc, r) => acc + r.totalDeductions, 0))}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Net Payout
-                  </span>
-                  <span className="text-base font-black text-emerald-700">
-                    {formatMoney(worksheetData.reduce((acc, r) => acc + r.net, 0))}
-                  </span>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div className="p-3 rounded-xl bg-white border border-slate-200/80">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      1. Total Netpay
+                    </span>
+                    <span className="text-sm font-black text-emerald-700 tabular-nums">
+                      {formatMoney(worksheetSummary.totalNetpay)}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200/80">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      2. Pension &amp; Tax (EE+ER)
+                    </span>
+                    <span className="text-sm font-black text-[#174EA6] tabular-nums">
+                      {formatMoney(worksheetSummary.totalPensionAndTax)}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200/80">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      3. Other Deductions
+                    </span>
+                    <span className="text-sm font-black text-rose-600 tabular-nums">
+                      {formatMoney(worksheetSummary.totalOtherDeductions)}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white border border-slate-200/80">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      4. NSITF (1%)
+                    </span>
+                    <span className="text-sm font-black text-slate-800 tabular-nums">
+                      {formatMoney(worksheetSummary.nsitf)}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#0B1F3A] text-white border border-[#0B1F3A]">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
+                      Gross Volume
+                    </span>
+                    <span className="text-sm font-black text-white tabular-nums">
+                      {formatMoney(worksheetSummary.totalGrosspay)}
+                    </span>
+                  </div>
                 </div>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-slate-600">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                <table className="w-full text-left text-xs text-slate-600 whitespace-nowrap">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    <tr className="border-b border-slate-200/80 bg-slate-100/70 text-[9px]">
+                      <th colSpan={7} className="py-1.5 px-3 text-slate-700">EMOLUMENT</th>
+                      <th colSpan={5} className="py-1.5 px-3 text-[#174EA6] bg-blue-50/60">PRORATION &amp; LEAVE</th>
+                      <th colSpan={6} className="py-1.5 px-3 text-amber-900 bg-amber-50/80">DEDUCTIONS &amp; NET PAY</th>
+                      <th colSpan={3} className="py-1.5 px-3 text-emerald-900 bg-emerald-50/70">EMPLOYER BENEFITS</th>
+                      <th className="py-1.5 px-3 text-center">STATUS</th>
+                    </tr>
                     <tr>
-                      <th className="py-3 px-3.5">Staff ID & Name</th>
-                      <th className="py-3 px-3.5">Department</th>
-                      <th className="py-3 px-3.5 text-right">Basic (40%)</th>
-                      <th className="py-3 px-3.5 text-right">Housing (25%)</th>
-                      <th className="py-3 px-3.5 text-right">Transport (15%)</th>
-                      <th className="py-3 px-3.5 text-right">Gross</th>
-                      <th className="py-3 px-3.5 text-right">PAYE</th>
-                      <th className="py-3 px-3.5 text-right">Pension (8%)</th>
-                      <th className="py-3 px-3.5 text-right">Loan / Penalty</th>
-                      <th className="py-3 px-3.5 text-right font-black text-slate-900">Net Pay</th>
-                      <th className="py-3 px-3.5 text-center">Validation</th>
+                      <th className="py-2.5 px-3">S/N &amp; Staff</th>
+                      <th className="py-2.5 px-3">Role / Dept</th>
+                      <th className="py-2.5 px-3 text-right">Basic (40%)</th>
+                      <th className="py-2.5 px-3 text-right">Housing ({worksheetProfile === 'CSOG' ? '30%' : '25%'})</th>
+                      <th className="py-2.5 px-3 text-right">Transport ({worksheetProfile === 'CSOG' ? '30%' : '15%'})</th>
+                      <th className="py-2.5 px-3 text-right">BIK / Other</th>
+                      <th className="py-2.5 px-3 text-right font-bold text-slate-900">Monthly Gross</th>
+                      <th className="py-2.5 px-3 text-right">Days Worked</th>
+                      <th className="py-2.5 px-3 text-right">Daily Rate</th>
+                      <th className="py-2.5 px-3 text-right">Period Gross</th>
+                      <th className="py-2.5 px-3 text-right">Leave Allow.</th>
+                      <th className="py-2.5 px-3 text-right font-bold text-slate-900">Gross + Leave</th>
+                      <th className="py-2.5 px-3 text-right">Pension (8%)</th>
+                      <th className="py-2.5 px-3 text-right">PAYE ETR</th>
+                      <th className="py-2.5 px-3 text-right">Monthly Tax</th>
+                      <th className="py-2.5 px-3 text-right">Loan</th>
+                      <th className="py-2.5 px-3 text-right">Dev Levy</th>
+                      <th className="py-2.5 px-3 text-right font-black text-emerald-800">Monthly Net</th>
+                      <th className="py-2.5 px-3 text-right">ER Pension (10%)</th>
+                      <th className="py-2.5 px-3 text-right">NSITF (1%)</th>
+                      <th className="py-2.5 px-3 text-right">Total Benefit</th>
+                      <th className="py-2.5 px-3 text-center">Check</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {worksheetData.map((row, idx) => (
                       <tr key={idx} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3 px-3.5">
-                          <div className="font-bold text-slate-900">{row.fullName}</div>
+                        <td className="py-2.5 px-3">
+                          <div className="font-bold text-slate-900">
+                            {row.sn}. {row.fullName}
+                          </div>
                           <div className="font-mono text-[10px] text-slate-400">{row.staffId}</div>
                         </td>
-                        <td className="py-3 px-3.5 text-slate-600 font-medium">
-                          {row.department}
+                        <td className="py-2.5 px-3 text-slate-600">
+                          <div className="font-medium text-slate-800">{row.role}</div>
+                          <div className="text-[10px] text-slate-400">{row.department}</div>
                         </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-slate-700">
-                          {formatMoney(row.basic)}
+                        <td className="py-2.5 px-3 text-right font-mono">{formatMoney(row.basic)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatMoney(row.housing)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">{formatMoney(row.transport)}</td>
+                        <td className="py-2.5 px-3 text-right font-mono">
+                          {formatMoney(row.benefitInKind + row.medical + row.otherAllowance)}
                         </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-slate-700">
-                          {formatMoney(row.housing)}
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
+                          {formatMoney(row.totalMonthlyGross)}
                         </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-slate-700">
-                          {formatMoney(row.transport)}
+                        <td className="py-2.5 px-3 text-right">
+                          <input
+                            type="number"
+                            min={0}
+                            max={row.daysInMonth}
+                            value={row.daysWorked}
+                            onChange={(e) => handleWorksheetCellChange(idx, 'daysWorked', Number(e.target.value))}
+                            aria-label={`Days worked for ${row.fullName}`}
+                            className="w-14 px-1.5 py-1 text-right font-mono text-xs border border-slate-200 rounded bg-white"
+                          />
+                          <span className="text-[10px] text-slate-400 ml-1">/{row.daysInMonth}</span>
                         </td>
-                        <td className="py-3 px-3.5 text-right font-bold text-slate-900">
-                          {formatMoney(row.gross)}
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-500">
+                          {formatMoney(row.earningPerDay)}
                         </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-rose-600">
-                          -{formatMoney(row.paye)}
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-800">
+                          {formatMoney(row.periodGross)}
                         </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-rose-600">
-                          -{formatMoney(row.pension)}
+                        <td className="py-2.5 px-3 text-right">
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.leaveAllowance}
+                            onChange={(e) => handleWorksheetCellChange(idx, 'leaveAllowance', Number(e.target.value))}
+                            aria-label={`Leave allowance for ${row.fullName}`}
+                            className="w-24 px-1.5 py-1 text-right font-mono text-xs border border-slate-200 rounded bg-white"
+                          />
                         </td>
-                        <td className="py-3 px-3.5 text-right font-medium text-rose-600">
-                          {row.loan + row.penalty > 0 ? `-${formatMoney(row.loan + row.penalty)}` : '—'}
+                        <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
+                          {formatMoney(row.totalGrossWithLeave)}
                         </td>
-                        <td className="py-3 px-3.5 text-right font-black text-emerald-700">
-                          {formatMoney(row.net)}
+                        <td className="py-2.5 px-3 text-right font-mono text-rose-600">
+                          -{formatMoney(row.monthlyPension)}
                         </td>
-                        <td className="py-3 px-3.5 text-center">
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-500">
+                          {row.payeEtr.toFixed(2)}%
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-rose-600">
+                          -{formatMoney(row.monthlyTax)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.loanDeduction}
+                            onChange={(e) => handleWorksheetCellChange(idx, 'loanDeduction', Number(e.target.value))}
+                            aria-label={`Loan deduction for ${row.fullName}`}
+                            className="w-24 px-1.5 py-1 text-right font-mono text-xs border border-slate-200 rounded bg-white"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <input
+                            type="number"
+                            min={0}
+                            value={row.developmentLevy}
+                            onChange={(e) => handleWorksheetCellChange(idx, 'developmentLevy', Number(e.target.value))}
+                            aria-label={`Development levy for ${row.fullName}`}
+                            className="w-20 px-1.5 py-1 text-right font-mono text-xs border border-slate-200 rounded bg-white"
+                          />
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-black text-emerald-700 bg-emerald-50/40">
+                          {formatMoney(row.monthlyNetSalary)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                          {formatMoney(row.employerPension)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-slate-700">
+                          {formatMoney(row.nsitf)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900">
+                          {formatMoney(row.totalBenefit)}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
                               row.status === 'valid'
@@ -2525,6 +2755,29 @@ export const PayrollView: React.FC = () => {
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot className="bg-slate-100/90 border-t-2 border-slate-300 font-mono text-xs font-bold text-slate-900">
+                    <tr>
+                      <td colSpan={6} className="py-3 px-3 uppercase tracking-wider text-[10px]">
+                        Sheet 2 Totals ({worksheetSummary.headcount} Staff)
+                      </td>
+                      <td className="py-3 px-3 text-right">{formatMoney(worksheetSummary.totalMonthlyGrossEmolument)}</td>
+                      <td colSpan={2}></td>
+                      <td className="py-3 px-3 text-right">{formatMoney(worksheetSummary.totalPeriodGross)}</td>
+                      <td></td>
+                      <td className="py-3 px-3 text-right">{formatMoney(worksheetSummary.totalGrossWithLeave)}</td>
+                      <td className="py-3 px-3 text-right text-rose-700">-{formatMoney(worksheetSummary.totalEmployeePension)}</td>
+                      <td></td>
+                      <td className="py-3 px-3 text-right text-rose-700">-{formatMoney(worksheetSummary.totalMonthlyTax)}</td>
+                      <td colSpan={2} className="py-3 px-3 text-right text-rose-700">
+                        -{formatMoney(worksheetSummary.totalOtherDeductions)}
+                      </td>
+                      <td className="py-3 px-3 text-right text-emerald-800">{formatMoney(worksheetSummary.totalNetpay)}</td>
+                      <td className="py-3 px-3 text-right">{formatMoney(worksheetSummary.totalEmployerPension)}</td>
+                      <td className="py-3 px-3 text-right">{formatMoney(worksheetSummary.nsitf)}</td>
+                      <td className="py-3 px-3 text-right">{formatMoney(worksheetSummary.totalEmployerBenefits)}</td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -2535,22 +2788,22 @@ export const PayrollView: React.FC = () => {
               </div>
               <h3 className="text-sm font-bold text-slate-800">No Worksheet Data Loaded</h3>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Download the standardized CGCC payroll template, fill in your monthly allowances and deductions, then upload or click "Load Active CGCC Staff Data" to preview calculations before committing to pay runs.
+                Download the 2-sheet Excel (.xlsx) Citadel Payroll Workbook (Summary + 31-column Payroll Schedule), upload your completed Excel/CSV file, or click &ldquo;Load Active CGCC Staff Data&rdquo; to preview calculations before committing to pay runs.
               </p>
               <div className="flex items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={handleLoadSampleWorksheet}
+                  onClick={() => handleLoadSampleWorksheet()}
                   className="px-4 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-bold rounded-xl text-xs shadow-xs transition cursor-pointer"
                 >
                   Load Active CGCC Staff Data
                 </button>
                 <button
                   type="button"
-                  onClick={handleDownloadTemplate}
+                  onClick={() => handleDownloadTemplate()}
                   className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs transition cursor-pointer"
                 >
-                  Download Blank Template
+                  Download Excel (.xlsx) Template
                 </button>
               </div>
             </div>

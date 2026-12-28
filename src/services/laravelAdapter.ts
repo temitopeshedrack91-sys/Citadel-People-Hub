@@ -335,9 +335,27 @@ export class LaravelLeaveRepository implements ILeaveRepository {
   }
 
   submitRequest(request: Omit<LeaveRequest, 'id' | 'appliedDate' | 'status'>): Promise<LeaveRequest> {
+    const { attachmentFile, ...rest } = request as Omit<LeaveRequest, 'id' | 'appliedDate' | 'status'> & {
+      attachmentFile?: File | null;
+    };
+
+    if (attachmentFile instanceof File) {
+      const formData = new FormData();
+      Object.entries(rest).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== '') {
+          formData.append(key, String(value));
+        }
+      });
+      formData.append('attachment', attachmentFile);
+      return requestLaravelData('/leave-requests', {
+        method: 'POST',
+        body: formData,
+      });
+    }
+
     return requestLaravelData('/leave-requests', {
       method: 'POST',
-      body: JSON.stringify(request),
+      body: JSON.stringify(rest),
     });
   }
 
@@ -364,11 +382,16 @@ export class LaravelLeaveRepository implements ILeaveRepository {
     requestId: string,
     status: WorkflowStatus,
     _actorName: string,
-    comments?: string
+    comments?: string,
+    options?: { overridePayrollLock?: boolean }
   ): Promise<LeaveRequest> {
     return requestLaravelData(`/leave-requests/${encodeURIComponent(requestId)}/status`, {
       method: 'PATCH',
-      body: JSON.stringify({ status, comments }),
+      body: JSON.stringify({
+        status,
+        comments,
+        ...(options?.overridePayrollLock ? { overridePayrollLock: true } : {}),
+      }),
     });
   }
 }
@@ -677,6 +700,16 @@ export class LaravelTalentRepository implements ITalentRepository {
     return requestLaravelData(`/onboarding-journeys/${encodeURIComponent(journeyId)}/complete`, {
       method: 'POST',
       ...(payload ? { body: JSON.stringify(payload) } : {}),
+    });
+  }
+
+  decideProbation(
+    journeyId: string,
+    payload: { decision: 'CONFIRM' | 'EXTEND' | 'REJECT'; notes?: string; extendDays?: number; version?: number }
+  ): Promise<OnboardingJourney> {
+    return requestLaravelData(`/onboarding-journeys/${encodeURIComponent(journeyId)}/probation-decision`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
   }
 
@@ -1045,8 +1078,62 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     return mapPayrollRun(res);
   }
 
-  async finalizePayrollRun(id: string): Promise<PayrollRun> {
-    const res = await requestLaravelData(`/payroll/runs/${encodeURIComponent(id)}/finalize`, { method: 'POST' });
+  async submitPayrollRun(id: string): Promise<PayrollRun> {
+    const res = await requestLaravelData(`/payroll/runs/${encodeURIComponent(id)}/submit`, { method: 'POST' });
+    return mapPayrollRun(res);
+  }
+
+  async approvePayrollRun(id: string): Promise<PayrollRun> {
+    const res = await requestLaravelData(`/payroll/runs/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+    return mapPayrollRun(res);
+  }
+
+  async rejectPayrollRun(id: string, reason: string): Promise<PayrollRun> {
+    const res = await requestLaravelData(`/payroll/runs/${encodeURIComponent(id)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+    return mapPayrollRun(res);
+  }
+
+  async createAdjustmentRun(
+    id: string,
+    payload: {
+      reason: string;
+      pay_date?: string;
+      adjustments: Array<{
+        employee_id: number | string;
+        basic_salary?: number;
+        allowance_total?: number;
+        bonus_total?: number;
+        overtime_amount?: number;
+        tax_deduction?: number;
+        provident_fund_deduction?: number;
+        other_deduction?: number;
+      }>;
+    }
+  ): Promise<PayrollRun> {
+    const res = await requestLaravelData(`/payroll/runs/${encodeURIComponent(id)}/adjustments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return mapPayrollRun(res);
+  }
+
+  async finalizePayrollRun(
+    id: string,
+    options?: { allowUnverifiedRuleException?: boolean; exceptionReason?: string }
+  ): Promise<PayrollRun> {
+    const body = options?.allowUnverifiedRuleException
+      ? JSON.stringify({
+          allow_unverified_rule_exception: true,
+          exception_reason: options.exceptionReason,
+        })
+      : undefined;
+    const res = await requestLaravelData(`/payroll/runs/${encodeURIComponent(id)}/finalize`, {
+      method: 'POST',
+      ...(body ? { body } : {}),
+    });
     return mapPayrollRun(res);
   }
 
@@ -1558,6 +1645,26 @@ export class LaravelPerformanceRepository implements IPerformanceRepository {
         : { method: 'POST' }
     );
   }
+
+  async returnForCalibration(
+    id: number,
+    data: { reason: string; version?: number }
+  ): Promise<PerformanceReview> {
+    return requestLaravelData(`/performance/reviews/${id}/return-for-calibration`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async recommendAction(
+    id: number,
+    data: { eventType: string; notes: string }
+  ): Promise<any> {
+    return requestLaravelData(`/performance/reviews/${id}/recommend-action`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
 }
 
 export class LaravelRecruitmentPipelineRepository implements IRecruitmentPipelineRepository {
@@ -1611,6 +1718,9 @@ export class LaravelRecruitmentPipelineRepository implements IRecruitmentPipelin
       interviewTitle: data.interviewTitle || data.title,
       scheduledDate: data.scheduledDate,
       scheduledTime: data.scheduledTime || undefined,
+      interviewStage: data.interviewStage ?? undefined,
+      interviewMode: data.interviewMode ?? undefined,
+      isHistorical: data.isHistorical ?? undefined,
       notes: data.notes || undefined,
     };
     if (data.interviewerId !== undefined && data.interviewerId !== null) {
@@ -1624,6 +1734,9 @@ export class LaravelRecruitmentPipelineRepository implements IRecruitmentPipelin
       ...res,
       title: res?.title ?? res?.interviewTitle ?? res?.interview_title ?? data.interviewTitle ?? data.title ?? '',
       interviewTitle: res?.interviewTitle ?? res?.title ?? res?.interview_title,
+      interviewStage: res?.interviewStage ?? res?.interview_stage ?? data.interviewStage,
+      interviewMode: res?.interviewMode ?? res?.interview_mode ?? data.interviewMode,
+      isHistorical: Boolean(res?.isHistorical ?? res?.is_historical ?? data.isHistorical ?? false),
       scheduledDate: res?.scheduledDate ?? res?.scheduled_date ?? data.scheduledDate ?? '',
       scheduledTime: res?.scheduledTime ?? res?.scheduled_time ?? data.scheduledTime ?? null,
       interviewerId: res?.interviewerId ?? res?.interviewer_id ?? data.interviewerId ?? null,
@@ -1940,7 +2053,16 @@ export class LaravelHolidayRepository implements IHolidayRepository {
     return requestLaravelData<HolidayRecord[]>(`/holidays${params.size ? `?${params}` : ''}`);
   }
 
-  create(payload: { title?: string; fromDate: string; toDate: string; note?: string; recurring?: boolean; region?: string }): Promise<HolidayRecord> {
+  create(payload: {
+    title?: string;
+    fromDate: string;
+    toDate: string;
+    note?: string;
+    recurring?: boolean;
+    region?: string;
+    entityId?: string;
+    countryCode?: string;
+  }): Promise<HolidayRecord> {
     return requestLaravelData('/holidays', {
       method: 'POST',
       body: JSON.stringify(payload),

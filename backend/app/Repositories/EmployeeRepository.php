@@ -57,9 +57,9 @@ class EmployeeRepository
     public function applyDirectoryFilters(Builder $query, ?string $entityId, mixed $departmentId, ?string $search): Builder
     {
         if ($entityId !== null && $entityId !== '') {
-            $normEntity = Entity::normalizeEntityId($entityId);
-            if ($normEntity) {
-                $query->where('entity_id', $normEntity);
+            $entityMatches = Entity::matchingEntityIds($entityId);
+            if ($entityMatches !== []) {
+                $query->whereIn('entity_id', $entityMatches);
             }
         }
 

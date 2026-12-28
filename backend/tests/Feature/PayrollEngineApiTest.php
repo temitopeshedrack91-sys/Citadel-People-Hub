@@ -146,20 +146,39 @@ final class PayrollEngineApiTest extends TestCase
             ->postJson("/api/v1/payroll/engine/runs/{$runId}/approve", ['role' => 'finance_controller'])
             ->assertStatus(409);
 
-        // 4. Ordered two-step approval -> approved
+        // 4. Ordered two-step approval -> approved (AUD-02: maker-checker requires distinct approver at step 2)
         $this->actingAs($this->hrAdmin, 'sanctum')
             ->postJson("/api/v1/payroll/engine/runs/{$runId}/approve", ['role' => 'hr_manager', 'comment' => 'Headcount verified'])
             ->assertOk()
             ->assertJsonPath('data.status', 'in_review');
 
+        // Same user cannot self-approve Step 2
         $this->actingAs($this->hrAdmin, 'sanctum')
+            ->postJson("/api/v1/payroll/engine/runs/{$runId}/approve", ['role' => 'finance_controller', 'comment' => 'Self-approve attempt'])
+            ->assertForbidden();
+
+        $financeController = User::create([
+            'name' => 'Finance Controller',
+            'email' => 'finance.controller@citadel.org',
+            'password' => Hash::make('SecretPass123!'),
+            'role' => 'ADMIN',
+        ]);
+
+        $this->actingAs($financeController, 'sanctum')
             ->postJson("/api/v1/payroll/engine/runs/{$runId}/approve", ['role' => 'finance_controller', 'comment' => 'Cashflow verified'])
             ->assertOk()
             ->assertJsonPath('data.status', 'approved');
 
-        // 5. Finalize & lock
-        $finalized = $this->actingAs($this->hrAdmin, 'sanctum')
+        // 5. Unverified rule set blocks finalization (422) until Legal & Finance verify OR audited exception provided
+        $this->actingAs($financeController, 'sanctum')
             ->postJson("/api/v1/payroll/engine/runs/{$runId}/finalize")
+            ->assertStatus(422);
+
+        $finalized = $this->actingAs($financeController, 'sanctum')
+            ->postJson("/api/v1/payroll/engine/runs/{$runId}/finalize", [
+                'allow_unverified_rule_exception' => true,
+                'exception_reason' => 'Finance Controller authorized transitional PITA verification cycle.',
+            ])
             ->assertOk()
             ->assertJsonPath('data.status', 'finalized');
 

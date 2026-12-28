@@ -80,12 +80,15 @@ export interface EmployeeSalaryAssignment {
   updated_at?: string;
 }
 
-export type PayrollRunStatus = 'draft' | 'approved' | 'paid' | 'cancelled' | 'processed';
+export type PayrollRunStatus = 'draft' | 'pending_approval' | 'approved' | 'rejected' | 'paid' | 'cancelled' | 'processed';
 
 export interface PayrollRun {
   id: string;
   run_number?: string;
   title?: string;
+  entity_id?: string | null;
+  run_type?: 'regular' | 'adjustment';
+  parent_run_id?: string | null;
   pay_frequency?: 'monthly' | 'weekly';
   payroll_year?: number;
   payroll_month?: number;
@@ -96,6 +99,8 @@ export interface PayrollRun {
   pay_date?: string;
   status: PayrollRunStatus;
   currency?: string;
+  tax_rule_code?: string | null;
+  tax_rule_hash?: string | null;
   total_basic?: number;
   total_allowance?: number;
   total_gross: number;
@@ -106,7 +111,13 @@ export interface PayrollRun {
   net_total?: number;
   notes?: string;
   created_by?: string;
-  approved_by?: string;
+  submitted_by?: string | null;
+  submitted_at?: string | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  rejected_by?: string | null;
+  rejected_at?: string | null;
+  rejection_reason?: string | null;
   items?: PayrollItem[];
   processor?: {
     id: string;

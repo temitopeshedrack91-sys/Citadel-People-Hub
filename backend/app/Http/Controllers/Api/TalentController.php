@@ -5,18 +5,24 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\EmployeeLifecycleEvent;
 use App\Models\Entity;
 use App\Models\OnboardingChecklistTemplate;
 use App\Models\OnboardingJourney;
 use App\Models\RecruitmentRequisition;
 use App\Models\SystemNotification;
 use App\Models\User;
+use App\Services\EmployeeProvisioningService;
+use App\Services\EmployeeUserSyncService;
 use App\Services\RealtimeEventService;
+use App\Services\SendByteEmailService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -67,6 +73,12 @@ class TalentController extends Controller
             'teamRoster.itLeadName' => ['nullable', 'string', 'max:180'],
             'teamRoster.financeLeadName' => ['nullable', 'string', 'max:180'],
             'teamRoster.mentorBuddyName' => ['nullable', 'string', 'max:180'],
+            'teamRosterIds' => ['sometimes', 'array'],
+            'teamRosterIds.managerEmployeeId' => ['nullable', 'integer', 'exists:employees,id'],
+            'teamRosterIds.pccmOfficerUserId' => ['nullable', 'integer', 'exists:users,id'],
+            'teamRosterIds.itLeadEmployeeId' => ['nullable', 'integer', 'exists:employees,id'],
+            'teamRosterIds.financeLeadEmployeeId' => ['nullable', 'integer', 'exists:employees,id'],
+            'teamRosterIds.mentorBuddyEmployeeId' => ['nullable', 'integer', 'exists:employees,id'],
         ]);
         $employee = Employee::query()->with(['entity', 'department', 'supervisor'])->findOrFail($data['employeeId']);
         abort_unless(RoleAuthorization::canManageEmployee($request->user(), $employee), 403, 'You are not authorized to onboard this employee.');
@@ -114,15 +126,21 @@ class TalentController extends Controller
 
             $managerName = $lockedEmployee->supervisor?->full_name ?? $lockedEmployee->manager_name ?? '';
             $rosterInput = is_array($data['teamRoster'] ?? null) ? $data['teamRoster'] : [];
+            $rosterIdsInput = is_array($data['teamRosterIds'] ?? null) ? $data['teamRosterIds'] : [];
             $buddyName = trim((string) ($rosterInput['mentorBuddyName'] ?? $data['mentorBuddyName'] ?? ''));
+            $probationMonths = max(1, (int) ($lockedEmployee->entity?->probation_months ?? 3));
+            $probationEndDate = Carbon::parse($data['startDate'])->addMonthsNoOverflow($probationMonths)->toDateString();
+
             $journeyData = [
                 'employeeId' => (string) $lockedEmployee->id,
                 'employeeName' => $lockedEmployee->full_name,
                 'staffId' => $lockedEmployee->staff_id,
                 'jobTitle' => $lockedEmployee->job_title,
+                'entityId' => $lockedEmployee->entity_id,
                 'entityName' => $lockedEmployee->entity?->name ?? '',
                 'departmentName' => $lockedEmployee->department?->name ?? '',
                 'startDate' => $data['startDate'],
+                'probationMonths' => $probationMonths,
                 'checklistId' => $template->id,
                 'checklistTitle' => $template->title,
                 'avatarUrl' => $lockedEmployee->profile_photo,
@@ -140,11 +158,20 @@ class TalentController extends Controller
                     'financeLeadName' => trim((string) ($rosterInput['financeLeadName'] ?? '')),
                     'mentorBuddyName' => $buddyName,
                 ],
+                'teamRosterIds' => [
+                    'managerEmployeeId' => isset($rosterIdsInput['managerEmployeeId']) ? (int) $rosterIdsInput['managerEmployeeId'] : ($lockedEmployee->manager_id ? (int) $lockedEmployee->manager_id : null),
+                    'pccmOfficerUserId' => isset($rosterIdsInput['pccmOfficerUserId']) ? (int) $rosterIdsInput['pccmOfficerUserId'] : (int) $request->user()->id,
+                    'itLeadEmployeeId' => isset($rosterIdsInput['itLeadEmployeeId']) ? (int) $rosterIdsInput['itLeadEmployeeId'] : null,
+                    'financeLeadEmployeeId' => isset($rosterIdsInput['financeLeadEmployeeId']) ? (int) $rosterIdsInput['financeLeadEmployeeId'] : null,
+                    'mentorBuddyEmployeeId' => isset($rosterIdsInput['mentorBuddyEmployeeId']) ? (int) $rosterIdsInput['mentorBuddyEmployeeId'] : null,
+                ],
             ];
             $journey = OnboardingJourney::create([
                 'employee_record_id' => $lockedEmployee->id,
                 'journey_data' => $journeyData,
                 'version' => 1,
+                'probation_status' => 'in_probation',
+                'probation_end_date' => $probationEndDate,
             ]);
             AuditLogger::record($request, 'Talent & Onboarding', 'Created onboarding journey', $journey->id, $lockedEmployee->full_name, null, 'In Progress');
             RealtimeEventService::publish('onboarding_journeys', 'INSERT', $journey->id, [
@@ -454,13 +481,7 @@ class TalentController extends Controller
             foreach ($journeyData['tasks'] ?? [] as $idx => $task) {
                 if (empty($task['isCompleted'])) {
                     $journeyData['tasks'][$idx]['reminderSentAt'] = $sentAt;
-                    $targetUser = null;
-                    if ($employee && ($task['assignedRole'] ?? '') === 'Employee') {
-                        $targetUser = $usersByStaffId->get($employee->staff_id);
-                    } elseif ($employee && ($task['department'] ?? '') === 'Manager') {
-                        $targetUser = $usersByStaffId->get($employee->supervisor?->staff_id);
-                    }
-                    $this->dispatchTaskReminderNotification($lockedJourney, $task, $request->user(), $targetUser, true);
+                    $this->dispatchTaskReminderNotification($lockedJourney, $task, $request->user());
                     $remindedCount++;
                 }
             }
@@ -526,16 +547,163 @@ class TalentController extends Controller
             $journeyData['status'] = 'Completed';
             $journeyData['overallProgressPercent'] = 100;
 
+            // ONB-01: Completing onboarding creates an explicit Day-90 probation confirmation decision queue rather than leaving staff stuck in Probation
+            $nextProbationStatus = $locked->probation_status;
+            $employeeRecord = $locked->employee_record_id ? Employee::query()->lockForUpdate()->find($locked->employee_record_id) : null;
+            if ($employeeRecord !== null && in_array((string) $employeeRecord->status, ['Probation'], true)) {
+                $nextProbationStatus = 'pending_confirmation';
+                $hasPendingConfirmation = EmployeeLifecycleEvent::query()
+                    ->where('employee_id', $employeeRecord->id)
+                    ->where('event_type', 'CONFIRMATION')
+                    ->where('status', 'PENDING_HR_APPROVAL')
+                    ->exists();
+                if (! $hasPendingConfirmation) {
+                    EmployeeLifecycleEvent::create([
+                        'employee_id' => $employeeRecord->id,
+                        'employee_staff_id' => $employeeRecord->staff_id,
+                        'employee_name' => $employeeRecord->full_name,
+                        'event_type' => 'CONFIRMATION',
+                        'trigger_reason' => "Completed 100% of onboarding checklist (Journey #{$locked->id}); ready for Day-90 probation confirmation review.",
+                        'initiated_by_name' => $request->user()->name,
+                        'status' => 'PENDING_HR_APPROVAL',
+                        'details' => [
+                            'onboardingJourneyId' => $locked->id,
+                            'probationEndDate' => $locked->probation_end_date?->format('Y-m-d'),
+                        ],
+                    ]);
+                }
+
+                SystemNotification::create([
+                    'type' => 'info',
+                    'category' => 'Onboarding',
+                    'title' => 'Probation Confirmation Review Ready',
+                    'message' => "{$employeeRecord->full_name} completed onboarding and awaits HR probation confirmation decision.",
+                    'target_user_role' => 'HR_STAFF',
+                    'action_url' => '#onboarding',
+                ]);
+            }
+
             $locked->update([
                 'journey_data' => $journeyData,
+                'probation_status' => $nextProbationStatus,
                 'version' => ((int) ($locked->version ?? 1)) + 1,
             ]);
 
-            AuditLogger::record($request, 'Talent & Onboarding', 'Completed onboarding journey', $locked->id, $journeyData['employeeName'] ?? 'Employee onboarding', null, 'Completed');
+            AuditLogger::record($request, 'Talent & Onboarding', 'Completed onboarding journey', $locked->id, $journeyData['employeeName'] ?? 'Employee onboarding', null, "Completed (probation: {$nextProbationStatus})");
             RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $locked->id, [
                 'employeeId' => $locked->employee_record_id ?? ($journeyData['employeeId'] ?? null),
                 'status' => 'Completed',
+                'probationStatus' => $nextProbationStatus,
             ], (int) $request->user()->id);
+
+            return $locked->fresh();
+        });
+
+        return response()->json(['data' => $this->presentJourney($updated)]);
+    }
+
+    /**
+     * ONB-01: Execute an explicit HR probation confirmation, extension, or termination decision.
+     *
+     * POST /api/v1/onboarding-journeys/{journey}/probation-decision
+     */
+    public function decideProbation(Request $request, OnboardingJourney $journey): JsonResponse
+    {
+        $actor = $request->user();
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($actor), 403, 'Only HR/Admin may finalize probation confirmation decisions.');
+
+        $data = $request->validate([
+            'decision' => ['required', Rule::in(['CONFIRM', 'EXTEND', 'REJECT'])],
+            'notes' => ['required', 'string', 'min:3', 'max:2000'],
+            'confirmationDate' => ['nullable', 'date_format:Y-m-d'],
+            'extensionMonths' => ['nullable', 'integer', 'min:1', 'max:6'],
+            'version' => ['sometimes', 'integer', 'min:1'],
+        ]);
+
+        $updated = DB::transaction(function () use ($request, $actor, $journey, $data): OnboardingJourney {
+            $locked = OnboardingJourney::query()->lockForUpdate()->findOrFail($journey->id);
+            if (isset($data['version']) && (int) ($locked->version ?? 1) !== (int) $data['version']) {
+                abort(409, 'This onboarding journey was updated by another user. Refresh before recording probation decision.');
+            }
+
+            $employee = Employee::query()->lockForUpdate()->findOrFail($locked->employee_record_id);
+            $selfEmployee = RoleAuthorization::resolveEmployee($actor);
+            abort_if($selfEmployee !== null && (int) $selfEmployee->id === (int) $employee->id, 403, 'You cannot decide your own probation outcome.');
+
+            $previousStaffId = $employee->staff_id;
+            $previousEmail = $employee->email;
+            $previousProbation = $locked->probation_status;
+
+            if ($data['decision'] === 'CONFIRM') {
+                $confirmDate = $data['confirmationDate'] ?? now()->toDateString();
+                $employee->update([
+                    'status' => 'Confirmed',
+                    'contract_status' => 'Permanent',
+                    'confirmation_date' => $confirmDate,
+                ]);
+                EmployeeUserSyncService::syncFromEmployee($employee, $previousStaffId, $previousEmail, true);
+
+                // Resolve any pending CONFIRMATION lifecycle event
+                EmployeeLifecycleEvent::query()
+                    ->where('employee_id', $employee->id)
+                    ->where('event_type', 'CONFIRMATION')
+                    ->where('status', 'PENDING_HR_APPROVAL')
+                    ->update([
+                        'status' => 'APPROVED',
+                        'approved_by_name' => $actor->name,
+                        'approved_at' => now(),
+                    ]);
+
+                $locked->update([
+                    'probation_status' => 'confirmed',
+                    'probation_decision_by' => $actor->id,
+                    'probation_decided_at' => now(),
+                    'probation_decision_notes' => trim($data['notes']),
+                    'version' => ((int) ($locked->version ?? 1)) + 1,
+                ]);
+            } elseif ($data['decision'] === 'EXTEND') {
+                $months = (int) ($data['extensionMonths'] ?? 3);
+                $baseEnd = $locked->probation_end_date ?? now();
+                $newEnd = Carbon::parse($baseEnd)->addMonthsNoOverflow($months)->toDateString();
+
+                $locked->update([
+                    'probation_status' => 'extended',
+                    'probation_end_date' => $newEnd,
+                    'probation_decision_by' => $actor->id,
+                    'probation_decided_at' => now(),
+                    'probation_decision_notes' => trim($data['notes']),
+                    'version' => ((int) ($locked->version ?? 1)) + 1,
+                ]);
+            } else {
+                // REJECT -> end probationary employment cleanly & revoke tokens
+                $employee->update([
+                    'status' => 'Terminated',
+                    'contract_status' => 'Inactive',
+                    'termination_date' => now()->toDateString(),
+                ]);
+                EmployeeUserSyncService::deactivateAndRevoke($employee, $previousStaffId, $previousEmail);
+
+                $locked->update([
+                    'probation_status' => 'rejected',
+                    'probation_decision_by' => $actor->id,
+                    'probation_decided_at' => now(),
+                    'probation_decision_notes' => trim($data['notes']),
+                    'version' => ((int) ($locked->version ?? 1)) + 1,
+                ]);
+            }
+
+            AuditLogger::record(
+                $request,
+                'Talent & Onboarding',
+                "Probation decision: {$data['decision']}",
+                $locked->id,
+                $employee->full_name,
+                $previousProbation,
+                $locked->probation_status,
+                $data['decision'] === 'REJECT' ? 'Warning' : 'Info'
+            );
+            RealtimeEventService::publish('employees', 'UPDATE', $employee->id, ['status' => $employee->status], (int) $actor->id);
+            RealtimeEventService::publish('onboarding_journeys', 'UPDATE', $locked->id, ['probationStatus' => $locked->probation_status], (int) $actor->id);
 
             return $locked->fresh();
         });
@@ -550,6 +718,13 @@ class TalentController extends Controller
 
     public function updateOrientation(Request $request, OnboardingJourney $journey, string $itemId): JsonResponse
     {
+        // ONB-03: Orientation items are owned by IT/Facilities/HR/Buddy, not self-service employees
+        abort_if(
+            RoleAuthorization::canonical($request->user()->role) === 'EMPLOYEE',
+            403,
+            'On-site orientation checklist items must be confirmed by HR, IT, Facilities, or your Onboarding Buddy.'
+        );
+
         return $this->updateJourneyItem($request, $journey, 'orientationItems', $itemId, 'isCompleted', 'completedAt', 'Updated onboarding orientation status');
     }
 
@@ -870,38 +1045,132 @@ class TalentController extends Controller
         User $sender,
         ?User $resolvedTargetUser = null,
         bool $targetUserResolved = false
-    ): void
-    {
+    ): void {
+        // ONB-02: Resolve actual owner across Employee, Manager, IT, Finance, Mentor/Buddy, and PCCM using teamRosterIds -> teamRoster names -> functional dept lookup
         $targetUser = $resolvedTargetUser;
         if (! $targetUserResolved) {
-            $employeeId = $journey->employee_record_id ?? ($journey->journey_data['employeeId'] ?? null);
-            $employee = $employeeId ? Employee::query()->find($employeeId) : null;
-            if ($employee && ($task['assignedRole'] ?? '') === 'Employee') {
-                $targetUser = User::query()->where('staff_id', $employee->staff_id)->first();
-            } elseif ($employee && ($task['department'] ?? '') === 'Manager' && $employee->manager_id) {
-                $manager = Employee::query()->find($employee->manager_id);
-                if ($manager) {
-                    $targetUser = User::query()->where('staff_id', $manager->staff_id)->first();
-                }
-            }
+            $targetUser = $this->resolveOnboardingTaskOwner($journey, $task);
         }
+
+        $title = 'Onboarding Task Reminder';
+        $message = sprintf(
+            'Reminder from %s for %s: "%s" (%s · Due %s).',
+            $sender->name,
+            $journey->journey_data['employeeName'] ?? 'New Hire',
+            $task['title'] ?? 'Onboarding Task',
+            $task['department'] ?? 'PCCM',
+            $task['dueDate'] ?? $task['timeline'] ?? 'Upcoming'
+        );
 
         SystemNotification::create([
             'type' => 'warning',
             'category' => 'Onboarding',
-            'title' => 'Onboarding Task Reminder',
-            'message' => sprintf(
-                'Reminder from %s for %s: "%s" (%s · Due %s).',
-                $sender->name,
-                $journey->journey_data['employeeName'] ?? 'New Hire',
-                $task['title'] ?? 'Onboarding Task',
-                $task['department'] ?? 'PCCM',
-                $task['dueDate'] ?? $task['timeline'] ?? 'Upcoming'
-            ),
+            'title' => $title,
+            'message' => $message,
             'target_user_id' => $targetUser?->id,
             'target_user_role' => $targetUser ? null : 'HR_STAFF',
             'action_url' => '/onboarding',
         ]);
+
+        // Dispatch transactional email via SendByteEmailService when an explicit owner with an email is resolved
+        if ($targetUser !== null && ! empty($targetUser->email)) {
+            try {
+                app(SendByteEmailService::class)->sendCustomEmail(
+                    toEmail: $targetUser->email,
+                    subject: "[Citadel Onboarding] {$title}: ".($task['title'] ?? 'Action Required'),
+                    body: $message,
+                    toName: $targetUser->name,
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Onboarding reminder email delivery failed.', [
+                    'recipient' => $targetUser->email,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * ONB-02: Resolve the actual User responsible for an onboarding task across all 5 teams.
+     */
+    private function resolveOnboardingTaskOwner(OnboardingJourney $journey, array $task): ?User
+    {
+        $journeyData = $journey->journey_data ?? [];
+        $rosterIds = is_array($journeyData['teamRosterIds'] ?? null) ? $journeyData['teamRosterIds'] : [];
+        $roster = is_array($journeyData['teamRoster'] ?? null) ? $journeyData['teamRoster'] : [];
+        $employeeId = $journey->employee_record_id ?? ($journeyData['employeeId'] ?? null);
+        $employee = $employeeId ? Employee::query()->with('supervisor')->find($employeeId) : null;
+
+        $assignedRole = strtolower(trim((string) ($task['assignedRole'] ?? '')));
+        $dept = strtolower(trim((string) ($task['department'] ?? '')));
+
+        $userFromEmployeeId = static function (?int $empId): ?User {
+            if (! $empId) {
+                return null;
+            }
+            $emp = Employee::query()->find($empId);
+            if (! $emp) {
+                return null;
+            }
+
+            return User::query()
+                ->where('is_active', true)
+                ->where(function ($q) use ($emp): void {
+                    if (! empty($emp->staff_id)) {
+                        $q->where('staff_id', $emp->staff_id);
+                    }
+                    if (! empty($emp->email)) {
+                        $q->orWhereRaw('LOWER(email) = ?', [strtolower($emp->email)]);
+                    }
+                })
+                ->first();
+        };
+
+        $userFromName = static function (?string $name): ?User {
+            $clean = trim((string) $name);
+            if ($clean === '') {
+                return null;
+            }
+
+            return User::query()->where('is_active', true)->whereRaw('LOWER(name) = ?', [strtolower($clean)])->first();
+        };
+
+        if ($assignedRole === 'employee') {
+            return $userFromEmployeeId($employee?->id);
+        }
+
+        if ($dept === 'manager' || $assignedRole === 'department head') {
+            return $userFromEmployeeId(isset($rosterIds['managerEmployeeId']) ? (int) $rosterIds['managerEmployeeId'] : ($employee?->manager_id ? (int) $employee->manager_id : null))
+                ?? $userFromName($roster['managerName'] ?? null);
+        }
+
+        if ($dept === 'it' || $assignedRole === 'ict') {
+            return $userFromEmployeeId(isset($rosterIds['itLeadEmployeeId']) ? (int) $rosterIds['itLeadEmployeeId'] : null)
+                ?? $userFromName($roster['itLeadName'] ?? ($task['assignedToName'] ?? null));
+        }
+
+        if ($dept === 'finance' || $assignedRole === 'finance') {
+            return $userFromEmployeeId(isset($rosterIds['financeLeadEmployeeId']) ? (int) $rosterIds['financeLeadEmployeeId'] : null)
+                ?? $userFromName($roster['financeLeadName'] ?? ($task['assignedToName'] ?? null));
+        }
+
+        if ($dept === 'mentor' || $assignedRole === 'mentor') {
+            return $userFromEmployeeId(isset($rosterIds['mentorBuddyEmployeeId']) ? (int) $rosterIds['mentorBuddyEmployeeId'] : null)
+                ?? $userFromName($roster['mentorBuddyName'] ?? ($journeyData['mentorBuddyName'] ?? null));
+        }
+
+        if ($dept === 'pccm' || $assignedRole === 'pccm') {
+            if (! empty($rosterIds['pccmOfficerUserId'])) {
+                $pccmUser = User::query()->where('is_active', true)->find((int) $rosterIds['pccmOfficerUserId']);
+                if ($pccmUser !== null) {
+                    return $pccmUser;
+                }
+            }
+
+            return $userFromName($roster['pccmOfficerName'] ?? null);
+        }
+
+        return $userFromName($task['assignedToName'] ?? null);
     }
 
     private function defaultRequiredDocuments(): array
@@ -996,7 +1265,7 @@ class TalentController extends Controller
         $this->authorizeTalentManagement($request);
         $requisition = $this->scopedRequisitions($request)->whereKey($requisition->getKey())->firstOrFail();
         $validated = $request->validate([
-            'status' => ['required', 'string', 'in:Draft,Approved,Open,Interviewing,Filled,Closed'],
+            'status' => ['required', 'string', 'in:Draft,Pending,Approved,Rejected,Cancelled,Open,Interviewing,Filled,Closed'],
         ]);
 
         $requisition = DB::transaction(function () use ($request, $requisition, $validated): RecruitmentRequisition {
@@ -1115,6 +1384,10 @@ class TalentController extends Controller
             $journey->journey_data,
             [
                 'id' => $journey->id,
+                'probationStatus' => $journey->probation_status ?? 'in_probation',
+                'probationEndDate' => $journey->probation_end_date?->format('Y-m-d'),
+                'probationDecidedAt' => $journey->probation_decided_at?->toISOString(),
+                'probationDecisionNotes' => $journey->probation_decision_notes,
                 'version' => (int) ($journey->version ?? 1),
                 'updatedAt' => $journey->updated_at?->toISOString(),
             ]

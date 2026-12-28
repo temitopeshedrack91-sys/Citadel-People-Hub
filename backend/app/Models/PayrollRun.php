@@ -10,6 +10,12 @@ class PayrollRun extends Model
 {
     protected $fillable = [
         'pay_frequency',
+        'entity_id',
+        'currency',
+        'tax_rule_code',
+        'tax_rule_hash',
+        'run_type',
+        'parent_run_id',
         'payroll_year',
         'payroll_month',
         'payroll_week',
@@ -21,6 +27,14 @@ class PayrollRun extends Model
         'gross_total',
         'deduction_total',
         'net_total',
+        'created_by',
+        'submitted_by',
+        'submitted_at',
+        'approved_by',
+        'approved_at',
+        'rejected_by',
+        'rejected_at',
+        'rejection_reason',
         'processed_by',
         'processed_at',
     ];
@@ -34,6 +48,9 @@ class PayrollRun extends Model
             'gross_total' => 'decimal:2',
             'deduction_total' => 'decimal:2',
             'net_total' => 'decimal:2',
+            'submitted_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'processed_at' => 'datetime',
         ];
     }
@@ -80,5 +97,35 @@ class PayrollRun extends Model
     public function processor(): BelongsTo
     {
         return $this->belongsTo(User::class, 'processed_by');
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function submitter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'submitted_by');
+    }
+
+    public function approver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function entity(): BelongsTo
+    {
+        return $this->belongsTo(Entity::class, 'entity_id', 'id');
+    }
+
+    public function parentRun(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_run_id');
+    }
+
+    public function adjustmentRuns(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_run_id');
     }
 }

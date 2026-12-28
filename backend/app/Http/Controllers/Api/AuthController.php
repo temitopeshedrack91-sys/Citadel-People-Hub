@@ -3,10 +3,16 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Department;
 use App\Models\Employee;
+use App\Models\Entity;
 use App\Models\IdentityLink;
+use App\Models\RegistrationInvitation;
+use App\Models\SystemNotification;
 use App\Models\User;
 use App\Services\EmployeeProvisioningService;
+use App\Services\EmployeeUserSyncService;
+use App\Services\RealtimeEventService;
 use App\Services\SendByteEmailService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -18,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -55,7 +62,6 @@ class AuthController extends Controller
         $provider = Auth::guard('web')->getProvider();
         $user = $provider->retrieveByCredentials([
             'email' => strtolower(trim($credentials['email'])),
-            'is_active' => true,
         ]);
 
         $allowLocalAlias = app()->environment(['local', 'testing']);
@@ -67,6 +73,23 @@ class AuthController extends Controller
 
         if (! $isValid) {
             throw ValidationException::withMessages(['email' => ['The provided credentials are invalid.']]);
+        }
+
+        $registrationStatus = (string) ($user->registration_status ?? 'active');
+        if ($registrationStatus === 'pending_approval') {
+            throw ValidationException::withMessages([
+                'email' => ['Your workspace registration is pending HR verification and approval.'],
+            ]);
+        }
+        if ($registrationStatus === 'rejected') {
+            throw ValidationException::withMessages([
+                'email' => ['Your workspace registration request was not approved. Please contact HR.'],
+            ]);
+        }
+        if (! $user->is_active) {
+            throw ValidationException::withMessages([
+                'email' => ['Your workspace account is inactive or suspended. Please contact HR.'],
+            ]);
         }
 
         $remember = (bool) ($credentials['remember'] ?? false);
@@ -107,6 +130,7 @@ class AuthController extends Controller
                 'regex:/[A-Za-z]/',
                 'regex:/\d/',
             ],
+            'invite_token' => ['sometimes', 'nullable', 'string', 'max:128'],
             'device_name' => ['sometimes', 'string', 'max:100'],
             'remember' => ['sometimes', 'boolean'],
         ], [
@@ -126,21 +150,132 @@ class AuthController extends Controller
             ]);
         }
 
+        // EMP-02: Evaluate invite token, pre-created HR employee record, or allowed corporate email domain
+        $rawInviteToken = isset($data['invite_token']) ? trim((string) $data['invite_token']) : '';
+        $invitation = null;
+        $authorizationSource = null;
+
+        if ($rawInviteToken !== '') {
+            $tokenHash = hash('sha256', $rawInviteToken);
+            $invitation = RegistrationInvitation::query()
+                ->where('token_hash', $tokenHash)
+                ->whereRaw('LOWER(email) = ?', [$email])
+                ->first();
+
+            if ($invitation === null || ! $invitation->isValid()) {
+                throw ValidationException::withMessages([
+                    'invite_token' => ['The provided registration invitation token is invalid, expired, or does not match this email address.'],
+                ]);
+            }
+            $authorizationSource = 'hr_invitation';
+        } else {
+            $mode = (string) config('auth.registration.mode', 'domain_or_precreated');
+
+            if ($mode !== 'invite_only') {
+                $precreatedEmployee = Employee::query()
+                    ->whereRaw('LOWER(email) = ?', [$email])
+                    ->whereIn('status', EmployeeUserSyncService::ACTIVE_EMPLOYMENT_STATUSES)
+                    ->first();
+
+                if ($precreatedEmployee !== null) {
+                    $authorizationSource = 'precreated_employee';
+                } else {
+                    $allowedDomains = (array) config('auth.registration.allowed_domains', []);
+                    $domain = strtolower(ltrim((string) strrchr($email, '@'), '@'));
+
+                    if ($mode !== 'invite_or_precreated' && $domain !== '' && in_array($domain, $allowedDomains, true)) {
+                        $authorizationSource = 'corporate_domain';
+                    }
+                }
+            }
+        }
+
+        // Unverified public registrations must NEVER receive a token or an Employee record
+        if ($authorizationSource === null) {
+            if (! (bool) config('auth.registration.allow_public_pending_queue', true)) {
+                abort(403, 'Self-registration is restricted to authorized corporate email domains or HR invitations.');
+            }
+
+            $pendingUser = DB::transaction(function () use ($request, $data, $email): User {
+                $user = User::create([
+                    'name' => trim($data['name']),
+                    'email' => $email,
+                    'password' => Hash::make($data['password']),
+                    'role' => 'EMPLOYEE',
+                    'job_title' => 'Pending Verification',
+                    'is_active' => false,
+                    'registration_status' => 'pending_approval',
+                ]);
+
+                SystemNotification::create([
+                    'type' => 'warning',
+                    'category' => 'Security',
+                    'title' => 'Pending Workspace Registration Request',
+                    'message' => "{$user->name} ({$user->email}) requested workspace access and awaits HR verification.",
+                    'target_user_role' => 'HR_STAFF',
+                    'action_url' => '#governance',
+                ]);
+
+                AuditLogger::record(
+                    $request,
+                    'Authentication',
+                    'Queued unverified registration for HR approval',
+                    (string) $user->id,
+                    $user->email,
+                    null,
+                    'pending_approval',
+                    'Warning'
+                );
+
+                return $user;
+            });
+
+            RealtimeEventService::publish('notifications', 'INSERT', $pendingUser->id);
+
+            return response()->json([
+                'message' => 'Your registration request has been received and is pending HR verification and approval.',
+                'pending_approval' => true,
+                'registration_status' => 'pending_approval',
+            ], 202);
+        }
+
         $remember = (bool) ($data['remember'] ?? true);
         $expiresAt = $this->resolveTokenExpiry($remember);
         $deviceName = trim((string) ($data['device_name'] ?? 'citadel-people-hub')) ?: 'citadel-people-hub';
 
-        [$user, $token] = DB::transaction(function () use ($request, $data, $email, $deviceName, $expiresAt): array {
+        [$user, $token] = DB::transaction(function () use ($request, $data, $email, $deviceName, $expiresAt, $invitation, $authorizationSource): array {
+            $lockedInvite = $invitation !== null
+                ? RegistrationInvitation::query()->lockForUpdate()->findOrFail($invitation->id)
+                : null;
+            if ($lockedInvite !== null && ! $lockedInvite->isValid()) {
+                abort(409, 'This registration invitation has already been used or expired.');
+            }
+
             $user = User::create([
                 'name' => trim($data['name']),
                 'email' => $email,
                 'password' => Hash::make($data['password']),
-                'role' => 'EMPLOYEE',
-                'job_title' => 'Staff Member',
+                'role' => $lockedInvite?->role ?: 'EMPLOYEE',
+                'entity_id' => $lockedInvite?->entity_id,
+                'department_id' => $lockedInvite?->department_id,
+                'job_title' => $lockedInvite?->job_title ?: 'Staff Member',
                 'is_active' => true,
+                'registration_status' => 'active',
+                'approved_by' => $lockedInvite?->invited_by,
+                'approved_at' => now(),
             ]);
 
-            $employee = EmployeeProvisioningService::ensureForRegisteredUser($user, true);
+            if ($lockedInvite !== null) {
+                $lockedInvite->update(['accepted_at' => now()]);
+            }
+
+            $employee = EmployeeProvisioningService::ensureForRegisteredUser(
+                $user,
+                true,
+                $lockedInvite?->entity_id,
+                $lockedInvite?->department_id,
+                $lockedInvite?->job_title,
+            );
             $user->refresh();
 
             AuditLogger::record(
@@ -150,7 +285,7 @@ class AuthController extends Controller
                 (string) $user->id,
                 $user->email,
                 null,
-                "EMPLOYEE (linked to {$employee->staff_id})"
+                "{$user->role} via {$authorizationSource} (linked to {$employee->staff_id})"
             );
 
             $token = $user->createToken($deviceName, ['*'], $expiresAt)->plainTextToken;
@@ -387,6 +522,223 @@ class AuthController extends Controller
             'location' => $employee->address,
             'avatarUrl' => $employee->profile_photo,
         ]]);
+    }
+
+    /**
+     * List pending workspace registration requests awaiting HR verification (HR/Admin only).
+     *
+     * GET /api/v1/auth/registrations/pending
+     */
+    public function pendingRegistrations(Request $request): JsonResponse
+    {
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($request->user()), 403, 'Only HR or Admin can review pending workspace registrations.');
+
+        $pending = User::query()
+            ->where('registration_status', 'pending_approval')
+            ->latest('created_at')
+            ->limit(200)
+            ->get()
+            ->map(fn (User $u) => [
+                'id' => (string) $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'registrationStatus' => $u->registration_status,
+                'requestedAt' => $u->created_at?->toISOString(),
+            ]);
+
+        return response()->json(['data' => $pending]);
+    }
+
+    /**
+     * Approve a pending workspace registration request, activate login access, and provision an Employee dossier.
+     *
+     * POST /api/v1/auth/registrations/{user}/approve
+     */
+    public function approveRegistration(Request $request, User $user): JsonResponse
+    {
+        $actor = $request->user();
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($actor), 403, 'Only HR or Admin can approve workspace registrations.');
+
+        $allowedRoles = RoleAuthorization::isSystemAdmin($actor)
+            ? ['EMPLOYEE', 'VIEWER', 'MANAGER', 'DEPARTMENT_HEAD', 'BUSINESS_HEAD', 'HR_STAFF', 'ADMIN']
+            : ['EMPLOYEE', 'VIEWER', 'MANAGER', 'DEPARTMENT_HEAD', 'BUSINESS_HEAD'];
+
+        $input = $request->all();
+        if (! empty($input['entityId'])) {
+            $input['entityId'] = Entity::resolveStoredEntityId((string) $input['entityId']) ?? $input['entityId'];
+        }
+        if (! empty($input['departmentId'])) {
+            $input['departmentId'] = Department::normalizeDepartmentId($input['departmentId']) ?? $input['departmentId'];
+        }
+        $request->replace($input);
+
+        $data = $request->validate([
+            'entityId' => ['sometimes', 'nullable', 'string', 'exists:entities,id'],
+            'departmentId' => ['sometimes', 'nullable', 'integer', 'exists:departments,id'],
+            'jobTitle' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'role' => ['sometimes', 'string', Rule::in($allowedRoles)],
+        ]);
+
+        $approved = DB::transaction(function () use ($request, $actor, $user, $data): User {
+            $locked = User::query()->lockForUpdate()->findOrFail($user->id);
+            abort_unless($locked->registration_status === 'pending_approval', 409, 'Only pending registration requests can be approved.');
+
+            $locked->forceFill([
+                'is_active' => true,
+                'registration_status' => 'active',
+                'role' => $data['role'] ?? 'EMPLOYEE',
+                'entity_id' => $data['entityId'] ?? $locked->entity_id,
+                'department_id' => $data['departmentId'] ?? $locked->department_id,
+                'job_title' => $data['jobTitle'] ?? 'Staff Member',
+                'approved_by' => $actor->id,
+                'approved_at' => now(),
+                'rejection_reason' => null,
+            ])->save();
+
+            $employee = EmployeeProvisioningService::ensureForRegisteredUser(
+                $locked,
+                true,
+                $data['entityId'] ?? null,
+                isset($data['departmentId']) ? (int) $data['departmentId'] : null,
+                $data['jobTitle'] ?? null,
+            );
+            $locked->refresh();
+
+            AuditLogger::record(
+                $request,
+                'Authentication',
+                'Approved workspace registration',
+                (string) $locked->id,
+                $locked->email,
+                'pending_approval',
+                "active ({$employee->staff_id})"
+            );
+
+            return $locked;
+        });
+
+        try {
+            $portalUrl = rtrim((string) config('app.frontend_url', config('app.url')), '/');
+            app(SendByteEmailService::class)->sendWelcomeEmail($approved, (string) ($approved->staff_id ?: 'CGCC'), $portalUrl);
+        } catch (\Throwable $e) {
+            Log::warning('Welcome email dispatch failed after HR registration approval.', [
+                'email' => $approved->email,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return response()->json([
+            'message' => 'Registration approved and workspace account activated.',
+            'user' => $this->userData($approved),
+        ]);
+    }
+
+    /**
+     * Reject a pending workspace registration request.
+     *
+     * POST /api/v1/auth/registrations/{user}/reject
+     */
+    public function rejectRegistration(Request $request, User $user): JsonResponse
+    {
+        $actor = $request->user();
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($actor), 403, 'Only HR or Admin can reject workspace registrations.');
+
+        $data = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+        ]);
+
+        DB::transaction(function () use ($request, $user, $data): void {
+            $locked = User::query()->lockForUpdate()->findOrFail($user->id);
+            abort_unless($locked->registration_status === 'pending_approval', 409, 'Only pending registration requests can be rejected.');
+
+            $locked->forceFill([
+                'is_active' => false,
+                'registration_status' => 'rejected',
+                'rejection_reason' => trim($data['reason']),
+            ])->save();
+            $locked->tokens()->delete();
+
+            AuditLogger::record(
+                $request,
+                'Authentication',
+                'Rejected workspace registration',
+                (string) $locked->id,
+                $locked->email,
+                'pending_approval',
+                'rejected',
+                'Warning'
+            );
+        });
+
+        return response()->json(['message' => 'Registration request rejected.']);
+    }
+
+    /**
+     * Issue a single-use HR registration invitation token for an external or newly hired staff email.
+     *
+     * POST /api/v1/auth/invitations
+     */
+    public function createInvitation(Request $request): JsonResponse
+    {
+        $actor = $request->user();
+        abort_unless(RoleAuthorization::isGlobalHrOrAdmin($actor), 403, 'Only HR or Admin can issue workspace invitations.');
+
+        $allowedRoles = RoleAuthorization::isSystemAdmin($actor)
+            ? ['EMPLOYEE', 'VIEWER', 'MANAGER', 'DEPARTMENT_HEAD', 'BUSINESS_HEAD', 'HR_STAFF', 'ADMIN']
+            : ['EMPLOYEE', 'VIEWER', 'MANAGER', 'DEPARTMENT_HEAD', 'BUSINESS_HEAD'];
+
+        $input = $request->all();
+        if (! empty($input['entityId'])) {
+            $input['entityId'] = Entity::resolveStoredEntityId((string) $input['entityId']) ?? $input['entityId'];
+        }
+        if (! empty($input['departmentId'])) {
+            $input['departmentId'] = Department::normalizeDepartmentId($input['departmentId']) ?? $input['departmentId'];
+        }
+        $request->replace($input);
+
+        $data = $request->validate([
+            'email' => ['required', 'email:rfc', 'max:254'],
+            'entityId' => ['sometimes', 'nullable', 'string', 'exists:entities,id'],
+            'departmentId' => ['sometimes', 'nullable', 'integer', 'exists:departments,id'],
+            'role' => ['sometimes', 'string', Rule::in($allowedRoles)],
+            'jobTitle' => ['sometimes', 'nullable', 'string', 'max:180'],
+            'expiresInHours' => ['sometimes', 'integer', 'min:1', 'max:720'],
+        ]);
+
+        $email = strtolower(trim($data['email']));
+        $rawToken = Str::random(48);
+        $ttlHours = (int) ($data['expiresInHours'] ?? config('auth.registration.invite_ttl_hours', 72));
+        $expiresAt = now()->addHours($ttlHours);
+
+        $invitation = RegistrationInvitation::create([
+            'email' => $email,
+            'token_hash' => hash('sha256', $rawToken),
+            'entity_id' => $data['entityId'] ?? null,
+            'department_id' => isset($data['departmentId']) ? (int) $data['departmentId'] : null,
+            'role' => $data['role'] ?? 'EMPLOYEE',
+            'job_title' => $data['jobTitle'] ?? null,
+            'invited_by' => $actor->id,
+            'expires_at' => $expiresAt,
+        ]);
+
+        $frontendUrl = rtrim((string) config('app.frontend_url', config('app.url')), '/');
+        $inviteUrl = $frontendUrl.'/?mode=register&email='.urlencode($email).'&invite='.urlencode($rawToken);
+
+        AuditLogger::record($request, 'Authentication', 'Issued registration invitation', (string) $invitation->id, $email, null, $invitation->role);
+
+        return response()->json([
+            'data' => [
+                'id' => (string) $invitation->id,
+                'email' => $invitation->email,
+                'entityId' => $invitation->entity_id,
+                'departmentId' => $invitation->department_id ? (string) $invitation->department_id : null,
+                'role' => $invitation->role,
+                'jobTitle' => $invitation->job_title,
+                'inviteToken' => $rawToken,
+                'inviteUrl' => $inviteUrl,
+                'expiresAt' => $expiresAt->toISOString(),
+            ],
+        ], 201);
     }
 
     /**

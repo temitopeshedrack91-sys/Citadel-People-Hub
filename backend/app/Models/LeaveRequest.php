@@ -10,7 +10,9 @@ class LeaveRequest extends Model
 {
     protected $fillable = [
         'employee_id', 'employee_staff_id', 'employee_name', 'entity_name', 'department_name',
-        'leave_type', 'start_date', 'end_date', 'total_days', 'reason', 'relieving_staff_id',
+        'leave_type', 'start_date', 'end_date', 'total_days', 'reason',
+        'attachment_path', 'attachment_name', 'attachment_mime', 'attachment_size',
+        'relieving_staff_id',
         'relieving_staff_name', 'handover_colleague', 'manager_id', 'manager_name', 'status', 'applied_date',
         'approval_stage', 'stopped_at_stage',
         'manager_actor_id', 'manager_actor_name', 'manager_acted_at',

@@ -500,6 +500,7 @@ class SaleProHrModulesTest extends TestCase
                 'period_start' => '2026-11-01',
                 'period_end' => '2026-11-30',
                 'pay_date' => '2026-11-28',
+                'employee_id' => $this->staffEmployee->id,
             ])
             ->assertStatus(201);
 

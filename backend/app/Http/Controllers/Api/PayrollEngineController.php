@@ -21,6 +21,7 @@ use App\Domain\Payroll\ValueObjects\PayFrequency;
 use App\Domain\Payroll\ValueObjects\PayPeriod;
 use App\Domain\Payroll\ValueObjects\PayRunStatus;
 use App\Http\Controllers\Controller;
+use App\Services\PayrollTaxRuleService;
 use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -41,18 +42,19 @@ final class PayrollEngineController extends Controller
     public function __construct(
         private readonly PayrollCalculator $calculator,
         private readonly DatabaseAuditTrail $auditTrail,
+        private readonly PayrollTaxRuleService $taxRules = new PayrollTaxRuleService(),
     ) {}
 
     public function taxRules(Request $request): JsonResponse
     {
         $this->authorizeRole($request, self::HR_ROLES);
-        $configured = (array) config('payroll_rules.rule_sets', []);
+        $records = $this->taxRules->listAll();
         $result = [];
 
-        foreach ($configured as $key => $raw) {
-            $ruleSet = TaxRuleSet::fromArray($raw);
+        foreach ($records as $record) {
+            $ruleSet = $record->toDomainRuleSet();
             $result[] = [
-                'key' => $key,
+                'key' => $record->rules_payload['config_key'] ?? strtolower($record->code),
                 'code' => $ruleSet->code,
                 'jurisdiction' => $ruleSet->jurisdiction,
                 'currency' => $ruleSet->currency,
@@ -60,8 +62,11 @@ final class PayrollEngineController extends Controller
                 'effective_to' => $ruleSet->effectiveTo?->format('Y-m-d'),
                 'rounding_mode' => $ruleSet->roundingMode->value,
                 'relief_strategy' => $ruleSet->reliefStrategy,
-                'verified_by_legal' => $ruleSet->verifiedByLegal,
-                'rule_hash' => $ruleSet->ruleHash(),
+                'verified_by_legal' => (bool) $record->verified_by_legal,
+                'verified_by_finance' => (bool) $record->verified_by_finance,
+                'verified_at' => $record->verified_at?->toISOString(),
+                'version' => (int) $record->version,
+                'rule_hash' => $record->rule_hash ?: $ruleSet->ruleHash(),
                 'notes' => $ruleSet->notes,
             ];
         }
@@ -227,40 +232,60 @@ final class PayrollEngineController extends Controller
     public function approveRun(Request $request, string $runId): JsonResponse
     {
         $this->authorizeRole($request, self::HR_ROLES);
-        $run = DB::table('payroll_engine_runs')->where('id', $runId)->first();
-        if (! $run) {
-            return response()->json(['message' => 'Pay run not found.'], 404);
-        }
-
-        $current = PayRunStatus::from((string) $run->status);
-        if ($current !== PayRunStatus::InReview) {
-            return response()->json([
-                'message' => "Pay run must be in_review to approve (current: {$current->value}).",
-            ], 409);
-        }
-
         $role = trim((string) $request->input('role', ''));
         $comment = $request->input('comment');
         $actorId = (string) ($request->user()?->id ?? 'system');
 
-        $approvedCount = DB::table('payroll_engine_approvals')
-            ->where('pay_run_id', $runId)
-            ->where('decision', ApprovalRecord::DECISION_APPROVED)
-            ->count();
+        $errorResponse = null;
 
-        $expectedRole = self::DEFAULT_APPROVAL_ROLES[$approvedCount] ?? null;
-        if ($expectedRole !== null && $role !== $expectedRole) {
-            return response()->json([
-                'message' => "Expected approval from role '{$expectedRole}' at step " . ($approvedCount + 1) . ", got '{$role}'.",
-            ], 409);
-        }
+        DB::transaction(function () use ($runId, $actorId, $role, $comment, &$errorResponse): void {
+            $run = DB::table('payroll_engine_runs')->where('id', $runId)->lockForUpdate()->first();
+            if (! $run) {
+                $errorResponse = response()->json(['message' => 'Pay run not found.'], 404);
 
-        $nextStep = $approvedCount + 1;
-        $nextStatus = $nextStep >= count(self::DEFAULT_APPROVAL_ROLES)
-            ? PayRunStatus::Approved
-            : PayRunStatus::InReview;
+                return;
+            }
 
-        DB::transaction(function () use ($runId, $nextStep, $actorId, $role, $comment, $current, $nextStatus): void {
+            $current = PayRunStatus::from((string) $run->status);
+            if ($current !== PayRunStatus::InReview) {
+                $errorResponse = response()->json([
+                    'message' => "Pay run must be in_review to approve (current: {$current->value}).",
+                ], 409);
+
+                return;
+            }
+
+            $priorApprovals = DB::table('payroll_engine_approvals')
+                ->where('pay_run_id', $runId)
+                ->where('decision', ApprovalRecord::DECISION_APPROVED)
+                ->orderBy('step_order')
+                ->get();
+
+            $approvedCount = $priorApprovals->count();
+            $expectedRole = self::DEFAULT_APPROVAL_ROLES[$approvedCount] ?? null;
+            if ($expectedRole !== null && $role !== $expectedRole) {
+                $errorResponse = response()->json([
+                    'message' => "Expected approval from role '{$expectedRole}' at step " . ($approvedCount + 1) . ", got '{$role}'.",
+                ], 409);
+
+                return;
+            }
+
+            // AUD-02: Maker-checker enforcement — prevent the same actor from signing off both approval steps
+            $priorApproverIds = $priorApprovals->pluck('approver_id')->map(fn ($id) => (string) $id)->all();
+            if (in_array($actorId, $priorApproverIds, true)) {
+                $errorResponse = response()->json([
+                    'message' => 'Maker-checker violation: a single user cannot approve multiple sequential payroll steps.',
+                ], 403);
+
+                return;
+            }
+
+            $nextStep = $approvedCount + 1;
+            $nextStatus = $nextStep >= count(self::DEFAULT_APPROVAL_ROLES)
+                ? PayRunStatus::Approved
+                : PayRunStatus::InReview;
+
             DB::table('payroll_engine_approvals')->insert([
                 'id' => (string) Str::uuid(),
                 'pay_run_id' => $runId,
@@ -289,6 +314,10 @@ final class PayrollEngineController extends Controller
                 reason: is_string($comment) ? $comment : null,
             );
         });
+
+        if ($errorResponse !== null) {
+            return $errorResponse;
+        }
 
         return response()->json(['data' => $this->loadRunPayload($runId)]);
     }
@@ -357,40 +386,64 @@ final class PayrollEngineController extends Controller
     public function finalizeRun(Request $request, string $runId): JsonResponse
     {
         $this->authorizeRole($request, self::HR_ROLES);
-        $run = DB::table('payroll_engine_runs')->where('id', $runId)->first();
-        if (! $run) {
-            return response()->json(['message' => 'Pay run not found.'], 404);
-        }
-
-        $current = PayRunStatus::from((string) $run->status);
-        if ($current->isLocked()) {
-            return response()->json(['message' => "Pay run {$runId} is already finalized."], 409);
-        }
-        if (! $current->canTransitionTo(PayRunStatus::Finalized)) {
-            return response()->json([
-                'message' => "Pay run must be approved before finalization (current: {$current->value}).",
-            ], 409);
-        }
-
         $actorId = (string) ($request->user()?->id ?? 'system');
-        $snapshots = DB::table('payroll_payslip_snapshots')
-            ->where('pay_run_id', $runId)
-            ->orderBy('employee_id')
-            ->get();
+        $allowUnverifiedException = (bool) $request->boolean('allow_unverified_rule_exception', false);
+        $exceptionReason = trim((string) $request->input('exception_reason', ''));
+        $errorResponse = null;
 
-        $hashPayload = [];
-        foreach ($snapshots as $s) {
-            $hashPayload[$s->employee_id] = [
-                'gross' => (int) $s->total_gross_minor,
-                'tax' => (int) $s->paye_tax_minor,
-                'deductions' => (int) $s->total_deductions_minor,
-                'net' => (int) $s->net_pay_minor,
-                'rule_hash' => (string) $s->tax_rule_hash,
-            ];
-        }
-        $lockHash = hash('sha256', json_encode($hashPayload, JSON_THROW_ON_ERROR));
+        DB::transaction(function () use ($runId, $actorId, $allowUnverifiedException, $exceptionReason, &$errorResponse): void {
+            $run = DB::table('payroll_engine_runs')->where('id', $runId)->lockForUpdate()->first();
+            if (! $run) {
+                $errorResponse = response()->json(['message' => 'Pay run not found.'], 404);
 
-        DB::transaction(function () use ($runId, $actorId, $lockHash, $current): void {
+                return;
+            }
+
+            $current = PayRunStatus::from((string) $run->status);
+            if ($current->isLocked()) {
+                $errorResponse = response()->json(['message' => "Pay run {$runId} is already finalized."], 409);
+
+                return;
+            }
+            if (! $current->canTransitionTo(PayRunStatus::Finalized)) {
+                $errorResponse = response()->json([
+                    'message' => "Pay run must be approved before finalization (current: {$current->value}).",
+                ], 409);
+
+                return;
+            }
+
+            // AUD-02: Enforce Legal + Finance verification on the run's DB tax rule set unless explicitly excepted
+            if (! empty($run->tax_rule_code)) {
+                $dbRule = $this->taxRules->findByCodeOrKey((string) $run->tax_rule_code);
+                if ($dbRule !== null && ! $dbRule->isFullyVerified()) {
+                    if (! $allowUnverifiedException || mb_strlen($exceptionReason) < 10) {
+                        $errorResponse = response()->json([
+                            'message' => "Statutory tax rule set '{$dbRule->code}' has not been verified by both Legal and Finance. Verify it or pass allow_unverified_rule_exception=true with an audit exception_reason (min 10 characters).",
+                        ], 422);
+
+                        return;
+                    }
+                }
+            }
+
+            $snapshots = DB::table('payroll_payslip_snapshots')
+                ->where('pay_run_id', $runId)
+                ->orderBy('employee_id')
+                ->get();
+
+            $hashPayload = [];
+            foreach ($snapshots as $s) {
+                $hashPayload[$s->employee_id] = [
+                    'gross' => (int) $s->total_gross_minor,
+                    'tax' => (int) $s->paye_tax_minor,
+                    'deductions' => (int) $s->total_deductions_minor,
+                    'net' => (int) $s->net_pay_minor,
+                    'rule_hash' => (string) $s->tax_rule_hash,
+                ];
+            }
+            $lockHash = hash('sha256', json_encode($hashPayload, JSON_THROW_ON_ERROR));
+
             DB::table('payroll_engine_runs')->where('id', $runId)->update([
                 'status' => PayRunStatus::Finalized->value,
                 'lock_hash' => $lockHash,
@@ -406,8 +459,13 @@ final class PayrollEngineController extends Controller
                 actorId: $actorId,
                 before: ['status' => $current->value],
                 after: ['status' => PayRunStatus::Finalized->value, 'lock_hash' => $lockHash],
+                reason: $allowUnverifiedException ? $exceptionReason : null,
             );
         });
+
+        if ($errorResponse !== null) {
+            return $errorResponse;
+        }
 
         return response()->json(['data' => $this->loadRunPayload($runId)]);
     }
@@ -545,6 +603,10 @@ final class PayrollEngineController extends Controller
     private function resolveRuleSet(mixed $key): TaxRuleSet
     {
         $ruleKey = is_string($key) && $key !== '' ? $key : (string) config('payroll_rules.default_rule_set', 'ng_pita_legacy');
+        $dbRule = $this->taxRules->findByCodeOrKey($ruleKey);
+        if ($dbRule !== null) {
+            return $dbRule->toDomainRuleSet();
+        }
         $raw = config("payroll_rules.rule_sets.{$ruleKey}");
         if (! is_array($raw)) {
             throw new InvalidArgumentException("Unknown tax rule set: {$ruleKey}");

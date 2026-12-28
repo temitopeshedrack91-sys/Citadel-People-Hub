@@ -165,9 +165,13 @@ export const OffboardingView: React.FC = () => {
 
   const loadOffboardingData = React.useCallback(async () => {
     try {
+      const fetchDirectoryOrAll = () =>
+        employeeRepository.getDirectory
+          ? employeeRepository.getDirectory().catch(() => employeeRepository.getAll())
+          : employeeRepository.getAll();
       const [exitList, empList] = await Promise.all([
         offboardingRepository.getAll(),
-        employeeRepository.getAll(),
+        isHrOrAdmin ? employeeRepository.getAll() : fetchDirectoryOrAll(),
       ]);
       setExitRequests(exitList);
       setEmployees(empList);
@@ -207,6 +211,7 @@ export const OffboardingView: React.FC = () => {
   const showToast = (msg: string) => {
     setActionError(null);
     setNotification(msg);
+    window.dispatchEvent(new CustomEvent('citadel:offboarding-updated'));
     setTimeout(() => setNotification(null), 4000);
   };
 

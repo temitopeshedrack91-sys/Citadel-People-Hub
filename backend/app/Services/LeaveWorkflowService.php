@@ -6,7 +6,9 @@ use App\Models\AttendanceRecord;
 use App\Models\Employee;
 use App\Models\Holiday;
 use App\Models\LeaveCategory;
+use App\Models\LeavePolicy;
 use App\Models\LeaveRequest;
+use App\Models\PayrollItem;
 use App\Models\SystemNotification;
 use App\Models\User;
 use App\Repositories\EmployeeRepository;
@@ -16,8 +18,11 @@ use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -34,6 +39,7 @@ class LeaveWorkflowService
         private readonly LeaveRepository $leaves,
         private readonly EmployeeRepository $employees,
         private readonly LeaveWebhookDispatcher $webhooks,
+        private readonly WorkingDayCalculator $workingDays = new WorkingDayCalculator(),
     ) {}
 
     /**
@@ -71,8 +77,6 @@ class LeaveWorkflowService
             ]);
         }
 
-        $this->assertEmployeeEligibleForLeave($employee, $data['leaveType']);
-
         $start = Carbon::createFromFormat('Y-m-d', $data['startDate'])->startOfDay();
         $end = Carbon::createFromFormat('Y-m-d', $data['endDate'])->startOfDay();
         if ($end->lt($start)) {
@@ -81,15 +85,56 @@ class LeaveWorkflowService
             ]);
         }
 
-        $inclusiveDays = (int) $start->diffInDays($end) + 1;
-        $requestedDays = isset($data['totalDays']) ? (int) $data['totalDays'] : $inclusiveDays;
-        if ($requestedDays < 1 || $requestedDays > $inclusiveDays) {
+        if ($this->leaves->hasOverlappingActiveLeave((int) $employee->id, $data['startDate'], $data['endDate'])) {
             throw ValidationException::withMessages([
-                'totalDays' => ["Total leave days ({$requestedDays}) must be between 1 and {$inclusiveDays} for the selected date range."],
+                'startDate' => ['The requested leave period overlaps with an existing leave request.'],
             ]);
         }
 
-        return DB::transaction(function () use ($request, $user, $employee, $data, $requestedDays) {
+        $category = $this->leaves->findCategoryByName($data['leaveType'], true);
+        if ($category === null) {
+            throw ValidationException::withMessages([
+                'leaveType' => ["Leave category '{$data['leaveType']}' is not configured or is currently inactive."],
+            ]);
+        }
+
+        $countryCode = $this->workingDays->resolveCountryCode($employee, $employee->entity);
+        $effectivePolicy = $this->leaves->resolveEffectivePolicy(
+            (int) $category->id,
+            $employee->entity_id,
+            $countryCode,
+            $data['startDate']
+        );
+
+        $this->assertEmployeeEligibleForLeave($employee, $data['leaveType'], $effectivePolicy, $data['attachment'] ?? null);
+
+        // LVE-01: Authoritative WorkingDayCalculator computes exact chargeable days (excluding entity weekends & holidays unless calendar-day statutory leave)
+        $countCalendarDays = (bool) ($effectivePolicy?->count_calendar_days ?? false);
+        $computedDays = $this->workingDays->countChargeableDays(
+            $data['startDate'],
+            $data['endDate'],
+            $employee->entity,
+            $countCalendarDays,
+            $countryCode
+        );
+        if ($computedDays < 1) {
+            throw ValidationException::withMessages([
+                'startDate' => ['The selected leave date range contains zero chargeable working days (weekends or public holidays only).'],
+            ]);
+        }
+
+        $inclusiveDays = (int) $start->diffInDays($end) + 1;
+        if (isset($data['totalDays']) && ((int) $data['totalDays'] < 1 || (int) $data['totalDays'] > $inclusiveDays)) {
+            throw ValidationException::withMessages([
+                'totalDays' => ["Total leave days ({$data['totalDays']}) must be between 1 and {$inclusiveDays} for the selected date range."],
+            ]);
+        }
+        $requestedDays = $computedDays;
+
+        // Store multipart attachment in private storage if uploaded (LVE-03)
+        $attachmentMeta = $this->storeAttachmentFile($data['attachment'] ?? null, (int) $employee->id);
+
+        return DB::transaction(function () use ($request, $user, $employee, $data, $requestedDays, $category, $effectivePolicy, $countCalendarDays, $countryCode, $attachmentMeta) {
             // Serialize concurrent leave submissions for the same employee to prevent double-booking and balance race conditions
             Employee::query()->lockForUpdate()->findOrFail($employee->id);
 
@@ -99,49 +144,47 @@ class LeaveWorkflowService
                 ]);
             }
 
-            $category = $this->leaves->findCategoryByName($data['leaveType'], true);
-            if ($category === null) {
-                throw ValidationException::withMessages([
-                    'leaveType' => ["Leave category '{$data['leaveType']}' is not configured or is currently inactive."],
-                ]);
-            } else {
-                $yearBuckets = $this->computeYearDayBuckets($data['startDate'], $data['endDate'], $requestedDays);
-                $lockedBalances = [];
-                foreach ($yearBuckets as $bucketYear => $bucketDays) {
-                    $balance = $this->leaves->findOrProvisionBalance((int) $employee->id, (int) $category->id, (int) $bucketYear);
-                    if ($balance === null) {
-                        throw ValidationException::withMessages([
-                            'leaveType' => ["No active leave policy or balance is configured for {$data['leaveType']} in {$bucketYear}."],
-                        ]);
-                    }
-                    if ((float) $balance->remaining_days < (float) $bucketDays) {
-                        throw ValidationException::withMessages([
-                            'totalDays' => ["Insufficient leave balance for {$data['leaveType']} in {$bucketYear}. Remaining: {$balance->remaining_days} day(s), requested: {$bucketDays} day(s)."],
-                        ]);
-                    }
-                    $lockedBalances[$bucketYear] = ['balance' => $balance, 'days' => $bucketDays];
+            $yearBuckets = $this->workingDays->yearDayBuckets(
+                $data['startDate'],
+                $data['endDate'],
+                $employee->entity,
+                $countCalendarDays,
+                $countryCode
+            );
+            $lockedBalances = [];
+            foreach ($yearBuckets as $bucketYear => $bucketDays) {
+                $balance = $this->leaves->findOrProvisionBalance((int) $employee->id, (int) $category->id, (int) $bucketYear, $employee);
+                if ($balance === null) {
+                    throw ValidationException::withMessages([
+                        'leaveType' => ["No active leave policy or balance is configured for {$data['leaveType']} in {$bucketYear}."],
+                    ]);
                 }
+                if ((float) $balance->remaining_days < (float) $bucketDays) {
+                    throw ValidationException::withMessages([
+                        'totalDays' => ["Insufficient leave balance for {$data['leaveType']} in {$bucketYear}. Remaining: {$balance->remaining_days} day(s), requested: {$bucketDays} day(s)."],
+                    ]);
+                }
+                $lockedBalances[$bucketYear] = ['balance' => $balance, 'days' => $bucketDays];
+            }
 
-                foreach ($lockedBalances as $entry) {
-                    $balance = $entry['balance'];
-                    $balance->pending_days = (float) $balance->pending_days + (float) $entry['days'];
-                    $balance->remaining_days = max(0, (float) $balance->total_days - (float) $balance->used_days - (float) $balance->pending_days);
-                    $balance->save();
-                }
+            foreach ($lockedBalances as $entry) {
+                $balance = $entry['balance'];
+                $balance->pending_days = (float) $balance->pending_days + (float) $entry['days'];
+                $balance->remaining_days = max(0, (float) $balance->total_days - (float) $balance->used_days - (float) $balance->pending_days);
+                $balance->save();
             }
 
             $directHrLeaveTypes = ['Exam Leave', 'Compassionate Leave'];
-            $requiresDirectHrApproval = in_array($data['leaveType'], $directHrLeaveTypes, true);
+            $requiresDirectHrApproval = ($effectivePolicy?->approval_route === 'DIRECT_HR')
+                || in_array($data['leaveType'], $directHrLeaveTypes, true);
 
-            $supervisor = $employee->manager_id !== null && is_numeric($employee->manager_id)
-                ? $this->employees->findById((int) $employee->manager_id)
-                : null;
+            $supervisor = $this->resolveEligibleStageOneSupervisor($employee, $data['managerId'] ?? null);
 
             $routeToManagerFirst = ! $requiresDirectHrApproval && $supervisor !== null;
             $initialStage = $routeToManagerFirst ? 'MANAGER' : 'HR';
             $initialStatus = $routeToManagerFirst ? 'Submitted' : 'Pending Review';
             $submissionComment = $requiresDirectHrApproval
-                ? "{$data['leaveType']} routes directly to HR for approval per CGCC Leave Policy (Sheet 7)."
+                ? "{$data['leaveType']} routes directly to HR for approval per configured entity leave policy."
                 : ($supervisor !== null
                     ? "Routed to direct supervisor {$supervisor->full_name} (Stage 1: Manager)."
                     : 'No direct supervisor assigned; routed directly to HR (Stage 2: HR).');
@@ -157,6 +200,10 @@ class LeaveWorkflowService
                 'end_date' => $data['endDate'],
                 'total_days' => $requestedDays,
                 'reason' => $data['reason'],
+                'attachment_path' => $attachmentMeta['path'] ?? null,
+                'attachment_name' => $attachmentMeta['name'] ?? null,
+                'attachment_mime' => $attachmentMeta['mime'] ?? null,
+                'attachment_size' => $attachmentMeta['size'] ?? null,
                 'relieving_staff_id' => $data['relievingStaffId'] ?? null,
                 'relieving_staff_name' => $data['relievingStaffName'] ?? null,
                 'handover_colleague' => $data['handoverColleague'] ?? null,
@@ -203,19 +250,35 @@ class LeaveWorkflowService
     /**
      * Advance two-stage leave approval (Manager -> HR -> Complete) or reject/cancel.
      */
-    public function transition(Request $request, LeaveRequest $leaveRequest, string $decision, ?string $comments = null): LeaveRequest
-    {
+    public function transition(
+        Request $request,
+        LeaveRequest $leaveRequest,
+        string $decision,
+        ?string $comments = null,
+        bool $overridePayrollLock = false
+    ): LeaveRequest {
         $user = $request->user();
 
-        return DB::transaction(function () use ($request, $user, $leaveRequest, $decision, $comments) {
+        return DB::transaction(function () use ($request, $user, $leaveRequest, $decision, $comments, $overridePayrollLock) {
             $record = LeaveRequest::query()->lockForUpdate()->findOrFail($leaveRequest->id);
             $employee = Employee::query()->with('supervisor')->findOrFail($record->employee_id);
 
-            abort_if(
-                ! in_array($record->status, ['Pending', 'Submitted', 'Pending Review'], true),
-                409,
-                'Only open leave requests can be updated.'
-            );
+            // LVE-02: Prevent duplicate refunds/re-cancellations and permit controlled cancellation of Approved leaves
+            abort_if($record->status === 'Cancelled', 409, 'This leave request has already been cancelled.');
+
+            if ($decision === 'Cancelled') {
+                abort_if(
+                    ! in_array($record->status, ['Pending', 'Submitted', 'Pending Review', 'Approved'], true),
+                    409,
+                    'Only pending or approved leave requests can be cancelled.'
+                );
+            } else {
+                abort_if(
+                    ! in_array($record->status, ['Pending', 'Submitted', 'Pending Review'], true),
+                    409,
+                    'Only open leave requests can be updated.'
+                );
+            }
 
             $actorEmployee = RoleAuthorization::resolveEmployee($user);
             $isRequester = $actorEmployee !== null && (int) $actorEmployee->id === (int) $employee->id;
@@ -240,7 +303,35 @@ class LeaveWorkflowService
                     'Only the requester or an HR administrator can cancel this leave request.'
                 );
 
-                return $this->applyCancellation($request, $record, $employee, $user, $comments);
+                if ($record->status === 'Approved') {
+                    // Self-service cancellation is restricted to future approved leaves before start_date
+                    if (! $isHrOrAdmin && $record->start_date->copy()->startOfDay()->lte(now()->startOfDay())) {
+                        abort(422, 'Employees can only cancel approved leave before its start date. Contact HR for retroactive leave adjustments.');
+                    }
+
+                    // Check finalized payroll period overlap
+                    $overlapsLockedPayroll = PayrollItem::query()
+                        ->where('employee_id', $record->employee_id)
+                        ->whereHas('payrollRun', function ($q) use ($record): void {
+                            $q->whereIn('status', ['processed', 'paid'])
+                                ->whereDate('period_start', '<=', $record->end_date->toDateString())
+                                ->whereDate('period_end', '>=', $record->start_date->toDateString());
+                        })
+                        ->exists();
+
+                    if ($overlapsLockedPayroll) {
+                        if (! $isHrOrAdmin) {
+                            abort(409, 'This approved leave overlaps a finalized payroll period and cannot be cancelled via self-service. Contact HR for an auditable payroll adjustment.');
+                        }
+                        if (! $overridePayrollLock || mb_strlen(trim((string) $comments)) < 5) {
+                            abort(409, 'This approved leave overlaps a finalized payroll period. Supply overridePayrollLock=true with an audit justification comment (min 5 characters) to record an authorized adjustment.');
+                        }
+                    }
+
+                    return $this->applyCancellation($request, $record, $employee, $user, $comments, $overlapsLockedPayroll);
+                }
+
+                return $this->applyCancellation($request, $record, $employee, $user, $comments, false);
             }
 
             if ($currentStage === 'MANAGER') {
@@ -346,8 +437,14 @@ class LeaveWorkflowService
         });
     }
 
-    private function applyCancellation(Request $request, LeaveRequest $record, Employee $employee, User $user, ?string $comments): LeaveRequest
-    {
+    private function applyCancellation(
+        Request $request,
+        LeaveRequest $record,
+        Employee $employee,
+        User $user,
+        ?string $comments,
+        bool $overlapsLockedPayroll = false
+    ): LeaveRequest {
         $previousStatus = $record->status;
         $history = $record->approval_history ?? [];
         $history[] = [
@@ -357,7 +454,9 @@ class LeaveWorkflowService
             'stage' => $record->approval_stage,
             'decision' => 'Cancelled',
             'status' => 'Cancelled',
-            'comments' => $comments,
+            'comments' => $overlapsLockedPayroll
+                ? trim('[Payroll Lock Override] '.($comments ?? ''))
+                : $comments,
             'timestamp' => now()->toISOString(),
         ];
 
@@ -373,7 +472,18 @@ class LeaveWorkflowService
         if ($previousStatus === 'Approved') {
             $this->clearLeaveAttendance($record);
         }
-        AuditLogger::record($request, 'Leave Management', 'Leave request Cancelled', $record->id, "{$record->leave_type} for {$record->employee_name}", $previousStatus, 'Cancelled');
+        AuditLogger::record(
+            $request,
+            'Leave Management',
+            $overlapsLockedPayroll
+                ? 'Cancelled approved leave overlapping finalized payroll (authorized override)'
+                : ($previousStatus === 'Approved' ? 'Cancelled approved leave request' : 'Leave request Cancelled'),
+            $record->id,
+            "{$record->leave_type} for {$record->employee_name}",
+            $previousStatus,
+            'Cancelled',
+            $overlapsLockedPayroll ? 'Warning' : 'Info'
+        );
         RealtimeEventService::publish('leave_requests', 'UPDATE', $record->id, [
             'employeeId' => $record->employee_id,
             'status' => 'Cancelled',
@@ -441,7 +551,34 @@ class LeaveWorkflowService
                     'leaveType' => ["Leave category '{$leaveType}' is not configured or is currently inactive."],
                 ]);
             } else {
-                $yearBuckets = $this->computeYearDayBuckets($startDate, $endDate, $requestedDays);
+                $countryCode = $this->workingDays->resolveCountryCode($employee, $employee->entity);
+            $effectivePolicy = $this->leaves->resolveEffectivePolicy(
+                (int) $category->id,
+                $employee->entity_id,
+                $countryCode,
+                $startDate
+            );
+            $countCalendarDays = (bool) ($effectivePolicy?->count_calendar_days ?? false);
+            $requestedDays = $this->workingDays->countChargeableDays(
+                $startDate,
+                $endDate,
+                $employee->entity,
+                $countryCode,
+                $countCalendarDays
+            );
+            if ($requestedDays < 1) {
+                throw ValidationException::withMessages([
+                    'startDate' => ['The updated leave dates contain zero chargeable working days (weekends/holidays only).'],
+                ]);
+            }
+
+            $yearBuckets = $this->workingDays->yearDayBuckets(
+                $startDate,
+                $endDate,
+                $employee->entity,
+                $countryCode,
+                $countCalendarDays
+            );
                 $lockedBalances = [];
                 foreach ($yearBuckets as $bucketYear => $bucketDays) {
                     $balance = $this->leaves->findOrProvisionBalance((int) $employee->id, (int) $category->id, (int) $bucketYear);
@@ -466,10 +603,9 @@ class LeaveWorkflowService
             }
 
             $directHrLeaveTypes = ['Exam Leave', 'Compassionate Leave'];
-            $requiresDirectHrApproval = in_array($leaveType, $directHrLeaveTypes, true);
-            $supervisor = $employee->manager_id !== null && is_numeric($employee->manager_id)
-                ? $this->employees->findById((int) $employee->manager_id)
-                : null;
+            $requiresDirectHrApproval = ($effectivePolicy?->approval_route === 'DIRECT_HR')
+                || in_array($leaveType, $directHrLeaveTypes, true);
+            $supervisor = $this->resolveEligibleStageOneSupervisor($employee, $data['managerId'] ?? null);
             $routeToManagerFirst = ! $requiresDirectHrApproval && $supervisor !== null;
             $nextStage = $routeToManagerFirst ? 'MANAGER' : 'HR';
             $nextStatus = $routeToManagerFirst ? 'Submitted' : 'Pending Review';
@@ -517,11 +653,30 @@ class LeaveWorkflowService
             return;
         }
 
-        $yearBuckets = $this->computeYearDayBuckets(
+        $employee = Employee::query()->with('entity')->find($record->employee_id);
+        $countryCode = $this->workingDays->resolveCountryCode($employee, $employee?->entity);
+        $effectivePolicy = $this->leaves->resolveEffectivePolicy(
+            (int) $category->id,
+            $employee?->entity_id,
+            $countryCode,
+            $record->start_date->format('Y-m-d')
+        );
+        $countCalendarDays = (bool) ($effectivePolicy?->count_calendar_days ?? false);
+
+        $yearBuckets = $this->workingDays->yearDayBuckets(
             $record->start_date->format('Y-m-d'),
             $record->end_date->format('Y-m-d'),
-            (int) $record->total_days
+            $employee?->entity,
+            $countCalendarDays,
+            $countryCode
         );
+        if (array_sum($yearBuckets) !== (int) $record->total_days) {
+            $yearBuckets = $this->computeYearDayBuckets(
+                $record->start_date->format('Y-m-d'),
+                $record->end_date->format('Y-m-d'),
+                (int) $record->total_days
+            );
+        }
 
         foreach ($yearBuckets as $bucketYear => $bucketDays) {
             $balance = $this->leaves->findLockedBalance((int) $record->employee_id, (int) $category->id, (int) $bucketYear);
@@ -609,35 +764,36 @@ class LeaveWorkflowService
 
     private function syncApprovedLeaveAttendance(LeaveRequest $record, Employee $employee): void
     {
-        $cursor = $record->start_date->copy()->startOfDay();
-        $end = $record->end_date->copy()->startOfDay();
-        $entityName = $record->entity_name ?: ($employee->entity()->value('name') ?? '');
+        $employee->loadMissing('entity');
+        $entityName = $record->entity_name ?: ($employee->entity?->name ?? '');
         $deptName = $record->department_name ?: ($employee->department()->value('name') ?? '');
-        $holidayDates = Holiday::approvedHolidayDateSet($cursor->format('Y-m-d'), $end->format('Y-m-d'));
+        $countryCode = $this->workingDays->resolveCountryCode($employee, $employee->entity);
+        $dates = $this->workingDays->workingDates(
+            $record->start_date->format('Y-m-d'),
+            $record->end_date->format('Y-m-d'),
+            $employee->entity,
+            $countryCode
+        );
 
-        while ($cursor->lte($end)) {
-            $dateStr = $cursor->format('Y-m-d');
-            if (! $cursor->isWeekend() && ! isset($holidayDates[$dateStr])) {
-                $existing = AttendanceRecord::query()
-                    ->where('employee_id', $employee->id)
-                    ->whereDate('date', $dateStr)
-                    ->first();
+        foreach ($dates as $dateStr) {
+            $existing = AttendanceRecord::query()
+                ->where('employee_id', $employee->id)
+                ->whereDate('date', $dateStr)
+                ->first();
 
-                if ($existing === null) {
-                    AttendanceRecord::create([
-                        'employee_id' => $employee->id,
-                        'employee_staff_id' => $employee->staff_id,
-                        'employee_name' => $employee->full_name,
-                        'entity_name' => $entityName,
-                        'department_name' => $deptName,
-                        'date' => $dateStr,
-                        'status' => 'On Leave',
-                        'verification_source' => 'Leave_Approval',
-                        'notes' => "Approved {$record->leave_type} (Leave #{$record->id})",
-                    ]);
-                }
+            if ($existing === null) {
+                AttendanceRecord::create([
+                    'employee_id' => $employee->id,
+                    'employee_staff_id' => $employee->staff_id,
+                    'employee_name' => $employee->full_name,
+                    'entity_name' => $entityName,
+                    'department_name' => $deptName,
+                    'date' => $dateStr,
+                    'status' => 'On Leave',
+                    'verification_source' => 'Leave_Approval',
+                    'notes' => "Approved {$record->leave_type} (Leave #{$record->id})",
+                ]);
             }
-            $cursor->addDay();
         }
     }
 
@@ -725,12 +881,17 @@ class LeaveWorkflowService
     }
 
     /**
-     * Guard statutory and employment-status eligibility for leave requests.
+     * Guard statutory, employment-status, minimum-service, and required-attachment eligibility (LVE-03).
      *
      * @throws ValidationException
      */
-    private function assertEmployeeEligibleForLeave(Employee $employee, string $leaveType): void
-    {
+    private function assertEmployeeEligibleForLeave(
+        Employee $employee,
+        string $leaveType,
+        ?LeavePolicy $policy = null,
+        ?UploadedFile $uploadedAttachment = null,
+        ?string $existingAttachmentPath = null
+    ): void {
         $ineligibleStatuses = ['Inactive', 'Resigned', 'Terminated', 'Offboarded', 'Suspended', 'Retired'];
         if (in_array((string) $employee->status, $ineligibleStatuses, true)) {
             throw ValidationException::withMessages([
@@ -739,9 +900,29 @@ class LeaveWorkflowService
         }
 
         $normalizedType = strtolower(trim($leaveType));
-        if ((string) $employee->status === 'Probation' && $normalizedType === 'annual leave') {
+        $requiresConfirmed = (bool) ($policy?->requires_confirmed ?? false)
+            || ($policy === null && $normalizedType === 'annual leave');
+        if ($requiresConfirmed && ((string) $employee->status === 'Probation' || ((string) $employee->contract_status === 'Probation' && $employee->confirmation_date === null))) {
             throw ValidationException::withMessages([
-                'leaveType' => ['Employees on Probation are not eligible for Annual Leave until confirmation.'],
+                'leaveType' => ["Employees on Probation are not eligible for {$leaveType} until confirmation."],
+            ]);
+        }
+
+        $minMonths = (int) ($policy?->min_service_months ?? 0);
+        if ($minMonths > 0) {
+            $serviceMonths = $employee->employment_date !== null
+                ? (int) $employee->employment_date->diffInMonths(now())
+                : ((int) ($employee->years_of_service ?? 0) * 12);
+            if ($serviceMonths < $minMonths) {
+                throw ValidationException::withMessages([
+                    'leaveType' => ["{$leaveType} requires at least {$minMonths} month(s) of service (current: {$serviceMonths} month(s))."],
+                ]);
+            }
+        }
+
+        if ((bool) ($policy?->requires_attachment ?? false) && $uploadedAttachment === null && empty($existingAttachmentPath)) {
+            throw ValidationException::withMessages([
+                'attachment' => ["{$leaveType} requires a supporting document attachment to be uploaded."],
             ]);
         }
 
@@ -761,8 +942,91 @@ class LeaveWorkflowService
     }
 
     /**
+     * Persist an uploaded leave supporting document in private local storage.
+     *
+     * @return array{path: ?string, name: ?string, mime: ?string, size: ?int}
+     */
+    private function storeAttachmentFile(?UploadedFile $file, int $employeeId): array
+    {
+        if ($file === null) {
+            return ['path' => null, 'name' => null, 'mime' => null, 'size' => null];
+        }
+
+        $ext = strtolower($file->getClientOriginalExtension() ?: $file->extension() ?: 'bin');
+        $safeFilename = sprintf('leave-emp-%d-%s.%s', $employeeId, Str::random(16), $ext);
+        $storedPath = Storage::disk('local')->putFileAs('leave-attachments', $file, $safeFilename);
+
+        return [
+            'path' => $storedPath ?: null,
+            'name' => $file->getClientOriginalName(),
+            'mime' => $file->getClientMimeType(),
+            'size' => $file->getSize(),
+        ];
+    }
+
+    /**
+     * AUD-01: Resolve the authoritative Stage 1 reviewing manager for an employee.
+     *
+     * - If the employee already has a `manager_id`, always route to that supervisor (no manager-shopping).
+     * - If the employee has no `manager_id` yet and explicitly selects `managerId`, enforce that the
+     *   candidate is an active eligible supervisor in the same entity (or global HR/Admin), not self
+     *   and not a subordinate — blocking cross-entity or peer-buddy approval bypasses.
+     */
+    private function resolveEligibleStageOneSupervisor(Employee $employee, mixed $requestedManagerId): ?Employee
+    {
+        if ($employee->manager_id !== null && is_numeric($employee->manager_id)) {
+            return $this->employees->findById((int) $employee->manager_id);
+        }
+
+        if (empty($requestedManagerId) || ! is_numeric($requestedManagerId)) {
+            return null;
+        }
+
+        $candidateMgrId = (int) $requestedManagerId;
+        $subordinates = app(\App\Services\EmployeeHierarchyService::class)->getSubtreeEmployeeIds((int) $employee->id);
+        if ($candidateMgrId === (int) $employee->id || in_array($candidateMgrId, $subordinates, true)) {
+            throw ValidationException::withMessages([
+                'managerId' => ['Selected reviewing manager cannot be yourself or a subordinate in your reporting line.'],
+            ]);
+        }
+
+        $candidate = $this->employees->findById($candidateMgrId);
+        if ($candidate === null || ! in_array((string) $candidate->status, EmployeeUserSyncService::ACTIVE_EMPLOYMENT_STATUSES, true)) {
+            throw ValidationException::withMessages([
+                'managerId' => ['Selected reviewing manager must be an active staff member.'],
+            ]);
+        }
+
+        $linkedUser = User::query()
+            ->where(function ($q) use ($candidate): void {
+                if (! empty($candidate->staff_id)) {
+                    $q->orWhere('staff_id', $candidate->staff_id);
+                }
+                if (! empty($candidate->email)) {
+                    $q->orWhereRaw('LOWER(email) = ?', [strtolower(trim((string) $candidate->email))]);
+                }
+            })
+            ->first();
+
+        $isGlobalHr = $linkedUser !== null && RoleAuthorization::isGlobalHrOrAdmin($linkedUser);
+        if (! \App\Models\Entity::sameEntity($employee->entity_id, $candidate->entity_id) && ! $isGlobalHr) {
+            throw ValidationException::withMessages([
+                'managerId' => ['Selected reviewing manager must belong to your entity or global HR leadership.'],
+            ]);
+        }
+
+        if (! $this->isEligibleSupervisor($candidate, $employee)) {
+            throw ValidationException::withMessages([
+                'managerId' => ['Selected reviewing manager must hold a managerial, department-head, or supervisory role.'],
+            ]);
+        }
+
+        return $candidate;
+    }
+
+    /**
      * Verify that an explicitly chosen Stage 1 reviewing manager holds supervisory/management authority
-     * (assigned supervisor, linked Manager/Head/HR/Admin account, supervises staff, or leadership title).
+     * (assigned supervisor, linked Manager/Head/HR/Admin account, supervises staff, or Department Head).
      */
     private function isEligibleSupervisor(Employee $candidate, Employee $requester): bool
     {
@@ -770,14 +1034,26 @@ class LeaveWorkflowService
             return true;
         }
 
-        if (! empty($candidate->staff_id)) {
-            $linkedUser = User::query()->where('staff_id', $candidate->staff_id)->first();
-            if ($linkedUser !== null) {
-                $canonical = RoleAuthorization::canonical($linkedUser->role);
-                if (in_array($canonical, ['ADMIN', 'HR_STAFF', 'MANAGER'], true)) {
-                    return true;
+        $linkedUser = User::query()
+            ->where(function ($q) use ($candidate): void {
+                if (! empty($candidate->staff_id)) {
+                    $q->orWhere('staff_id', $candidate->staff_id);
                 }
+                if (! empty($candidate->email)) {
+                    $q->orWhereRaw('LOWER(email) = ?', [strtolower(trim((string) $candidate->email))]);
+                }
+            })
+            ->first();
+
+        if ($linkedUser !== null) {
+            $canonical = RoleAuthorization::canonical($linkedUser->role);
+            if (in_array($canonical, ['ADMIN', 'HR_STAFF', 'MANAGER'], true)) {
+                return true;
             }
+        }
+
+        if (\App\Models\Department::query()->where('head_of_department_id', $candidate->id)->exists()) {
+            return true;
         }
 
         return Employee::query()->where('manager_id', (string) $candidate->id)->exists();

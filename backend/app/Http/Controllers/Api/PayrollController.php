@@ -10,6 +10,7 @@ use App\Models\EmployeeLoan;
 use App\Models\EmployeeProvidentFund;
 use App\Models\EmployeeProrationRecord;
 use App\Models\EmployeeSalaryTemplate;
+use App\Models\Entity;
 use App\Models\AttendancePenaltyRule;
 use App\Models\PayrollItem;
 use App\Models\PayrollRun;
@@ -18,8 +19,9 @@ use App\Models\PayrollExcelTemplate;
 use App\Models\PayrollImportBatch;
 use App\Models\PayrollImportRow;
 use App\Models\SalaryTemplate;
-use App\Services\PayrollService;
 use App\Services\EmployeeProvisioningService;
+use App\Services\PayrollService;
+use App\Services\PayrollTaxRuleService;
 use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
@@ -33,6 +35,7 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Reader\Exception as SpreadsheetReaderException;
 use InvalidArgumentException;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
  * Manages payroll operations: salary structures, assignments, runs, payslips, loans, and deductions.
@@ -47,12 +50,14 @@ class PayrollController extends Controller
     private const PAYROLL_IMPORT_FIELDS = [
         'staff_id', 'employee_id', 'email', 'full_name', 'basic_salary', 'house_rent',
         'medical_allowance', 'conveyance_allowance', 'other_allowance', 'leave_allowance',
-        'bonus', 'overtime', 'tax_deduction', 'provident_fund_deduction', 'loan_deduction',
+        'bonus', 'overtime', 'tax_deduction', 'provident_fund_deduction', 'nhf_deduction',
+        'employer_pf_contribution', 'nsitf_contribution', 'loan_deduction',
         'other_deduction', 'attendance_penalty',
     ];
 
     public function __construct(
-        private readonly PayrollService $payrollService
+        private readonly PayrollService $payrollService,
+        private readonly PayrollTaxRuleService $taxRuleService = new PayrollTaxRuleService(),
     ) {}
 
     /**
@@ -335,8 +340,8 @@ class PayrollController extends Controller
         if (!empty($input['title']) && empty($input['period_label'])) {
             $input['period_label'] = $input['title'];
         }
-        if (isset($input['entity_id'])) {
-            $input['entity_id'] = \App\Models\Entity::normalizeEntityId($input['entity_id']) ?? $input['entity_id'];
+        if (isset($input['entity_id']) && $input['entity_id'] !== null && $input['entity_id'] !== '') {
+            $input['entity_id'] = \App\Models\Entity::resolveStoredEntityId((string) $input['entity_id']) ?? $input['entity_id'];
         }
         if (isset($input['department_id'])) {
             $input['department_id'] = \App\Models\Department::normalizeDepartmentId($input['department_id']) ?? $input['department_id'];
@@ -353,6 +358,10 @@ class PayrollController extends Controller
             'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
             'entity_id' => ['nullable', 'string'],
             'department_id' => ['nullable', 'integer'],
+            'tax_rule_set' => ['nullable', 'string', 'max:64'],
+            'currency' => ['nullable', 'string', 'size:3'],
+            'fx_rates' => ['nullable', 'array'],
+            'fx_rates.*' => ['numeric', 'gt:0'],
         ]);
 
         try {
@@ -472,26 +481,287 @@ class PayrollController extends Controller
     }
 
     /**
-     * Finalize and approve a draft payroll run, committing loan repayments and PF balances.
+     * PAY-05: Submit a draft payroll run for independent Finance/HR review.
      *
-     * POST /api/v1/payroll/runs/{run}/finalize
+     * POST /api/v1/payroll/runs/{run}/submit
      */
-    public function finalizeRun(Request $request, PayrollRun $run): JsonResponse
+    public function submitRun(Request $request, PayrollRun $run): JsonResponse
     {
         $this->authorizeRole($request, self::HR_ROLES);
 
         try {
-            $finalized = $this->payrollService->finalizePayrollRun($run, (int) $request->user()->id);
-            AuditLogger::record($request, 'Payroll', 'Finalized payroll run', $finalized->id, "Period {$finalized->period_label}", 'draft', 'processed');
-            RealtimeEventService::publish('payroll_runs', 'UPDATE', $finalized->id, ['status' => 'processed'], (int) $request->user()->id);
+            $submitted = $this->payrollService->submitPayrollRun($run, (int) $request->user()->id);
+            AuditLogger::record($request, 'Payroll', 'Submitted payroll run for approval', $submitted->id, "Period {$submitted->period_label}", 'draft', 'pending_approval');
+            RealtimeEventService::publish('payroll_runs', 'UPDATE', $submitted->id, ['status' => 'pending_approval'], (int) $request->user()->id);
 
-            return response()->json(['data' => $finalized, 'message' => 'Payroll run finalized successfully.']);
+            return response()->json(['data' => $submitted, 'message' => 'Payroll run submitted for independent approval.']);
         } catch (RuntimeException $e) {
             return response()->json([
                 'message' => $e->getMessage(),
                 'error' => 'Validation Error',
                 'errors' => ['payroll' => [$e->getMessage()]],
             ], 422);
+        }
+    }
+
+    /**
+     * PAY-05: Approve a submitted payroll run (maker-checker enforced: distinct approver required).
+     *
+     * POST /api/v1/payroll/runs/{run}/approve
+     */
+    public function approveRun(Request $request, PayrollRun $run): JsonResponse
+    {
+        $this->authorizePayrollApprover($request);
+
+        try {
+            $approved = $this->payrollService->approvePayrollRun($run, (int) $request->user()->id);
+            AuditLogger::record($request, 'Payroll', 'Approved payroll run', $approved->id, "Period {$approved->period_label}", 'pending_approval', 'approved');
+            RealtimeEventService::publish('payroll_runs', 'UPDATE', $approved->id, ['status' => 'approved'], (int) $request->user()->id);
+
+            return response()->json(['data' => $approved, 'message' => 'Payroll run approved and ready for finalization.']);
+        } catch (HttpExceptionInterface $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+                'errors' => ['payroll' => [$e->getMessage()]],
+            ], 422);
+        }
+    }
+
+    /**
+     * PAY-05: Reject a submitted payroll run back to draft with an audit reason.
+     *
+     * POST /api/v1/payroll/runs/{run}/reject
+     */
+    public function rejectRun(Request $request, PayrollRun $run): JsonResponse
+    {
+        $this->authorizePayrollApprover($request);
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:1000'],
+        ]);
+
+        try {
+            $rejected = $this->payrollService->rejectPayrollRun($run, (int) $request->user()->id, $validated['reason']);
+            AuditLogger::record($request, 'Payroll', 'Returned payroll run to draft', $rejected->id, "Period {$rejected->period_label}", 'pending_approval', 'draft', 'Warning');
+            RealtimeEventService::publish('payroll_runs', 'UPDATE', $rejected->id, ['status' => 'draft'], (int) $request->user()->id);
+
+            return response()->json(['data' => $rejected, 'message' => 'Payroll run returned to draft.']);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+                'errors' => ['payroll' => [$e->getMessage()]],
+            ], 422);
+        }
+    }
+
+    /**
+     * PAY-05: Create an auditable adjustment payroll run referencing a finalized immutable parent run.
+     *
+     * POST /api/v1/payroll/runs/{run}/adjustments
+     */
+    public function createAdjustmentRun(Request $request, PayrollRun $run): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:5', 'max:1000'],
+            'pay_date' => ['nullable', 'date_format:Y-m-d'],
+            'adjustments' => ['required', 'array', 'min:1'],
+            'adjustments.*.employee_id' => ['required', 'integer', 'exists:employees,id'],
+            'adjustments.*.basic_salary' => ['nullable', 'numeric'],
+            'adjustments.*.allowance_total' => ['nullable', 'numeric'],
+            'adjustments.*.bonus_total' => ['nullable', 'numeric'],
+            'adjustments.*.overtime_amount' => ['nullable', 'numeric'],
+            'adjustments.*.tax_deduction' => ['nullable', 'numeric', 'min:0'],
+            'adjustments.*.provident_fund_deduction' => ['nullable', 'numeric', 'min:0'],
+            'adjustments.*.other_deduction' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        try {
+            $adjRun = $this->payrollService->createAdjustmentRun(
+                $run,
+                $validated['adjustments'],
+                $validated['reason'],
+                (int) $request->user()->id,
+                $validated['pay_date'] ?? null
+            );
+            AuditLogger::record($request, 'Payroll', 'Created payroll adjustment run', $adjRun->id, "Parent Run #{$run->id}", null, 'draft');
+            RealtimeEventService::publish('payroll_runs', 'INSERT', $adjRun->id, ['status' => 'draft', 'runType' => 'adjustment'], (int) $request->user()->id);
+
+            return response()->json(['data' => $adjRun], 201);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+                'errors' => ['payroll' => [$e->getMessage()]],
+            ], 422);
+        }
+    }
+
+    /**
+     * Finalize and lock an independently approved payroll run, committing loan repayments and PF balances.
+     *
+     * POST /api/v1/payroll/runs/{run}/finalize
+     */
+    public function finalizeRun(Request $request, PayrollRun $run): JsonResponse
+    {
+        $this->authorizePayrollApprover($request);
+
+        $validated = $request->validate([
+            'allow_unverified_rule_exception' => ['sometimes', 'boolean'],
+            'exception_reason' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        try {
+            $allowException = (bool) ($validated['allow_unverified_rule_exception'] ?? false);
+            $exceptionReason = $validated['exception_reason'] ?? null;
+
+            $finalized = $this->payrollService->finalizePayrollRun(
+                $run,
+                (int) $request->user()->id,
+                $allowException,
+                $exceptionReason
+            );
+            AuditLogger::record(
+                $request,
+                'Payroll',
+                $allowException ? 'Finalized payroll run (with audited unverified tax-rule exception)' : 'Finalized payroll run',
+                $finalized->id,
+                "Period {$finalized->period_label}",
+                'approved',
+                'processed',
+                $allowException ? 'Warning' : 'Info'
+            );
+            RealtimeEventService::publish('payroll_runs', 'UPDATE', $finalized->id, ['status' => 'processed'], (int) $request->user()->id);
+
+            return response()->json(['data' => $finalized, 'message' => 'Payroll run finalized successfully.']);
+        } catch (HttpExceptionInterface $e) {
+            throw $e;
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+                'errors' => ['payroll' => [$e->getMessage()]],
+            ], 422);
+        }
+    }
+
+    /**
+     * PAY-01 / PAY-02: List DB-backed statutory tax & contribution rule sets.
+     *
+     * GET /api/v1/payroll/tax-rules
+     */
+    public function taxRules(Request $request): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $rules = $this->taxRuleService->listAll()->map(fn ($rule) => [
+            'id' => $rule->id,
+            'code' => $rule->code,
+            'jurisdiction' => $rule->jurisdiction,
+            'currency' => $rule->currency,
+            'effective_from' => $rule->effective_from?->format('Y-m-d'),
+            'effective_to' => $rule->effective_to?->format('Y-m-d'),
+            'rounding_mode' => $rule->rounding_mode,
+            'rules_payload' => $rule->rules_payload,
+            'rule_hash' => $rule->rule_hash,
+            'verified_by_legal' => (bool) $rule->verified_by_legal,
+            'verified_by_finance' => (bool) $rule->verified_by_finance,
+            'is_fully_verified' => $rule->isFullyVerified(),
+            'verified_at' => $rule->verified_at?->toISOString(),
+            'version' => (int) $rule->version,
+            'notes' => $rule->notes,
+        ]);
+
+        return response()->json(['data' => $rules]);
+    }
+
+    /**
+     * PAY-01 / PAY-02: Create or update a jurisdiction statutory rule set in DB (replaces browser localStorage).
+     *
+     * PUT /api/v1/payroll/tax-rules/{code}
+     */
+    public function upsertTaxRule(Request $request, string $code): JsonResponse
+    {
+        $this->authorizeRole($request, self::HR_ROLES);
+
+        $validated = $request->validate([
+            'jurisdiction' => ['sometimes', 'string', 'size:2'],
+            'currency' => ['sometimes', 'string', 'size:3'],
+            'effective_from' => ['sometimes', 'date_format:Y-m-d'],
+            'effective_to' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'rounding_mode' => ['sometimes', Rule::in(['half_up', 'half_even'])],
+            'minimum_tax_rate' => ['sometimes', 'numeric', 'min:0', 'max:1'],
+            'relief_strategy' => ['sometimes', Rule::in(['none', 'ng_cra', 'ng_rent_relief'])],
+            'relief_params' => ['sometimes', 'array'],
+            'brackets' => ['sometimes', 'array', 'min:1'],
+            'brackets.*.band_width_annual' => ['nullable', 'numeric', 'gt:0'],
+            'brackets.*.rate' => ['required_with:brackets', 'numeric', 'min:0', 'max:1'],
+            'brackets.*.label' => ['nullable', 'string', 'max:150'],
+            'statutory_rules' => ['sometimes', 'array'],
+            'statutory_rules.*.code' => ['required_with:statutory_rules', 'string', 'max:40'],
+            'statutory_rules.*.name' => ['required_with:statutory_rules', 'string', 'max:150'],
+            'statutory_rules.*.rate' => ['required_with:statutory_rules', 'numeric', 'min:0', 'max:1'],
+            'statutory_rules.*.base' => ['required_with:statutory_rules', Rule::in(['bht', 'basic', 'gross'])],
+            'statutory_rules.*.side' => ['required_with:statutory_rules', Rule::in(['employee', 'employer'])],
+            'statutory_rules.*.tax_deductible' => ['sometimes', 'boolean'],
+            'statutory_rules.*.opt_in_flag' => ['nullable', 'string', 'max:40'],
+            'notes' => ['sometimes', 'nullable', 'string', 'max:2000'],
+        ]);
+
+        try {
+            $saved = $this->taxRuleService->upsertRuleSet($code, $validated);
+            AuditLogger::record($request, 'Payroll', 'Updated statutory tax rule set', $saved->code, "{$saved->jurisdiction} v{$saved->version}", null, $saved->rule_hash);
+
+            return response()->json(['data' => $saved]);
+        } catch (InvalidArgumentException|\App\Domain\Payroll\Exceptions\PayrollValidationException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+            ], 422);
+        }
+    }
+
+    /**
+     * PAY-02: Record Legal & Finance verification sign-off on a statutory tax rule set.
+     *
+     * POST /api/v1/payroll/tax-rules/{code}/verify
+     */
+    public function verifyTaxRule(Request $request, string $code): JsonResponse
+    {
+        $this->authorizePayrollApprover($request);
+
+        $validated = $request->validate([
+            'verified_by_legal' => ['required', 'boolean'],
+            'verified_by_finance' => ['required', 'boolean'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        try {
+            $verified = $this->taxRuleService->verifyRuleSet(
+                $code,
+                (bool) $validated['verified_by_legal'],
+                (bool) $validated['verified_by_finance'],
+                (int) $request->user()->id,
+                $validated['notes'] ?? null
+            );
+            AuditLogger::record(
+                $request,
+                'Payroll',
+                'Updated tax rule verification status',
+                $verified->code,
+                "Legal={$verified->verified_by_legal}, Finance={$verified->verified_by_finance}",
+                null,
+                $verified->isFullyVerified() ? 'VERIFIED' : 'UNVERIFIED'
+            );
+
+            return response()->json(['data' => $verified]);
+        } catch (InvalidArgumentException $e) {
+            return response()->json(['message' => $e->getMessage()], 404);
         }
     }
 
@@ -926,12 +1196,13 @@ class PayrollController extends Controller
         $this->authorizeRole($request, self::HR_ROLES);
         $filters = $request->validate([
             'active_only' => ['sometimes', 'boolean'],
-            'entity_id' => ['sometimes', 'nullable', 'string', 'exists:entities,id'],
+            'entity_id' => ['sometimes', 'nullable', 'string'],
         ]);
+        $entityMatches = ! empty($filters['entity_id']) ? \App\Models\Entity::matchingEntityIds((string) $filters['entity_id']) : [];
         $templates = PayrollExcelTemplate::query()
             ->with(['creator:id,name,email', 'entity:id,name,short_code'])
             ->when(($filters['active_only'] ?? false), fn ($query) => $query->where('is_active', true))
-            ->when(! empty($filters['entity_id']), fn ($query) => $query->where('entity_id', $filters['entity_id']))
+            ->when($entityMatches !== [], fn ($query) => $query->whereIn('entity_id', $entityMatches))
             ->latest()
             ->get()
             ->map(fn (PayrollExcelTemplate $template) => $this->presentExcelTemplate($template));
@@ -942,6 +1213,9 @@ class PayrollController extends Controller
     public function storeExcelTemplate(Request $request): JsonResponse
     {
         $this->authorizeRole($request, self::HR_ROLES);
+        if ($request->filled('entity_id')) {
+            $request->merge(['entity_id' => \App\Models\Entity::resolveStoredEntityId((string) $request->input('entity_id'))]);
+        }
         $data = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'description' => ['nullable', 'string', 'max:1000'],
@@ -1272,11 +1546,15 @@ class PayrollController extends Controller
             'pay_date' => ['nullable', 'date_format:Y-m-d'],
             'pay_frequency' => ['sometimes', Rule::in(['monthly', 'weekly'])],
             'period_label' => ['nullable', 'string', 'max:100'],
+            'entity_id' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'currency' => ['sometimes', 'nullable', 'string', 'size:3'],
         ]);
         $processed = DB::transaction(function () use ($request, $batch, $data): PayrollImportBatch {
             $lockedBatch = PayrollImportBatch::query()->lockForUpdate()->findOrFail($batch);
             abort_unless(in_array($lockedBatch->status, ['preview', 'validated'], true), 409, 'This import batch has already been processed.');
 
+            $resolvedEntityId = ! empty($data['entity_id']) ? Entity::resolveStoredEntityId((string) $data['entity_id']) : null;
+            $runCurrency = strtoupper((string) ($data['currency'] ?? 'NGN'));
             $run = null;
             if (! empty($data['payroll_run_id'])) {
                 $run = PayrollRun::query()->lockForUpdate()->findOrFail($data['payroll_run_id']);
@@ -1284,15 +1562,23 @@ class PayrollController extends Controller
                 $start = $data['period_start'];
                 $end = $data['period_end'];
                 $frequency = $data['pay_frequency'] ?? ($lockedBatch->import_options['pay_frequency'] ?? 'monthly');
-                $run = PayrollRun::query()
+                $existingQuery = PayrollRun::query()
                     ->where('pay_frequency', $frequency)
+                    ->where('run_type', 'regular')
                     ->whereDate('period_start', $start)
-                    ->whereDate('period_end', $end)
-                    ->lockForUpdate()
-                    ->first();
+                    ->whereDate('period_end', $end);
+                if ($resolvedEntityId !== null) {
+                    $existingQuery->whereIn('entity_id', Entity::matchingEntityIds($resolvedEntityId));
+                } else {
+                    $existingQuery->whereNull('entity_id');
+                }
+                $run = $existingQuery->lockForUpdate()->first();
                 if ($run === null) {
                     $run = PayrollRun::query()->create([
                         'pay_frequency' => $frequency,
+                        'entity_id' => $resolvedEntityId,
+                        'currency' => $runCurrency,
+                        'run_type' => 'regular',
                         'payroll_year' => (int) date('Y', strtotime($start)),
                         'payroll_month' => (int) date('n', strtotime($start)),
                         'period_label' => $data['period_label'] ?? null,
@@ -1300,7 +1586,10 @@ class PayrollController extends Controller
                         'period_end' => $end,
                         'pay_date' => $data['pay_date'] ?? null,
                         'status' => 'draft',
+                        'created_by' => (int) $request->user()->id,
                     ]);
+                } elseif ($run->created_by === null) {
+                    $run->update(['created_by' => (int) $request->user()->id]);
                 }
             }
             abort_if($run === null, 422, 'Select an existing draft payroll run or provide a period to create one.');
@@ -1318,22 +1607,27 @@ class PayrollController extends Controller
                     "Employee {$row->employee_id} already has a payslip in this payroll run."
                 );
                 $mapped = is_array($row->mapped_data) ? $row->mapped_data : [];
-                $basic = (float) ($mapped['basic_salary'] ?? 0);
-                $allowances = array_sum(array_map(
+                $basic = round((float) ($mapped['basic_salary'] ?? 0), 2);
+                $allowances = round(array_sum(array_map(
                     fn (string $field): float => (float) ($mapped[$field] ?? 0),
                     ['house_rent', 'medical_allowance', 'conveyance_allowance', 'other_allowance', 'leave_allowance']
-                ));
-                $overtimeAmount = (float) ($mapped['overtime'] ?? 0);
-                $bonus = (float) ($mapped['bonus'] ?? 0);
-                $loan = (float) ($mapped['loan_deduction'] ?? 0);
-                $tax = (float) ($mapped['tax_deduction'] ?? 0);
-                $pf = (float) ($mapped['provident_fund_deduction'] ?? 0);
-                $other = (float) ($mapped['other_deduction'] ?? 0) + (float) ($mapped['attendance_penalty'] ?? 0);
-                $totalDeduction = $loan + $tax + $pf + $other;
+                )), 2);
+                $overtimeAmount = round((float) ($mapped['overtime'] ?? 0), 2);
+                $bonus = round((float) ($mapped['bonus'] ?? 0), 2);
+                $loan = round((float) ($mapped['loan_deduction'] ?? 0), 2);
+                $tax = round((float) ($mapped['tax_deduction'] ?? 0), 2);
+                $pf = round((float) ($mapped['provident_fund_deduction'] ?? 0), 2);
+                $nhf = round((float) ($mapped['nhf_deduction'] ?? 0), 2);
+                $employerPf = round((float) ($mapped['employer_pf_contribution'] ?? 0), 2);
+                $nsitf = round((float) ($mapped['nsitf_contribution'] ?? 0), 2);
+                $other = round((float) ($mapped['other_deduction'] ?? 0) + (float) ($mapped['attendance_penalty'] ?? 0), 2);
+                $totalDeduction = round($loan + $tax + $pf + $nhf + $other, 2);
+                $gross = round($basic + $allowances + $bonus + $overtimeAmount, 2);
                 PayrollItem::query()->create([
                     'payroll_run_id' => $run->id,
                     'employee_id' => $row->employee_id,
                     'pay_frequency' => $run->pay_frequency,
+                    'currency' => $run->currency ?: $runCurrency,
                     'basic_salary' => $basic,
                     'allowance_total' => $allowances,
                     'bonus_total' => $bonus,
@@ -1341,9 +1635,12 @@ class PayrollController extends Controller
                     'loan_deduction' => $loan,
                     'other_deduction' => $other,
                     'provident_fund_deduction' => $pf,
+                    'employer_pf_contribution' => $employerPf,
                     'tax_deduction' => $tax,
+                    'nhf_deduction' => $nhf,
+                    'nsitf_contribution' => $nsitf,
                     'total_deduction' => $totalDeduction,
-                    'net_payable' => max(0, $basic + $allowances + $bonus + $overtimeAmount - $totalDeduction),
+                    'net_payable' => max(0, round($gross - $totalDeduction, 2)),
                     'payment_status' => 'pending',
                 ]);
             }
@@ -1445,12 +1742,13 @@ class PayrollController extends Controller
     {
         $this->authorizeRole($request, self::HR_ROLES);
         $filters = $request->validate([
-            'entity_id' => ['sometimes', 'nullable', 'string', 'exists:entities,id'],
+            'entity_id' => ['sometimes', 'nullable', 'string'],
             'active_only' => ['sometimes', 'boolean'],
         ]);
+        $entityMatches = ! empty($filters['entity_id']) ? \App\Models\Entity::matchingEntityIds((string) $filters['entity_id']) : [];
         $rules = AttendancePenaltyRule::query()
             ->with('entity:id,name,short_code')
-            ->when(! empty($filters['entity_id']), fn ($query) => $query->where('entity_id', $filters['entity_id']))
+            ->when($entityMatches !== [], fn ($query) => $query->whereIn('entity_id', $entityMatches))
             ->when(($filters['active_only'] ?? false), fn ($query) => $query->where('is_active', true))
             ->orderBy('name')
             ->get();
@@ -1461,6 +1759,9 @@ class PayrollController extends Controller
     public function storePenaltyRule(Request $request): JsonResponse
     {
         $this->authorizeRole($request, self::HR_ROLES);
+        if ($request->filled('entity_id')) {
+            $request->merge(['entity_id' => \App\Models\Entity::resolveStoredEntityId((string) $request->input('entity_id'))]);
+        }
         $data = $request->validate($this->penaltyRuleRules());
         $rule = AttendancePenaltyRule::query()->create($data)->load('entity:id,name,short_code');
         AuditLogger::record($request, 'Payroll', 'Created attendance penalty rule', $rule->id, $rule->name, null, 'Active');
@@ -1609,10 +1910,14 @@ class PayrollController extends Controller
             'medical_allowance' => ['medical allowance', 'medical_allowance'],
             'conveyance_allowance' => ['transport allowance', 'conveyance allowance', 'conveyance_allowance'],
             'other_allowance' => ['other allowance', 'other_allowance'],
+            'leave_allowance' => ['leave allowance', 'leave alowance', 'leave_allowance'],
             'bonus' => ['bonus', 'bonus amount'],
-            'tax_deduction' => ['tax', 'tax deduction', 'paye', 'tax_deduction'],
+            'tax_deduction' => ['tax', 'tax deduction', 'paye', 'paye tax', 'monthly tax', 'tax_deduction'],
             'loan_deduction' => ['loan deduction', 'loan repayment', 'loan_deduction'],
-            'provident_fund_deduction' => ['provident fund', 'pension', 'pf deduction'],
+            'provident_fund_deduction' => ['provident fund', 'pension', 'monthly pension', 'pension employee 8', 'pf deduction'],
+            'nhf_deduction' => ['nhf', 'nhf deduction', 'nhf_deduction'],
+            'employer_pf_contribution' => ['employer pension', 'employer pf', 'employer_pf_contribution'],
+            'nsitf_contribution' => ['nsitf', 'nsitf contribution', 'nsitf_contribution'],
         ];
 
         return array_map(function (string $header) use ($aliases): array {
@@ -1824,6 +2129,25 @@ class PayrollController extends Controller
         );
 
         return response()->json(['data' => $summary]);
+    }
+
+    /**
+     * Authorize payroll reviewers/approvers: HR/Admin OR Finance Department/Business Head.
+     */
+    private function authorizePayrollApprover(Request $request): void
+    {
+        $user = $request->user();
+        if (RoleAuthorization::isGlobalHrOrAdmin($user) || in_array($user->role, self::HR_ROLES, true)) {
+            return;
+        }
+
+        $role = strtoupper(trim((string) $user->role));
+        $emp = RoleAuthorization::resolveEmployee($user);
+        $deptName = strtolower(trim((string) ($emp?->department?->name ?? '')));
+        $isFinanceApprover = in_array($role, ['FINANCE', 'FINANCE_HEAD', 'FINANCE_APPROVER', 'DEPARTMENT_HEAD', 'BUSINESS_HEAD'], true)
+            && (str_contains($role, 'FINANCE') || str_contains($deptName, 'finance'));
+
+        abort_unless($isFinanceApprover, 403, 'Only authorized Finance or HR/Admin approvers may perform this payroll action.');
     }
 
     /**

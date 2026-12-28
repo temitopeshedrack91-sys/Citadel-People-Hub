@@ -27,6 +27,8 @@ class PayrollApiTest extends TestCase
 
     private User $hrUser;
 
+    private User $financeApprover;
+
     private User $employeeUser;
 
     private Employee $employee1;
@@ -79,6 +81,14 @@ class PayrollApiTest extends TestCase
             'password' => Hash::make('SecretPassword123!'),
             'role' => 'PCCM_SUPER_ADMIN',
             'staff_id' => $this->employee1->staff_id,
+            'is_active' => true,
+        ]);
+
+        $this->financeApprover = User::create([
+            'name' => 'Finance Approver',
+            'email' => 'finance.approver@citadel.ng',
+            'password' => Hash::make('SecretPassword123!'),
+            'role' => 'ADMIN',
             'is_active' => true,
         ]);
 
@@ -427,8 +437,24 @@ class PayrollApiTest extends TestCase
         // Net payable = 650k - 105k = 545,000.00
         $this->assertEquals(545000.00, (float) $payslip->net_payable);
 
-        // 5. Finalize the payroll run
+        // 5. PAY-05 Maker-Checker: creator cannot self-finalize; must submit -> independent approve -> finalize
         $this->actingAs($this->hrUser)
+            ->postJson("/api/v1/payroll/runs/{$runId}/finalize")
+            ->assertForbidden();
+
+        $this->actingAs($this->hrUser)
+            ->postJson("/api/v1/payroll/runs/{$runId}/submit")
+            ->assertOk();
+
+        $this->actingAs($this->hrUser)
+            ->postJson("/api/v1/payroll/runs/{$runId}/approve")
+            ->assertForbidden();
+
+        $this->actingAs($this->financeApprover)
+            ->postJson("/api/v1/payroll/runs/{$runId}/approve")
+            ->assertOk();
+
+        $this->actingAs($this->financeApprover)
             ->postJson("/api/v1/payroll/runs/{$runId}/finalize")
             ->assertOk();
 
@@ -538,6 +564,14 @@ class PayrollApiTest extends TestCase
             ->json('data.id');
 
         $this->actingAs($this->hrUser)
+            ->postJson("/api/v1/payroll/runs/{$lockedRunId}/submit")
+            ->assertOk();
+
+        $this->actingAs($this->financeApprover)
+            ->postJson("/api/v1/payroll/runs/{$lockedRunId}/approve")
+            ->assertOk();
+
+        $this->actingAs($this->financeApprover)
             ->postJson("/api/v1/payroll/runs/{$lockedRunId}/finalize")
             ->assertOk();
 

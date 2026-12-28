@@ -11,6 +11,7 @@ import {
   type StatutoryRateSettings,
   validateStatutoryRates,
 } from '../domain/payroll/statutoryCalculator';
+import { isLaravelApiConfigured, requestLaravel } from './laravelClient';
 
 export const PAYROLL_STORAGE_KEYS = {
   STATUTORY_RATES: 'citadel_payroll_statutory_rates_v1',
@@ -211,6 +212,125 @@ export function resetStatutoryRates(): StatutoryRateSettings {
     }
   }
   return { ...DEFAULT_NIGERIAN_STATUTORY_RATES };
+}
+
+/**
+ * PAY-01 / PAY-02: Load authoritative DB-backed statutory tax rule set from Laravel API
+ * when backend is configured, falling back to local cache only in offline/demo mode.
+ */
+export async function syncStatutoryRatesFromServer(
+  ruleCode = 'NG-PITA-2020'
+): Promise<StatutoryRateSettings> {
+  if (!isLaravelApiConfigured()) {
+    return loadStatutoryRates();
+  }
+  try {
+    const res = await requestLaravel<{ data: Array<{ code: string; rules_payload?: any }> }>(
+      '/payroll/tax-rules'
+    );
+    const matched = (res.data || []).find(
+      (r) => r.code.toUpperCase() === ruleCode.toUpperCase()
+    ) || res.data?.[0];
+    if (!matched?.rules_payload) {
+      return loadStatutoryRates();
+    }
+    const payload = matched.rules_payload;
+    const statutoryRules: Array<any> = Array.isArray(payload.statutory_rules) ? payload.statutory_rules : [];
+    const empPension = statutoryRules.find((r) => r.code === 'PENSION_EMP');
+    const erPension = statutoryRules.find((r) => r.code === 'PENSION_ER');
+    const nhfRule = statutoryRules.find((r) => r.code === 'NHF');
+    const brackets = Array.isArray(payload.brackets)
+      ? payload.brackets.map((b: any) => ({
+          limit: b.band_width_annual === null || b.band_width_annual === undefined ? null : Number(b.band_width_annual),
+          ratePercent: Number((Number(b.rate || 0) * 100).toFixed(4)),
+        }))
+      : DEFAULT_NIGERIAN_STATUTORY_RATES.payeBrackets;
+
+    const hydrated: StatutoryRateSettings = {
+      ...DEFAULT_NIGERIAN_STATUTORY_RATES,
+      payeMode: 'progressive',
+      payeMinimumTaxPercent: Number((Number(payload.minimum_tax_rate ?? 0.01) * 100).toFixed(4)),
+      payeBrackets: brackets.length > 0 ? brackets : DEFAULT_NIGERIAN_STATUTORY_RATES.payeBrackets,
+      pensionEmployeePercent: empPension ? Number((Number(empPension.rate) * 100).toFixed(4)) : 8,
+      pensionEmployerPercent: erPension ? Number((Number(erPension.rate) * 100).toFixed(4)) : 10,
+      pensionBasis: empPension?.base === 'basic' ? 'basic_only' : 'basic_housing_transport',
+      nhfEnabled: Boolean(nhfRule),
+      nhfRatePercent: nhfRule ? Number((Number(nhfRule.rate) * 100).toFixed(4)) : 2.5,
+    };
+    return saveStatutoryRates(hydrated);
+  } catch {
+    return loadStatutoryRates();
+  }
+}
+
+/**
+ * PAY-01 / PAY-02: Persist statutory tax rates to the authoritative Laravel DB table
+ * (`PUT /api/v1/payroll/tax-rules/{code}`) when connected to the backend.
+ */
+export async function persistStatutoryRatesToServer(
+  rates: StatutoryRateSettings,
+  ruleCode = 'NG-PITA-2020'
+): Promise<StatutoryRateSettings> {
+  const savedLocal = saveStatutoryRates(rates);
+  if (!isLaravelApiConfigured()) {
+    return savedLocal;
+  }
+
+  const statutoryRules = [
+    {
+      code: 'PENSION_EMP',
+      name: `Employee Pension (${rates.pensionEmployeePercent}%)`,
+      rate: Number((rates.pensionEmployeePercent / 100).toFixed(6)),
+      base: rates.pensionBasis === 'basic_only' ? 'basic' : 'bht',
+      side: 'employee',
+      tax_deductible: true,
+      opt_in_flag: 'pension',
+    },
+    {
+      code: 'PENSION_ER',
+      name: `Employer Pension (${rates.pensionEmployerPercent}%)`,
+      rate: Number((rates.pensionEmployerPercent / 100).toFixed(6)),
+      base: rates.pensionBasis === 'basic_only' ? 'basic' : 'bht',
+      side: 'employer',
+      tax_deductible: false,
+      opt_in_flag: 'pension',
+    },
+    {
+      code: 'NSITF',
+      name: 'NSITF Employer Contribution (1% Gross)',
+      rate: 0.01,
+      base: 'gross',
+      side: 'employer',
+      tax_deductible: false,
+      opt_in_flag: 'nsitf',
+    },
+  ];
+  if (rates.nhfEnabled) {
+    statutoryRules.push({
+      code: 'NHF',
+      name: `National Housing Fund (${rates.nhfRatePercent}% Basic)`,
+      rate: Number((rates.nhfRatePercent / 100).toFixed(6)),
+      base: 'basic',
+      side: 'employee',
+      tax_deductible: true,
+      opt_in_flag: 'nhf',
+    });
+  }
+
+  await requestLaravel(`/payroll/tax-rules/${encodeURIComponent(ruleCode)}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      minimum_tax_rate: Number((rates.payeMinimumTaxPercent / 100).toFixed(6)),
+      brackets: rates.payeBrackets.map((b) => ({
+        band_width_annual: b.limit,
+        rate: Number((b.ratePercent / 100).toFixed(6)),
+        label: b.limit ? `Band up to ${b.limit}` : 'Top Band',
+      })),
+      statutory_rules: statutoryRules,
+    }),
+  });
+
+  return savedLocal;
 }
 
 export function lookupStaffBankDetails(staffId?: string): {

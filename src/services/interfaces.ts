@@ -136,7 +136,13 @@ export interface ILeaveRepository {
     relievingStaffName?: string | null;
     handoverColleague?: string | null;
   }): Promise<LeaveRequest>;
-  updateStatus(requestId: string, status: WorkflowStatus, actorName: string, comments?: string): Promise<LeaveRequest>;
+  updateStatus(
+    requestId: string,
+    status: WorkflowStatus,
+    actorName: string,
+    comments?: string,
+    options?: { overridePayrollLock?: boolean }
+  ): Promise<LeaveRequest>;
 }
 
 export interface IAttendanceRepository {
@@ -201,6 +207,10 @@ export interface ITalentRepository {
   sendTaskReminder?(journeyId: string, taskId: string): Promise<OnboardingJourney | boolean>;
   sendBulkTaskReminders?(journeyId: string): Promise<{ remindedCount: number; journey: OnboardingJourney }>;
   completeOnboardingJourney?(journeyId: string, version?: number): Promise<OnboardingJourney>;
+  decideProbation?(
+    journeyId: string,
+    payload: { decision: 'CONFIRM' | 'EXTEND' | 'REJECT'; notes?: string; extendDays?: number; version?: number }
+  ): Promise<OnboardingJourney>;
   toggleDocumentSubmission?(journeyId: string, docId: string, isSubmitted: boolean, version?: number): Promise<OnboardingJourney>;
   toggleOrientationItem?(journeyId: string, itemId: string, isCompleted: boolean, version?: number): Promise<OnboardingJourney>;
   getRequisitions(): Promise<RecruitmentRequisition[]>;
@@ -250,7 +260,27 @@ export interface IPayrollRepository {
     notes?: string;
   }): Promise<PayrollRun>;
   deletePayrollRun?(id: string): Promise<void>;
-  finalizePayrollRun(id: string): Promise<PayrollRun>;
+  submitPayrollRun?(id: string): Promise<PayrollRun>;
+  approvePayrollRun?(id: string): Promise<PayrollRun>;
+  rejectPayrollRun?(id: string, reason: string): Promise<PayrollRun>;
+  createAdjustmentRun?(
+    id: string,
+    payload: {
+      reason: string;
+      pay_date?: string;
+      adjustments: Array<{
+        employee_id: number | string;
+        basic_salary?: number;
+        allowance_total?: number;
+        bonus_total?: number;
+        overtime_amount?: number;
+        tax_deduction?: number;
+        provident_fund_deduction?: number;
+        other_deduction?: number;
+      }>;
+    }
+  ): Promise<PayrollRun>;
+  finalizePayrollRun(id: string, options?: { allowUnverifiedRuleException?: boolean; exceptionReason?: string }): Promise<PayrollRun>;
 
   // Payslips
   getPayslips(filter?: { employee_id?: string; payroll_run_id?: string }): Promise<PayrollItem[]>;
@@ -395,6 +425,14 @@ export interface IPerformanceRepository {
     }
   ): Promise<import('../types').PerformanceReview>;
   approveReview(id: number, version?: number): Promise<import('../types').PerformanceReview>;
+  returnForCalibration?(
+    id: number,
+    data: { reason: string; version?: number }
+  ): Promise<import('../types').PerformanceReview>;
+  recommendAction?(
+    id: number,
+    data: { eventType: string; notes: string }
+  ): Promise<any>;
 }
 
 export interface IOffboardingRepository {
