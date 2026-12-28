@@ -12,7 +12,7 @@ class AuditController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        abort_unless(RoleAuthorization::canonical($request->user()->role) === 'ADMIN', 403);
+        abort_unless(RoleAuthorization::hasPermission($request->user(), 'view_audit_logs'), 403);
         $filters = $request->validate([
             'limit' => ['sometimes', 'integer', 'min:1', 'max:200'],
             'cursor' => ['sometimes', 'integer', 'min:1'],

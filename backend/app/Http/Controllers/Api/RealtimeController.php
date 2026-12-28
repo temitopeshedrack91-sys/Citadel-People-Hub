@@ -223,6 +223,10 @@ class RealtimeController extends Controller
             return (string) $ev->record_id === (string) $user->id;
         }
 
+        if ($table === 'users') {
+            return $ev->record_id !== null && (string) $ev->record_id === (string) $user->id;
+        }
+
         if ($table === 'recruitment_requisitions') {
             return $scope['canManageTalent'];
         }

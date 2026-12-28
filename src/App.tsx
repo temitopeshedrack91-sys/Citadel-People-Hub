@@ -52,6 +52,7 @@ import { ReportsView } from './components/views/ReportsView';
 import { NotificationsView } from './components/views/NotificationsView';
 import { IntegrationsView } from './components/views/IntegrationsView';
 import { SettingsView } from './components/views/SettingsView';
+import { AccessControlView } from './components/views/AccessControlView';
 import { AuditLogsView } from './components/views/AuditLogsView';
 import { OffboardingView } from './components/views/OffboardingView';
 import { AIAssistantView } from './components/views/AIAssistantView';
@@ -69,7 +70,7 @@ const VALID_MODULES: NavModule[] = [
   'dashboard', 'employees', 'directory', 'leave', 'attendance', 'projects', 'payroll', 'claims',
   'calendar', 'team-notes', 'recruitment', 'onboarding', 'offboarding',
   'performance', 'documents', 'reports', 'notifications', 'integrations',
-  'ai-assistant', 'governance', 'settings', 'audit-logs'
+  'ai-assistant', 'governance', 'settings', 'audit-logs', 'access-control'
 ];
 
 const getInitialModule = (): NavModule => {
@@ -218,6 +219,8 @@ const MainAppLayout: React.FC = () => {
         return 'Governance Hub';
       case 'audit-logs':
         return 'Audit Trail';
+      case 'access-control':
+        return 'Access Control';
       default:
         return 'Citadel People Hub';
     }
@@ -296,7 +299,7 @@ const MainAppLayout: React.FC = () => {
       case 'ai-assistant':
         return <AIAssistantView />;
       case 'settings':
-        return <SettingsView />;
+        return <SettingsView onNavigate={(mod) => setCurrentModule(mod)} />;
       case 'projects':
         return <ProjectsView />;
       case 'payroll':
@@ -309,6 +312,8 @@ const MainAppLayout: React.FC = () => {
         return <WorkbookHubView />;
       case 'audit-logs':
         return <AuditLogsView />;
+      case 'access-control':
+        return <AccessControlView />;
       default:
         return (
           <DashboardView

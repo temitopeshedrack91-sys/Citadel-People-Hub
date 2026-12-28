@@ -58,6 +58,7 @@ import {
 } from '../../types';
 import { talentRepository, employeeRepository, auditRepository } from '../../services';
 import { useAuth } from '../../context/AuthContext';
+import { isHrOrAdminUser } from '../../utils/rbac';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { ChevronStepper } from '../common/ChevronStepper';
 import {
@@ -150,6 +151,14 @@ export const OnboardingView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isSopModalOpen, setIsSopModalOpen] = useState(false);
   const [isNewTaskModalOpen, setIsNewTaskModalOpen] = useState(false);
+  const [isProbationModalOpen, setIsProbationModalOpen] = useState(false);
+  const [probationDecision, setProbationDecision] = useState<'CONFIRM' | 'EXTEND' | 'REJECT'>('CONFIRM');
+  const [probationNotes, setProbationNotes] = useState('');
+  const [probationExtensionMonths, setProbationExtensionMonths] = useState<number>(3);
+  const [probationConfirmationDate, setProbationConfirmationDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [isSubmittingProbation, setIsSubmittingProbation] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastIsError, setToastIsError] = useState(false);
@@ -296,6 +305,62 @@ export const OnboardingView: React.FC = () => {
       const msg = errorMessage(error);
       showToast(`Orientation update failed: ${msg}`, true);
       if (msg.includes('Reloading')) void loadData();
+    }
+  };
+
+  const handleSubmitProbationDecision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentJourney || isSubmittingProbation) return;
+    if (!probationNotes.trim() || probationNotes.trim().length < 3) {
+      showToast('Please enter justification notes (at least 3 characters) for the probation decision.', true);
+      return;
+    }
+    if (!talentRepository.decideProbation) {
+      showToast('Probation decision service is unavailable.', true);
+      return;
+    }
+
+    setIsSubmittingProbation(true);
+    try {
+      const updated = await talentRepository.decideProbation(currentJourney.id, {
+        decision: probationDecision,
+        notes: probationNotes.trim(),
+        ...(probationDecision === 'CONFIRM' ? { confirmationDate: probationConfirmationDate } : {}),
+        ...(probationDecision === 'EXTEND' ? { extensionMonths: probationExtensionMonths } : {}),
+        version: currentJourney.version,
+      });
+      setJourneys((previous) =>
+        previous.map((journey) => (journey.id === currentJourney.id ? updated : journey))
+      );
+      await auditRepository
+        .logAction({
+          userId: currentUser.id,
+          userName: currentUser.name,
+          userRole: currentRole,
+          module: 'Talent & Onboarding',
+          action: `Probation Decision: ${probationDecision}`,
+          recordAffectedId: currentJourney.id,
+          recordAffectedTitle: `${currentJourney.employeeName} (${currentJourney.staffId})`,
+          previousValue: currentJourney.probationStatus || 'in_progress',
+          newValue: updated.probationStatus || probationDecision.toLowerCase(),
+          severity: probationDecision === 'REJECT' ? 'Warning' : 'Info',
+        })
+        .catch(() => {});
+      setIsProbationModalOpen(false);
+      setProbationNotes('');
+      showToast(
+        probationDecision === 'CONFIRM'
+          ? `${currentJourney.employeeName} confirmed to permanent employment.`
+          : probationDecision === 'EXTEND'
+            ? `Probation extended by ${probationExtensionMonths} month(s) for ${currentJourney.employeeName}.`
+            : `Probation ended for ${currentJourney.employeeName}.`
+      );
+    } catch (error) {
+      const msg = errorMessage(error);
+      showToast(`Probation decision failed: ${msg}`, true);
+      if (msg.includes('Reloading')) void loadData();
+    } finally {
+      setIsSubmittingProbation(false);
     }
   };
 
@@ -1442,6 +1507,23 @@ export const OnboardingView: React.FC = () => {
                 <span>Send Reminders</span>
               </button>
 
+              {isHrOrAdminUser(currentUser) && talentRepository.decideProbation && (
+                <button
+                  type="button"
+                  data-testid="open-probation-decision-btn"
+                  onClick={() => {
+                    setProbationDecision('CONFIRM');
+                    setProbationNotes('');
+                    setIsProbationModalOpen(true);
+                  }}
+                  className="h-8 px-3 rounded-lg bg-[#0B1F3A] hover:bg-[#174EA6] text-white font-semibold text-xs transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  title="Record Day-90 probation confirmation, extension, or exit decision"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Probation Decision</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => setIsNewTaskModalOpen(true)}
@@ -1501,6 +1583,22 @@ export const OnboardingView: React.FC = () => {
                   <span className="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
                     90-Day Induction
                   </span>
+                  {currentJourney.probationStatus && (
+                    <span
+                      data-testid="journey-probation-status-pill"
+                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border capitalize ${
+                        currentJourney.probationStatus === 'confirmed'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : currentJourney.probationStatus === 'rejected'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : currentJourney.probationStatus === 'extended'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      Probation: {String(currentJourney.probationStatus).replaceAll('_', ' ')}
+                    </span>
+                  )}
                 </div>
 
                 <p className="text-xs sm:text-[13px] font-medium text-slate-700 mt-1.5">
@@ -3821,6 +3919,135 @@ export const OnboardingView: React.FC = () => {
                 Close Document
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Day-90 Probation Decision Modal (ONB-01) */}
+      {isProbationModalOpen && currentJourney && (
+        <div
+          data-testid="probation-decision-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Probation Decision for ${currentJourney.employeeName}`}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setIsProbationModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 backdrop-blur-xs p-3 sm:p-5 overflow-y-auto animate-fade-in"
+        >
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto">
+            <div className="bg-[#0B1F3A] text-white px-5 py-4 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-white">Day-90 Probation Decision</h3>
+                <p className="text-[11px] text-slate-300 mt-0.5">
+                  {currentJourney.employeeName} ({currentJourney.staffId}) · {currentJourney.departmentName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsProbationModalOpen(false)}
+                aria-label="Close Probation Decision Modal"
+                className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitProbationDecision} className="p-5 space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-2">Outcome Decision</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'CONFIRM', label: 'Confirm Permanent', tone: 'bg-[#EFF6FF] border-[#174EA6] text-[#174EA6]' },
+                      { id: 'EXTEND', label: 'Extend Probation', tone: 'bg-amber-50 border-amber-400 text-amber-800' },
+                      { id: 'REJECT', label: 'End Probation', tone: 'bg-rose-50 border-rose-400 text-rose-800' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`probation-option-${opt.id}`}
+                      onClick={() => setProbationDecision(opt.id)}
+                      className={`p-2.5 rounded-xl border text-center font-semibold transition cursor-pointer ${
+                        probationDecision === opt.id
+                          ? opt.tone
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {probationDecision === 'CONFIRM' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Effective Confirmation Date
+                  </label>
+                  <input
+                    type="date"
+                    value={probationConfirmationDate}
+                    onChange={(e) => setProbationConfirmationDate(e.target.value)}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-900"
+                  />
+                </div>
+              )}
+
+              {probationDecision === 'EXTEND' && (
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Extension Duration (Months)
+                  </label>
+                  <select
+                    value={probationExtensionMonths}
+                    onChange={(e) => setProbationExtensionMonths(Number(e.target.value))}
+                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-900"
+                  >
+                    {[1, 2, 3, 4, 5, 6].map((m) => (
+                      <option key={m} value={m}>
+                        {m} {m === 1 ? 'Month' : 'Months'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Evaluation &amp; Decision Notes <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  data-testid="probation-notes-input"
+                  placeholder="Summarize 90-day evaluation review and HR/manager sign-off rationale..."
+                  value={probationNotes}
+                  onChange={(e) => setProbationNotes(e.target.value)}
+                  className="w-full p-3 rounded-lg border border-slate-300 bg-white text-slate-900"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingProbation}
+                  onClick={() => setIsProbationModalOpen(false)}
+                  className="h-9 px-4 rounded-lg border border-slate-200 text-slate-700 font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingProbation}
+                  data-testid="submit-probation-decision-btn"
+                  className="h-9 px-5 rounded-lg bg-[#0B1F3A] hover:bg-[#174EA6] text-white font-semibold transition cursor-pointer disabled:opacity-60"
+                >
+                  {isSubmittingProbation ? 'Recording...' : 'Record Probation Decision'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

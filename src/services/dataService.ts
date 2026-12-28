@@ -28,6 +28,7 @@ import {
   LaravelOvertimeRepository,
   LaravelHolidayRepository,
   LaravelHrmSettingRepository,
+  LaravelAccessControlRepository,
 } from './laravelAdapter';
 import { isLaravelApiConfigured } from './laravelClient';
 import { shouldUseLaravelBackend } from '../utils/authMode';
@@ -37,6 +38,7 @@ import {
   IEmployeeRepository,
   IHolidayRepository,
   IHrmSettingRepository,
+  IAccessControlRepository,
   ILeaveRepository,
   IOffboardingRepository,
   IOvertimeRepository,
@@ -65,6 +67,7 @@ import {
   MockOvertimeRepository,
   MockHolidayRepository,
   MockHrmSettingRepository,
+  MockAccessControlRepository,
 } from './mockRepository';
 
 export const useLaravelApi = import.meta.env.MODE === 'test'
@@ -154,5 +157,9 @@ export const holidayRepository: IHolidayRepository = useLaravelApi
 export const hrmSettingRepository: IHrmSettingRepository = useLaravelApi
   ? new LaravelHrmSettingRepository()
   : new MockHrmSettingRepository();
+
+export const accessControlRepository: IAccessControlRepository = useLaravelApi
+  ? new LaravelAccessControlRepository()
+  : new MockAccessControlRepository();
 
 

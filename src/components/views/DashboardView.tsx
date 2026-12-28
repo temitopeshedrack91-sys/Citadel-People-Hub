@@ -16,6 +16,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  KeyRound,
   MessageSquare,
   Paperclip,
   Plus,
@@ -28,7 +29,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
-import { isBusinessHeadUser, isHrOrAdminUser, isManagerUser } from '../../utils/rbac';
+import { isBusinessHeadUser, isHrOrAdminUser, isManagerUser, normalizeRole } from '../../utils/rbac';
 import { NavModule } from '../layout/Sidebar';
 import {
   employeeRepository,
@@ -50,6 +51,7 @@ import { ErrorBoundary } from '../common/ErrorBoundary';
 import { EmployeeDashboard } from './dashboard/EmployeeDashboard';
 import { DepartmentHeadDashboard } from './dashboard/DepartmentHeadDashboard';
 import { BusinessHeadDashboard } from './dashboard/BusinessHeadDashboard';
+import { AdminAccessObservatory } from './dashboard/AdminAccessObservatory';
 import {
   buildNoteAvatars,
   createTeamNote,
@@ -912,6 +914,13 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
             </div>
           </motion.button>
         </section>
+
+        {/* ================================================================ */}
+        {/* 2B. ADMIN ROLE & PERMISSION OBSERVATORY (SYSTEM ADMIN ONLY)      */}
+        {/* ================================================================ */}
+        {normalizeRole(currentUser?.role) === 'ADMIN' && (
+          <AdminAccessObservatory onNavigate={onNavigate} onToast={showToast} />
+        )}
 
         {/* ================================================================ */}
         {/* 3. ASYMMETRIC 12-COLUMN EXECUTIVE WORKSPACE (8 MAIN / 4 RAIL)    */}
@@ -2014,6 +2023,19 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                       onNavigate('reports');
                     },
                   },
+                  ...(normalizeRole(currentUser?.role) === 'ADMIN'
+                    ? [
+                        {
+                          icon: KeyRound,
+                          title: 'Roles & Permissions',
+                          desc: 'Add users & tune access from Staff to Admin',
+                          action: () => {
+                            setIsQuickActionsOpen(false);
+                            onNavigate('access-control');
+                          },
+                        },
+                      ]
+                    : []),
                 ].map((item) => {
                   const Icon = item.icon;
                   return (

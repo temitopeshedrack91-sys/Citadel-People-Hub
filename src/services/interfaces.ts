@@ -209,7 +209,14 @@ export interface ITalentRepository {
   completeOnboardingJourney?(journeyId: string, version?: number): Promise<OnboardingJourney>;
   decideProbation?(
     journeyId: string,
-    payload: { decision: 'CONFIRM' | 'EXTEND' | 'REJECT'; notes?: string; extendDays?: number; version?: number }
+    payload: {
+      decision: 'CONFIRM' | 'EXTEND' | 'REJECT';
+      notes: string;
+      confirmationDate?: string;
+      extensionMonths?: number;
+      extendDays?: number;
+      version?: number;
+    }
   ): Promise<OnboardingJourney>;
   toggleDocumentSubmission?(journeyId: string, docId: string, isSubmitted: boolean, version?: number): Promise<OnboardingJourney>;
   toggleOrientationItem?(journeyId: string, itemId: string, isCompleted: boolean, version?: number): Promise<OnboardingJourney>;
@@ -496,6 +503,39 @@ export interface IClaimRepository {
   addExpense(claimId: string | number, data: import('../types').CreateExpenseItemInput): Promise<import('../types').ClaimRequest>;
   deleteExpense(expenseId: string | number): Promise<import('../types').ClaimRequest>;
   performAction(claimId: string | number, action: import('../types').ClaimAction, reason?: string): Promise<import('../types').ClaimRequest>;
+}
+
+export interface IAccessControlRepository {
+  getMetadata(): Promise<import('../types').AccessControlMetadata>;
+  getUsers(filter?: {
+    search?: string;
+    role?: string;
+    status?: string;
+    entityId?: string;
+  }): Promise<import('../types').ManagedUserAccount[]>;
+  createUser(payload: import('../types').CreateManagedUserPayload): Promise<import('../types').ManagedUserAccount>;
+  updateUser(id: string, payload: import('../types').UpdateManagedUserPayload): Promise<import('../types').ManagedUserAccount>;
+  toggleUserStatus(id: string, isActive: boolean): Promise<import('../types').ManagedUserAccount>;
+  getPendingRegistrations(): Promise<import('../types').PendingRegistrationRecord[]>;
+  approvePendingRegistration(
+    userId: string,
+    payload?: {
+      role?: import('../types').AssignableUserRole;
+      entityId?: string | null;
+      departmentId?: string | null;
+      jobTitle?: string | null;
+    }
+  ): Promise<import('../types').ManagedUserAccount>;
+  rejectPendingRegistration(userId: string, reason: string): Promise<void>;
+  getInvitations(): Promise<import('../types').WorkspaceInvitationRecord[]>;
+  createInvitation(payload: {
+    email: string;
+    role?: import('../types').AssignableUserRole;
+    entityId?: string | null;
+    departmentId?: string | null;
+    jobTitle?: string | null;
+    expiresInHours?: number;
+  }): Promise<import('../types').WorkspaceInvitationRecord>;
 }
 
 

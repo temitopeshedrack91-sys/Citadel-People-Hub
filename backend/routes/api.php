@@ -56,6 +56,7 @@ use App\Http\Controllers\Api\TaskController;
 use App\Http\Controllers\Api\TeamNoteController;
 use App\Http\Controllers\Api\TimesheetController;
 use App\Http\Controllers\Api\TrainingController;
+use App\Http\Controllers\Api\UserAccessController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -75,6 +76,16 @@ Route::prefix('v1')->group(function () {
         Route::post('/auth/registrations/{user}/approve', [AuthController::class, 'approveRegistration'])->middleware('throttle:mutations');
         Route::post('/auth/registrations/{user}/reject', [AuthController::class, 'rejectRegistration'])->middleware('throttle:mutations');
         Route::post('/auth/invitations', [AuthController::class, 'createInvitation'])->middleware('throttle:mutations');
+
+        // Admin Access Control, Roles & Per-User Permissions Management (System Admin only)
+        Route::prefix('admin')->group(function () {
+            Route::get('/access-control/metadata', [UserAccessController::class, 'metadata']);
+            Route::get('/users', [UserAccessController::class, 'index']);
+            Route::post('/users', [UserAccessController::class, 'store'])->middleware('throttle:mutations');
+            Route::patch('/users/{user}', [UserAccessController::class, 'update'])->middleware('throttle:mutations');
+            Route::patch('/users/{user}/status', [UserAccessController::class, 'toggleStatus'])->middleware('throttle:mutations');
+            Route::get('/invitations', [UserAccessController::class, 'invitations']);
+        });
 
         Route::get('/entities', [OrganizationController::class, 'entities']);
         Route::post('/entities', [OrganizationController::class, 'createEntity'])->middleware('throttle:mutations');

@@ -32,6 +32,7 @@ class User extends Authenticatable
         'email',
         'password',
         'role',
+        'custom_permissions',
         'staff_id',
         'job_title',
         'entity_id',
@@ -62,6 +63,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'approved_at' => 'datetime',
             'is_active' => 'boolean',
+            'custom_permissions' => 'array',
             'password' => 'hashed',
         ];
     }

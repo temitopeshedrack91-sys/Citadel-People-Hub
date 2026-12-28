@@ -779,6 +779,10 @@ class AuthController extends Controller
             ->first();
 
         $directReportsCount = (int) ($employee?->direct_reports_count ?? 0);
+        $customPermissions = RoleAuthorization::normalizeCustomPermissions(
+            is_array($user->custom_permissions) ? $user->custom_permissions : null,
+            $user->role
+        );
 
         return [
             'id' => (string) ($employee?->id ?? $user->id),
@@ -801,6 +805,10 @@ class AuthController extends Controller
             'departmentName' => $user->department?->name ?? $employee?->department?->name,
             'jobTitle' => $user->job_title ?? $employee?->job_title,
             'avatarUrl' => $employee?->profile_photo,
+            'isActive' => (bool) ($user->is_active ?? true),
+            'registrationStatus' => (string) ($user->registration_status ?? 'active'),
+            'permissions' => RoleAuthorization::effectivePermissions($user),
+            'customPermissions' => $customPermissions,
             'identityUserId' => $identityLink?->provider_user_id,
             'identityVerified' => $identityLink !== null && $employee !== null,
         ];

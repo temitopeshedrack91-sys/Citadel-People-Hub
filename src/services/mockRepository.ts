@@ -30,8 +30,16 @@ import {
   IOvertimeRepository,
   IHolidayRepository,
   IHrmSettingRepository,
+  IAccessControlRepository,
   CursorPage,
 } from './interfaces';
+import {
+  PERMISSION_CATALOG,
+  ROLE_BLUEPRINTS,
+  getEffectivePermissionsForRoleAndOverrides,
+  normalizeCustomPermissions,
+  normalizeRole,
+} from '../utils/rbac';
 import { findEntityById, matchesEntityId } from '../utils/orgHelpers';
 import { calculateYearsOfService } from '../domain/workbook';
 import { calculatePayrollDraftSummary } from '../utils/hrisHelpers';
@@ -63,6 +71,13 @@ import {
   WorkflowActionType,
   AuditLogEntry,
   EmployeeDocumentInput,
+  AccessControlMetadata,
+  AssignableUserRole,
+  CreateManagedUserPayload,
+  ManagedUserAccount,
+  PendingRegistrationRecord,
+  UpdateManagedUserPayload,
+  WorkspaceInvitationRecord,
   HubDocument,
   SystemNotification,
   OnboardingJourney,
@@ -1410,6 +1425,77 @@ export class MockTalentRepository implements ITalentRepository {
     };
     onboardingJourneys[jIndex] = updated;
     saveStorage('onboarding', onboardingJourneys);
+    return updated;
+  }
+
+  async decideProbation(
+    journeyId: string,
+    payload: {
+      decision: 'CONFIRM' | 'EXTEND' | 'REJECT';
+      notes: string;
+      confirmationDate?: string;
+      extensionMonths?: number;
+      extendDays?: number;
+      version?: number;
+    }
+  ): Promise<OnboardingJourney> {
+    await sleep();
+    const jIndex = onboardingJourneys.findIndex((j) => j.id === journeyId);
+    if (jIndex === -1) throw new Error('Journey not found');
+    const journey = onboardingJourneys[jIndex];
+    if (payload.version !== undefined && (journey.version ?? 1) !== payload.version) {
+      throw new Error('Conflict (409): This onboarding journey was updated by another user. Please refresh.');
+    }
+    if (!payload.notes || payload.notes.trim().length < 3) {
+      throw new Error('Please provide justification notes (at least 3 characters) for the probation decision.');
+    }
+
+    let probationStatus: OnboardingJourney['probationStatus'] = 'confirmed';
+    let nextEndDate = journey.probationEndDate || null;
+    if (payload.decision === 'EXTEND') {
+      probationStatus = 'extended';
+      const months = payload.extensionMonths ?? Math.max(1, Math.round((payload.extendDays ?? 90) / 30));
+      const base = journey.probationEndDate ? new Date(journey.probationEndDate) : new Date();
+      base.setMonth(base.getMonth() + months);
+      nextEndDate = base.toISOString().slice(0, 10);
+    } else if (payload.decision === 'REJECT') {
+      probationStatus = 'rejected';
+    }
+
+    const updated: OnboardingJourney = {
+      ...journey,
+      probationStatus,
+      probationEndDate: nextEndDate,
+      probationDecisionNotes: payload.notes.trim(),
+      status: payload.decision === 'CONFIRM' ? 'Completed' : journey.status,
+      overallProgressPercent: payload.decision === 'CONFIRM' ? 100 : journey.overallProgressPercent,
+      version: (journey.version ?? 1) + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    onboardingJourneys[jIndex] = updated;
+    saveStorage('onboarding', onboardingJourneys);
+
+    const empIdx = employees.findIndex(
+      (e) => String(e.id) === String(journey.employeeId) || e.staffId === journey.staffId
+    );
+    if (empIdx >= 0) {
+      if (payload.decision === 'CONFIRM') {
+        employees[empIdx] = {
+          ...employees[empIdx],
+          status: 'Confirmed',
+          contractStatus: 'Permanent',
+          confirmationDate: payload.confirmationDate || new Date().toISOString().slice(0, 10),
+        };
+      } else if (payload.decision === 'REJECT') {
+        employees[empIdx] = {
+          ...employees[empIdx],
+          status: 'Terminated',
+          contractStatus: 'Inactive',
+        };
+      }
+      saveStorage('employees', employees);
+    }
+
     return updated;
   }
 
@@ -3620,6 +3706,574 @@ export class MockHrmSettingRepository implements IHrmSettingRepository {
     await sleep();
     this.setting = { ...payload };
     return { ...this.setting };
+  }
+}
+
+export const ACCESS_CONTROL_STORAGE_KEY = 'citadel_access_control_users_v1';
+const ACCESS_CONTROL_PENDING_KEY = 'citadel_access_control_pending_v1';
+const ACCESS_CONTROL_INVITES_KEY = 'citadel_access_control_invites_v1';
+
+interface StoredMockAccessUser extends ManagedUserAccount {
+  password?: string;
+}
+
+function buildInitialMockAccessUsers(): StoredMockAccessUser[] {
+  const nowIso = new Date().toISOString();
+  const baseUsers: Array<{
+    id: string;
+    staffId: string;
+    name: string;
+    email: string;
+    role: AssignableUserRole | 'PCCM_SUPER_ADMIN';
+    entityId: string;
+    entityName: string;
+    departmentId: string;
+    departmentName: string;
+    jobTitle: string;
+    activeSessionsCount?: number;
+  }> = [
+    {
+      id: 'emp-admin',
+      staffId: 'CGCC-000A',
+      name: 'Engr. Tunde Afolabi',
+      email: 'sysadmin@citadel.ng',
+      role: 'ADMIN',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-ict',
+      departmentName: 'ICT',
+      jobTitle: 'Enterprise Systems Administrator',
+      activeSessionsCount: 2,
+    },
+    {
+      id: 'emp-1',
+      staffId: 'CGCC-001',
+      name: 'Dr. Bukola Adeleke',
+      email: 'dr.adeleke@citadel.ng',
+      role: 'HR_STAFF',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-pccm',
+      departmentName: 'People, Culture & Change',
+      jobTitle: 'Chief People Officer',
+      activeSessionsCount: 1,
+    },
+    {
+      id: 'emp-hr-2',
+      staffId: 'CGCC-012',
+      name: 'Mrs. Sussan Afuwape',
+      email: 's.afuwape@thecitadelglobal.org',
+      role: 'HR_STAFF',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-pccm',
+      departmentName: 'People, Culture & Change',
+      jobTitle: 'People, Culture & Change Manager',
+      activeSessionsCount: 1,
+    },
+    {
+      id: 'emp-0',
+      staffId: 'CGCC-000',
+      name: 'Pastor Tunde Bakare',
+      email: 'pastor.bakare@citadel.ng',
+      role: 'BUSINESS_HEAD',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-so',
+      departmentName: "S.O.'s Office / Admin",
+      jobTitle: 'President & General Overseer',
+      activeSessionsCount: 1,
+    },
+    {
+      id: 'emp-2',
+      staffId: 'CGCC-002',
+      name: 'Engr. Femi Olatunji',
+      email: 'femi.olatunji@citadel.ng',
+      role: 'MANAGER',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-ict',
+      departmentName: 'ICT',
+      jobTitle: 'Head of Technology',
+      activeSessionsCount: 1,
+    },
+    {
+      id: 'emp-csog-1',
+      staffId: 'CSOG-001',
+      name: 'Mr. Omoaholo Omoakhalen',
+      email: 'omoaholo@citadel.ng',
+      role: 'DEPARTMENT_HEAD',
+      entityId: 'entity-csog',
+      entityName: 'Citadel School of Government',
+      departmentId: 'dept-csog-acad',
+      departmentName: 'Academy & Programmes',
+      jobTitle: 'Director School of Government',
+      activeSessionsCount: 1,
+    },
+    {
+      id: 'emp-3',
+      staffId: 'CGCC-003',
+      name: 'Nadia Safitri',
+      email: 'nadia@citadel.ng',
+      role: 'EMPLOYEE',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-ict',
+      departmentName: 'ICT',
+      jobTitle: 'Lead Product Designer',
+      activeSessionsCount: 1,
+    },
+    {
+      id: 'emp-4',
+      staffId: 'CGCC-004',
+      name: 'Bayu Wirawan',
+      email: 'bayu@citadel.ng',
+      role: 'EMPLOYEE',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-ict',
+      departmentName: 'ICT',
+      jobTitle: 'Senior Android Engineer',
+      activeSessionsCount: 1,
+    },
+    {
+      id: 'emp-6',
+      staffId: 'CGCC-006',
+      name: 'Jonathan Tan',
+      email: 'jonathan@citadel.ng',
+      role: 'EMPLOYEE',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-ict',
+      departmentName: 'ICT',
+      jobTitle: 'Backend & Offline Systems Lead',
+      activeSessionsCount: 0,
+    },
+    {
+      id: 'emp-8',
+      staffId: 'CGCC-008',
+      name: 'Grace Okafor',
+      email: 'grace.okafor@citadel.ng',
+      role: 'VIEWER',
+      entityId: 'entity-cgcc',
+      entityName: 'Citadel Global Community Church (CGCC)',
+      departmentId: 'dept-cgcc-fin',
+      departmentName: 'Finance',
+      jobTitle: 'Compliance Auditor (Viewer)',
+      activeSessionsCount: 1,
+    },
+  ];
+
+  return baseUsers.map((u) => {
+    const customPermissions = { grant: [], revoke: [] };
+    return {
+      ...u,
+      userId: u.id,
+      employeeId: u.id,
+      canonicalRole: normalizeRole(u.role) || 'EMPLOYEE',
+      avatarUrl: '',
+      isActive: true,
+      registrationStatus: 'active',
+      customPermissions,
+      permissions: getEffectivePermissionsForRoleAndOverrides(u.role, customPermissions),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  });
+}
+
+function loadMockAccessUsers(): StoredMockAccessUser[] {
+  if (typeof window === 'undefined') return buildInitialMockAccessUsers();
+  try {
+    const raw = window.localStorage.getItem(ACCESS_CONTROL_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {}
+  const initial = buildInitialMockAccessUsers();
+  saveMockAccessUsers(initial);
+  return initial;
+}
+
+function saveMockAccessUsers(users: StoredMockAccessUser[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ACCESS_CONTROL_STORAGE_KEY, JSON.stringify(users));
+    window.dispatchEvent(new CustomEvent('citadel:access-control-updated', { detail: users }));
+  } catch {}
+}
+
+function loadMockPendingRegistrations(): PendingRegistrationRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(ACCESS_CONTROL_PENDING_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  const seeded: PendingRegistrationRecord[] = [
+    {
+      id: 'pending-reg-1',
+      name: 'Kemi Adeyinka',
+      email: 'k.adeyinka@external-partner.org',
+      registrationStatus: 'pending_approval',
+      requestedAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+    },
+  ];
+  try {
+    window.localStorage.setItem(ACCESS_CONTROL_PENDING_KEY, JSON.stringify(seeded));
+  } catch {}
+  return seeded;
+}
+
+function saveMockPendingRegistrations(items: PendingRegistrationRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ACCESS_CONTROL_PENDING_KEY, JSON.stringify(items));
+  } catch {}
+}
+
+function loadMockInvitations(): WorkspaceInvitationRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(ACCESS_CONTROL_INVITES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+function saveMockInvitations(items: WorkspaceInvitationRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ACCESS_CONTROL_INVITES_KEY, JSON.stringify(items));
+  } catch {}
+}
+
+function stripPassword(user: StoredMockAccessUser): ManagedUserAccount {
+  const { password: _pw, ...publicAccount } = user;
+  return publicAccount;
+}
+
+export class MockAccessControlRepository implements IAccessControlRepository {
+  async getMetadata(): Promise<AccessControlMetadata> {
+    await sleep(import.meta.env.MODE === 'test' ? 0 : 40);
+    const users = loadMockAccessUsers();
+    const pending = loadMockPendingRegistrations();
+    const tierCounts = {
+      VIEWER: 0,
+      EMPLOYEE: 0,
+      MANAGER: 0,
+      HR_STAFF: 0,
+      ADMIN: 0,
+    };
+    let activeUsers = 0;
+    let inactiveUsers = 0;
+    let customOverridesCount = 0;
+
+    for (const u of users) {
+      if (u.isActive) activeUsers++;
+      else inactiveUsers++;
+      const canonical = normalizeRole(u.role) || 'EMPLOYEE';
+      tierCounts[canonical]++;
+      if ((u.customPermissions?.grant?.length || 0) > 0 || (u.customPermissions?.revoke?.length || 0) > 0) {
+        customOverridesCount++;
+      }
+    }
+
+    return {
+      roles: ROLE_BLUEPRINTS,
+      permissions: PERMISSION_CATALOG,
+      summary: {
+        totalUsers: users.length,
+        activeUsers,
+        inactiveUsers,
+        pendingApprovals: pending.length,
+        customOverridesCount,
+        tierCounts,
+      },
+    };
+  }
+
+  async getUsers(filter?: {
+    search?: string;
+    role?: string;
+    status?: string;
+    entityId?: string;
+  }): Promise<ManagedUserAccount[]> {
+    await sleep(import.meta.env.MODE === 'test' ? 0 : 40);
+    let list = loadMockAccessUsers().map(stripPassword);
+
+    if (filter?.search && filter.search.trim()) {
+      const q = filter.search.trim().toLowerCase();
+      list = list.filter(
+        (u) =>
+          u.name.toLowerCase().includes(q) ||
+          u.email.toLowerCase().includes(q) ||
+          u.staffId.toLowerCase().includes(q) ||
+          u.jobTitle.toLowerCase().includes(q) ||
+          u.departmentName.toLowerCase().includes(q)
+      );
+    }
+
+    if (filter?.role && filter.role !== 'ALL') {
+      const target = filter.role.toUpperCase();
+      list = list.filter(
+        (u) => u.role.toUpperCase() === target || u.canonicalRole.toUpperCase() === target
+      );
+    }
+
+    if (filter?.status && filter.status !== 'all') {
+      list = list.filter((u) => {
+        if (filter.status === 'active') return u.isActive && u.registrationStatus === 'active';
+        if (filter.status === 'inactive' || filter.status === 'suspended') return !u.isActive;
+        if (filter.status === 'custom') {
+          return u.customPermissions.grant.length > 0 || u.customPermissions.revoke.length > 0;
+        }
+        return true;
+      });
+    }
+
+    if (filter?.entityId && filter.entityId !== 'all') {
+      list = list.filter((u) => matchesEntityId(u.entityId, filter.entityId!));
+    }
+
+    return list;
+  }
+
+  async createUser(payload: CreateManagedUserPayload): Promise<ManagedUserAccount> {
+    await sleep(import.meta.env.MODE === 'test' ? 0 : 50);
+    const cleanEmail = payload.email.trim().toLowerCase();
+    const cleanName = payload.name.trim();
+    if (cleanName.length < 2) {
+      throw new Error('Full name must be at least 2 characters.');
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please provide a valid corporate email address.');
+    }
+    if (!payload.password || payload.password.length < 8 || !/[A-Za-z]/.test(payload.password) || !/\d/.test(payload.password)) {
+      throw new Error('Password must be at least 8 characters and include at least one letter and one number.');
+    }
+
+    const users = loadMockAccessUsers();
+    if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      throw new Error('A workspace user account with this email already exists.');
+    }
+
+    const entity = payload.entityId
+      ? findEntityById(entities, payload.entityId) || entities[0]
+      : entities[0];
+    const dept = payload.departmentId
+      ? departments.find((d) => String(d.id) === String(payload.departmentId))
+      : departments.find((d) => entity && matchesEntityId(d.entityId, entity.id));
+
+    const customPermissions = normalizeCustomPermissions(payload.customPermissions, payload.role);
+    const nowIso = new Date().toISOString();
+    const id = `usr-${Date.now()}`;
+    const staffId =
+      payload.staffId?.trim() ||
+      `${(entity?.shortCode || 'CGCC').toUpperCase()}-${String(100 + users.length + 1).padStart(3, '0')}`;
+
+    const created: StoredMockAccessUser = {
+      id,
+      userId: id,
+      employeeId: id,
+      staffId,
+      name: cleanName,
+      email: cleanEmail,
+      password: payload.password,
+      role: payload.role,
+      canonicalRole: normalizeRole(payload.role) || 'EMPLOYEE',
+      entityId: entity?.id || 'entity-cgcc',
+      entityName: entity?.name || 'Citadel Global Community Church (CGCC)',
+      departmentId: dept?.id || '',
+      departmentName: dept?.name || 'General Operations',
+      jobTitle: payload.jobTitle?.trim() || 'Staff Member',
+      avatarUrl: '',
+      isActive: payload.isActive ?? true,
+      registrationStatus: 'active',
+      customPermissions,
+      permissions: getEffectivePermissionsForRoleAndOverrides(payload.role, customPermissions),
+      activeSessionsCount: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    saveMockAccessUsers([created, ...users]);
+    return stripPassword(created);
+  }
+
+  async updateUser(id: string, payload: UpdateManagedUserPayload): Promise<ManagedUserAccount> {
+    await sleep(import.meta.env.MODE === 'test' ? 0 : 50);
+    const users = loadMockAccessUsers();
+    const idx = users.findIndex((u) => String(u.id) === String(id));
+    if (idx === -1) {
+      throw new Error('User account not found.');
+    }
+    const existing = users[idx];
+
+    if (payload.email) {
+      const cleanEmail = payload.email.trim().toLowerCase();
+      if (users.some((u, i) => i !== idx && u.email.toLowerCase() === cleanEmail)) {
+        throw new Error('Another workspace account is already using this email address.');
+      }
+    }
+
+    if (payload.password) {
+      if (payload.password.length < 8 || !/[A-Za-z]/.test(payload.password) || !/\d/.test(payload.password)) {
+        throw new Error('Password must be at least 8 characters and include at least one letter and one number.');
+      }
+    }
+
+    const nextRole = payload.role ?? existing.role;
+    const nextActive = payload.isActive !== undefined ? payload.isActive : existing.isActive;
+    const wasActiveAdmin = existing.isActive && normalizeRole(existing.role) === 'ADMIN';
+    const remainsActiveAdmin = nextActive && normalizeRole(nextRole) === 'ADMIN';
+
+    if (wasActiveAdmin && !remainsActiveAdmin) {
+      const otherAdmins = users.filter(
+        (u, i) => i !== idx && u.isActive && normalizeRole(u.role) === 'ADMIN'
+      );
+      if (otherAdmins.length === 0) {
+        throw new Error('Cannot demote or deactivate the last active System Administrator. Assign another Admin first.');
+      }
+    }
+
+    const entity =
+      payload.entityId !== undefined
+        ? findEntityById(entities, payload.entityId || '') || undefined
+        : undefined;
+    const dept =
+      payload.departmentId !== undefined
+        ? departments.find((d) => String(d.id) === String(payload.departmentId))
+        : undefined;
+
+    const rawOverrides =
+      payload.customPermissions !== undefined ? payload.customPermissions : existing.customPermissions;
+    const customPermissions = normalizeCustomPermissions(rawOverrides, nextRole);
+
+    const updated: StoredMockAccessUser = {
+      ...existing,
+      name: payload.name !== undefined ? payload.name.trim() : existing.name,
+      email: payload.email !== undefined ? payload.email.trim().toLowerCase() : existing.email,
+      role: nextRole,
+      canonicalRole: normalizeRole(nextRole) || 'EMPLOYEE',
+      entityId: payload.entityId !== undefined ? entity?.id || payload.entityId || '' : existing.entityId,
+      entityName: payload.entityId !== undefined ? entity?.name || existing.entityName : existing.entityName,
+      departmentId:
+        payload.departmentId !== undefined ? dept?.id || payload.departmentId || '' : existing.departmentId,
+      departmentName:
+        payload.departmentId !== undefined ? dept?.name || existing.departmentName : existing.departmentName,
+      jobTitle: payload.jobTitle !== undefined ? (payload.jobTitle || '').trim() : existing.jobTitle,
+      isActive: nextActive,
+      password: payload.password ? payload.password : existing.password,
+      customPermissions,
+      permissions: getEffectivePermissionsForRoleAndOverrides(nextRole, customPermissions),
+      activeSessionsCount: !nextActive || payload.password ? 0 : existing.activeSessionsCount,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const nextUsers = [...users];
+    nextUsers[idx] = updated;
+    saveMockAccessUsers(nextUsers);
+    return stripPassword(updated);
+  }
+
+  async toggleUserStatus(id: string, isActive: boolean): Promise<ManagedUserAccount> {
+    return this.updateUser(id, { isActive });
+  }
+
+  async getPendingRegistrations(): Promise<PendingRegistrationRecord[]> {
+    await sleep(import.meta.env.MODE === 'test' ? 0 : 30);
+    return loadMockPendingRegistrations();
+  }
+
+  async approvePendingRegistration(
+    userId: string,
+    payload?: {
+      role?: AssignableUserRole;
+      entityId?: string | null;
+      departmentId?: string | null;
+      jobTitle?: string | null;
+    }
+  ): Promise<ManagedUserAccount> {
+    await sleep(80);
+    const pending = loadMockPendingRegistrations();
+    const match = pending.find((p) => String(p.id) === String(userId));
+    if (!match) {
+      throw new Error('Pending registration request not found.');
+    }
+
+    const created = await this.createUser({
+      name: match.name,
+      email: match.email,
+      password: 'Password123!',
+      role: payload?.role || 'EMPLOYEE',
+      entityId: payload?.entityId || 'entity-cgcc',
+      departmentId: payload?.departmentId || null,
+      jobTitle: payload?.jobTitle || 'Staff Member',
+      isActive: true,
+    });
+
+    saveMockPendingRegistrations(pending.filter((p) => String(p.id) !== String(userId)));
+    return created;
+  }
+
+  async rejectPendingRegistration(userId: string, reason: string): Promise<void> {
+    await sleep(60);
+    if (!reason || reason.trim().length < 3) {
+      throw new Error('Please provide a brief rejection reason.');
+    }
+    const pending = loadMockPendingRegistrations();
+    saveMockPendingRegistrations(pending.filter((p) => String(p.id) !== String(userId)));
+  }
+
+  async getInvitations(): Promise<WorkspaceInvitationRecord[]> {
+    await sleep(import.meta.env.MODE === 'test' ? 0 : 30);
+    return loadMockInvitations();
+  }
+
+  async createInvitation(payload: {
+    email: string;
+    role?: AssignableUserRole;
+    entityId?: string | null;
+    departmentId?: string | null;
+    jobTitle?: string | null;
+    expiresInHours?: number;
+  }): Promise<WorkspaceInvitationRecord> {
+    await sleep(70);
+    const email = payload.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new Error('Please enter a valid work email address.');
+    }
+    const token = `inv_${Math.random().toString(36).slice(2, 12)}${Date.now().toString(36)}`;
+    const ttlHours = payload.expiresInHours ?? 72;
+    const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://citadelhr.vercel.app';
+
+    const record: WorkspaceInvitationRecord = {
+      id: `inv-${Date.now()}`,
+      email,
+      role: payload.role || 'EMPLOYEE',
+      entityId: payload.entityId || 'entity-cgcc',
+      departmentId: payload.departmentId || null,
+      jobTitle: payload.jobTitle || 'Staff Member',
+      status: 'pending',
+      inviteToken: token,
+      inviteUrl: `${origin}/?mode=register&email=${encodeURIComponent(email)}&invite=${encodeURIComponent(token)}`,
+      expiresAt,
+      createdAt: new Date().toISOString(),
+    };
+
+    const existing = loadMockInvitations();
+    saveMockInvitations([record, ...existing]);
+    return record;
   }
 }
 

@@ -146,6 +146,13 @@ export const GLOBAL_SEARCH_MODULES: SearchableModuleItem[] = [
     keywords: ['preferences', 'configuration', 'admin', 'options', 'setup'],
   },
   {
+    id: 'access-control',
+    label: 'Access Control',
+    section: 'SUPPORT & GOVERNANCE',
+    description: 'Add users, assign roles from Staff to Admin, and tune permissions',
+    keywords: ['roles', 'permissions', 'users', 'rbac', 'admin', 'access', 'privileges'],
+  },
+  {
     id: 'integrations',
     label: 'Integrations',
     section: 'SUPPORT & GOVERNANCE',

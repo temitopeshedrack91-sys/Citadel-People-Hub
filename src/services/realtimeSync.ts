@@ -42,7 +42,8 @@ export type RealtimeTable =
   | 'shifts'
   | 'overtimes'
   | 'hrm_settings'
-  | 'leave_categories';
+  | 'leave_categories'
+  | 'users';
 
 export type RealtimeEventType = 'INSERT' | 'UPDATE' | 'DELETE' | '*';
 

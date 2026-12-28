@@ -21,6 +21,7 @@ import {
   IOvertimeRepository,
   IHolidayRepository,
   IHrmSettingRepository,
+  IAccessControlRepository,
 } from './interfaces';
 import {
   AttendanceRecord,
@@ -87,6 +88,13 @@ import {
   HolidayRecord,
   HrmSettingRecord,
   PayrollMonthlySummaryRow,
+  AccessControlMetadata,
+  AssignableUserRole,
+  CreateManagedUserPayload,
+  ManagedUserAccount,
+  PendingRegistrationRecord,
+  UpdateManagedUserPayload,
+  WorkspaceInvitationRecord,
 } from '../types';
 import { AttendanceImportSnapshot, BiometricPunch, matchPunchesToStaff, summarizeDailyAttendance } from '../features/attendance-import';
 import { BiometricImportBatchResult } from './interfaces';
@@ -705,11 +713,28 @@ export class LaravelTalentRepository implements ITalentRepository {
 
   decideProbation(
     journeyId: string,
-    payload: { decision: 'CONFIRM' | 'EXTEND' | 'REJECT'; notes?: string; extendDays?: number; version?: number }
+    payload: {
+      decision: 'CONFIRM' | 'EXTEND' | 'REJECT';
+      notes: string;
+      confirmationDate?: string;
+      extensionMonths?: number;
+      extendDays?: number;
+      version?: number;
+    }
   ): Promise<OnboardingJourney> {
+    const extensionMonths =
+      payload.extensionMonths ??
+      (payload.extendDays ? Math.max(1, Math.min(6, Math.round(payload.extendDays / 30))) : undefined);
+    const bodyPayload: Record<string, unknown> = {
+      decision: payload.decision,
+      notes: payload.notes,
+      ...(payload.confirmationDate ? { confirmationDate: payload.confirmationDate } : {}),
+      ...(extensionMonths !== undefined ? { extensionMonths } : {}),
+      ...(payload.version !== undefined ? { version: payload.version } : {}),
+    };
     return requestLaravelData(`/onboarding-journeys/${encodeURIComponent(journeyId)}/probation-decision`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(bodyPayload),
     });
   }
 
@@ -2092,6 +2117,95 @@ export class LaravelHrmSettingRepository implements IHrmSettingRepository {
 
   save(payload: HrmSettingRecord): Promise<HrmSettingRecord> {
     return requestLaravelData<HrmSettingRecord>('/hrm-settings', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+}
+
+export class LaravelAccessControlRepository implements IAccessControlRepository {
+  getMetadata(): Promise<AccessControlMetadata> {
+    return requestLaravelData<AccessControlMetadata>('/admin/access-control/metadata');
+  }
+
+  getUsers(filter?: {
+    search?: string;
+    role?: string;
+    status?: string;
+    entityId?: string;
+  }): Promise<ManagedUserAccount[]> {
+    const params = new URLSearchParams();
+    if (filter?.search) params.set('search', filter.search);
+    if (filter?.role && filter.role !== 'ALL') params.set('role', filter.role);
+    if (filter?.status && filter.status !== 'all') params.set('status', filter.status);
+    if (filter?.entityId && filter.entityId !== 'all') params.set('entityId', filter.entityId);
+    return requestLaravelData<ManagedUserAccount[]>(`/admin/users${params.size ? `?${params}` : ''}`);
+  }
+
+  createUser(payload: CreateManagedUserPayload): Promise<ManagedUserAccount> {
+    return requestLaravelData<ManagedUserAccount>('/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  updateUser(id: string, payload: UpdateManagedUserPayload): Promise<ManagedUserAccount> {
+    return requestLaravelData<ManagedUserAccount>(`/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  toggleUserStatus(id: string, isActive: boolean): Promise<ManagedUserAccount> {
+    return requestLaravelData<ManagedUserAccount>(`/admin/users/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive }),
+    });
+  }
+
+  getPendingRegistrations(): Promise<PendingRegistrationRecord[]> {
+    return requestLaravelData<PendingRegistrationRecord[]>('/auth/registrations/pending');
+  }
+
+  async approvePendingRegistration(
+    userId: string,
+    payload?: {
+      role?: AssignableUserRole;
+      entityId?: string | null;
+      departmentId?: string | null;
+      jobTitle?: string | null;
+    }
+  ): Promise<ManagedUserAccount> {
+    const res = await requestLaravel<{ user: ManagedUserAccount }>(
+      `/auth/registrations/${encodeURIComponent(userId)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    );
+    return res.user;
+  }
+
+  async rejectPendingRegistration(userId: string, reason: string): Promise<void> {
+    await requestLaravel(`/auth/registrations/${encodeURIComponent(userId)}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  }
+
+  getInvitations(): Promise<WorkspaceInvitationRecord[]> {
+    return requestLaravelData<WorkspaceInvitationRecord[]>('/admin/invitations');
+  }
+
+  createInvitation(payload: {
+    email: string;
+    role?: AssignableUserRole;
+    entityId?: string | null;
+    departmentId?: string | null;
+    jobTitle?: string | null;
+    expiresInHours?: number;
+  }): Promise<WorkspaceInvitationRecord> {
+    return requestLaravelData<WorkspaceInvitationRecord>('/auth/invitations', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

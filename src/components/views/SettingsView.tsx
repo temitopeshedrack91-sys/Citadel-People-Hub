@@ -30,8 +30,13 @@ import { useOrganizationCatalog } from '../../hooks/useOrganizationCatalog';
 import { filterDepartmentsByEntity, findMatchingEntity } from '../../utils/orgMatcher';
 import { Badge } from '../common/Badge';
 import { CITADEL_GEC_ROSTER, CITADEL_ROLES_MATRIX, CITADEL_V1_REQUIREMENTS_FORM } from '../../data/mockData';
+import type { NavModule } from '../layout/Sidebar';
 
-export const SettingsView: React.FC = () => {
+interface SettingsViewProps {
+  onNavigate?: (module: NavModule) => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({ onNavigate }) => {
   const { currentUser, currentRole } = useAuth();
   const [activeTab, setActiveTab] = useState<'entities_depts' | 'gec_roster' | 'roles_matrix' | 'requirements_form'>('entities_depts');
   const {
@@ -617,6 +622,17 @@ export const SettingsView: React.FC = () => {
               <span className="text-xs font-bold px-2.5 py-1 bg-[#0B1F3A] text-white rounded-lg shadow-xs">
                 5 Standard Tiers
               </span>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('access-control')}
+                  data-testid="settings-open-access-control-btn"
+                  className="px-3 py-1.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Key className="w-3.5 h-3.5" />
+                  <span>Manage Live Users &amp; Permissions</span>
+                </button>
+              )}
             </div>
 
             <div className="overflow-x-auto custom-scrollbar">

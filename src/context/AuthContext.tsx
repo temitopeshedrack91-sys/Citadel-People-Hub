@@ -40,7 +40,7 @@ import {
   setRememberedEmail,
 } from '../services/laravelClient';
 import { realtimeSync } from '../services/realtimeSync';
-import { getRolePermissions, isManagerUser } from '../utils/rbac';
+import { getRolePermissions, getRolePermissionsForUser, isManagerUser } from '../utils/rbac';
 import { canUseLocalPersonaAuthentication, shouldUseLaravelBackend } from '../utils/authMode';
 
 const LOCAL_ACCOUNTS_KEY = 'citadel_local_accounts_v1';
@@ -445,6 +445,10 @@ function createLaravelPersona(user: {
   departmentName: string | null;
   jobTitle: string | null;
   avatarUrl?: string | null;
+  isActive?: boolean;
+  registrationStatus?: 'active' | 'pending_approval' | 'rejected';
+  permissions?: string[];
+  customPermissions?: { grant: string[]; revoke: string[] };
 }): PersonaOption {
   return {
     user: {
@@ -468,7 +472,10 @@ function createLaravelPersona(user: {
       departmentName: user.departmentName || '',
       jobTitle: user.jobTitle || '',
       avatarUrl: user.avatarUrl || '',
-      permissions: [],
+      isActive: user.isActive ?? true,
+      registrationStatus: user.registrationStatus ?? 'active',
+      permissions: Array.isArray(user.permissions) ? user.permissions : [],
+      customPermissions: user.customPermissions,
     },
     badgeLabel: user.role.replaceAll('_', ' '),
     description: `Authenticated account: ${user.email}`,
@@ -849,6 +856,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    // Check Admin Access Control locally managed users first in demo/offline mode
+    try {
+      const managedRaw = localStorage.getItem('citadel_access_control_users_v1');
+      if (managedRaw) {
+        const managedList = JSON.parse(managedRaw) as Array<any>;
+        const managedMatch = Array.isArray(managedList)
+          ? managedList.find((u) => String(u.email || '').toLowerCase() === cleanEmail)
+          : null;
+        if (managedMatch) {
+          if (managedMatch.isActive === false) {
+            throw new Error('Your workspace account is inactive or suspended. Please contact your Administrator.');
+          }
+          if (managedMatch.password && managedMatch.password !== password) {
+            throw new Error('Invalid corporate email or password. Please try again.');
+          }
+          setCurrentPersona(
+            createLaravelPersona({
+              id: managedMatch.id,
+              userId: managedMatch.userId || managedMatch.id,
+              employeeId: managedMatch.employeeId || managedMatch.id,
+              staffId: managedMatch.staffId || '',
+              name: managedMatch.name,
+              email: managedMatch.email,
+              role: managedMatch.role,
+              entityId: managedMatch.entityId || 'entity-cgcc',
+              entityName: managedMatch.entityName || 'Citadel Global Community Church (CGCC)',
+              departmentId: managedMatch.departmentId || null,
+              departmentName: managedMatch.departmentName || 'General Operations',
+              jobTitle: managedMatch.jobTitle || 'Staff Member',
+              isActive: managedMatch.isActive ?? true,
+              permissions: managedMatch.permissions || [],
+              customPermissions: managedMatch.customPermissions,
+            })
+          );
+          setSelectedEntityFilter(managedMatch.entityId || 'all');
+          persistLocalSessionFlag(remember, cleanEmail);
+          setIsAuthenticated(true);
+          return;
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && (err.message.includes('suspended') || err.message.includes('Invalid corporate email'))) {
+        throw err;
+      }
+    }
+
     // Check locally registered accounts first (works even after password reset)
     const localAccount = readLocalAccounts().find(
       (acc) => acc.email.toLowerCase() === cleanEmail
@@ -1076,8 +1129,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const permissions = useMemo<RolePermissions>(() => {
-    return getRolePermissions(currentPersona.user.role);
-  }, [currentPersona.user.role]);
+    return getRolePermissionsForUser(currentPersona.user);
+  }, [currentPersona.user]);
 
   const isManager = useMemo(() => isManagerUser(currentPersona.user), [currentPersona.user]);
 
@@ -1091,10 +1144,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     if (!backendEnabled || !isAuthenticated) return;
-    return realtimeSync.subscribe('employees', () => {
+    const unsubEmp = realtimeSync.subscribe('employees', () => {
       void refreshUser();
     });
+    const unsubUsers = realtimeSync.subscribe('users', () => {
+      void refreshUser();
+    });
+    return () => {
+      unsubEmp();
+      unsubUsers();
+    };
   }, [backendEnabled, isAuthenticated]);
+
+  useEffect(() => {
+    if (backendEnabled) return;
+    const handleLocalAccessUpdate = (ev: Event) => {
+      const updatedList = (ev as CustomEvent<any[]>).detail;
+      if (!Array.isArray(updatedList)) return;
+      setCurrentPersona((prev) => {
+        const match = updatedList.find(
+          (u) =>
+            String(u.email || '').toLowerCase() === String(prev.user.email || '').toLowerCase() ||
+            String(u.id || '') === String(prev.user.id || '')
+        );
+        if (!match) return prev;
+        return createLaravelPersona({
+          ...prev.user,
+          id: match.id || prev.user.id,
+          userId: match.userId || prev.user.userId,
+          employeeId: match.employeeId || prev.user.employeeId || null,
+          staffId: match.staffId ?? prev.user.staffId,
+          name: match.name ?? prev.user.name,
+          email: match.email ?? prev.user.email,
+          role: match.role ?? prev.user.role,
+          entityId: match.entityId ?? prev.user.entityId,
+          entityName: match.entityName ?? prev.user.entityName,
+          departmentId: match.departmentId ?? prev.user.departmentId,
+          departmentName: match.departmentName ?? prev.user.departmentName,
+          jobTitle: match.jobTitle ?? prev.user.jobTitle,
+          isActive: match.isActive ?? true,
+          permissions: match.permissions ?? prev.user.permissions,
+          customPermissions: match.customPermissions,
+        });
+      });
+    };
+    window.addEventListener('citadel:access-control-updated', handleLocalAccessUpdate);
+    return () => window.removeEventListener('citadel:access-control-updated', handleLocalAccessUpdate);
+  }, [backendEnabled]);
 
   const value = {
     currentUser: currentPersona.user,

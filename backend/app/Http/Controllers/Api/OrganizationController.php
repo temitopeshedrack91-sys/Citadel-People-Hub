@@ -269,7 +269,7 @@ class OrganizationController extends Controller
                 'HR_STAFF',
                 'HR',
                 'PCCM_SUPER_ADMIN',
-            ], true),
+            ], true) || RoleAuthorization::hasPermission($request->user(), 'manage_settings'),
             403,
             'Only HR or system administrators can manage organizational records.'
         );

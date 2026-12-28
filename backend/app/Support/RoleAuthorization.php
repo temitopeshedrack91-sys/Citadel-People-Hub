@@ -41,6 +41,171 @@ use Illuminate\Database\Eloquent\Builder;
  */
 class RoleAuthorization
 {
+    /** @var array<int, string> */
+    public const ASSIGNABLE_ROLES = [
+        'VIEWER',
+        'EMPLOYEE',
+        'MANAGER',
+        'DEPARTMENT_HEAD',
+        'BUSINESS_HEAD',
+        'HR_STAFF',
+        'ADMIN',
+    ];
+
+    /** @var array<int, array{key: string, label: string, description: string, category: string, riskLevel: string}> */
+    public const PERMISSION_CATALOG = [
+        ['key' => 'view_all_employees', 'label' => 'View All Employees', 'description' => 'Browse organization-wide staff profiles across entities and departments.', 'category' => 'Workforce & Directory', 'riskLevel' => 'standard'],
+        ['key' => 'manage_employees', 'label' => 'Manage Employees', 'description' => 'Create, edit, and maintain employee master records and hierarchy.', 'category' => 'Workforce & Directory', 'riskLevel' => 'elevated'],
+        ['key' => 'view_sensitive_data', 'label' => 'View Sensitive PII', 'description' => 'Inspect confidential compensation, bank details, BVN, and pension fields.', 'category' => 'Workforce & Directory', 'riskLevel' => 'critical'],
+        ['key' => 'manage_documents', 'label' => 'Manage Documents', 'description' => 'Upload, replace, and archive HR policies and personnel files.', 'category' => 'Workforce & Directory', 'riskLevel' => 'elevated'],
+        ['key' => 'apply_leave', 'label' => 'Apply for Leave', 'description' => 'Submit personal leave applications and view personal leave balances.', 'category' => 'Leave & Attendance', 'riskLevel' => 'standard'],
+        ['key' => 'approve_leave', 'label' => 'Approve Leave Requests', 'description' => 'Review, approve, or reject leave requests within reporting scope.', 'category' => 'Leave & Attendance', 'riskLevel' => 'elevated'],
+        ['key' => 'clock_in_out', 'label' => 'Clock In / Out', 'description' => 'Record attendance punches and submit weekly timesheets.', 'category' => 'Leave & Attendance', 'riskLevel' => 'standard'],
+        ['key' => 'create_task', 'label' => 'Create Project Tasks', 'description' => 'Create and assign operational tasks in Projects (Trellis).', 'category' => 'Projects & Collaboration', 'riskLevel' => 'standard'],
+        ['key' => 'edit_task', 'label' => 'Edit Project Tasks', 'description' => 'Update task statuses, checklists, and schedules.', 'category' => 'Projects & Collaboration', 'riskLevel' => 'standard'],
+        ['key' => 'delete_task', 'label' => 'Delete Project Tasks', 'description' => 'Remove project tasks from workspace boards.', 'category' => 'Projects & Collaboration', 'riskLevel' => 'elevated'],
+        ['key' => 'view_payroll', 'label' => 'View Payroll & Payslips', 'description' => 'Access personal payslips and permitted payroll summaries.', 'category' => 'Payroll & Finance', 'riskLevel' => 'standard'],
+        ['key' => 'manage_payroll', 'label' => 'Manage Payroll Runs', 'description' => 'Generate pay runs, salary templates, loans, and statutory tax schedules.', 'category' => 'Payroll & Finance', 'riskLevel' => 'critical'],
+        ['key' => 'manage_recruitment', 'label' => 'Manage Recruitment', 'description' => 'Oversee requisitions, job vacancies, candidates, and interview panels.', 'category' => 'Talent & Performance', 'riskLevel' => 'elevated'],
+        ['key' => 'manage_onboarding', 'label' => 'Manage Onboarding', 'description' => 'Run new-hire induction journeys and Day-90 probation decisions.', 'category' => 'Talent & Performance', 'riskLevel' => 'elevated'],
+        ['key' => 'manage_offboarding', 'label' => 'Manage Offboarding', 'description' => 'Endorse exits, verify notice periods, and clear separations.', 'category' => 'Talent & Performance', 'riskLevel' => 'elevated'],
+        ['key' => 'manage_performance', 'label' => 'Manage Performance', 'description' => 'Configure KPIs and evaluate appraisal cycles.', 'category' => 'Talent & Performance', 'riskLevel' => 'elevated'],
+        ['key' => 'export_reports', 'label' => 'Export Reports', 'description' => 'Generate and export workforce, leave, and attendance reports.', 'category' => 'Talent & Performance', 'riskLevel' => 'standard'],
+        ['key' => 'manage_settings', 'label' => 'Organization Settings', 'description' => 'Configure Citadel entities, departments, and HRM policy defaults.', 'category' => 'System & Governance', 'riskLevel' => 'critical'],
+        ['key' => 'manage_integrations', 'label' => 'Manage Integrations', 'description' => 'Configure webhooks, SMTP connectors, and identity links.', 'category' => 'System & Governance', 'riskLevel' => 'critical'],
+        ['key' => 'view_audit_logs', 'label' => 'View Audit Trail', 'description' => 'Inspect immutable security, payroll, and governance audit logs.', 'category' => 'System & Governance', 'riskLevel' => 'critical'],
+        ['key' => 'manage_access_control', 'label' => 'Manage Users & Access', 'description' => 'Add workspace users, assign role tiers, and tune user permissions.', 'category' => 'System & Governance', 'riskLevel' => 'critical'],
+    ];
+
+    /**
+     * All valid permission keys in the catalog.
+     *
+     * @return array<int, string>
+     */
+    public static function allPermissionKeys(): array
+    {
+        return array_map(fn (array $item) => $item['key'], self::PERMISSION_CATALOG);
+    }
+
+    /**
+     * Default permission keys granted by a given role before per-user overrides.
+     *
+     * @return array<int, string>
+     */
+    public static function defaultPermissionsForRole(?string $role): array
+    {
+        return match (self::canonical($role)) {
+            'ADMIN' => self::allPermissionKeys(),
+            'HR_STAFF' => [
+                'view_all_employees',
+                'manage_employees',
+                'view_sensitive_data',
+                'manage_documents',
+                'apply_leave',
+                'approve_leave',
+                'clock_in_out',
+                'create_task',
+                'edit_task',
+                'delete_task',
+                'view_payroll',
+                'manage_payroll',
+                'manage_recruitment',
+                'manage_onboarding',
+                'manage_offboarding',
+                'manage_performance',
+                'export_reports',
+            ],
+            'MANAGER' => [
+                'apply_leave',
+                'approve_leave',
+                'clock_in_out',
+                'create_task',
+                'edit_task',
+                'view_payroll',
+                'manage_recruitment',
+                'manage_offboarding',
+                'manage_performance',
+                'export_reports',
+            ],
+            'EMPLOYEE' => [
+                'apply_leave',
+                'clock_in_out',
+                'create_task',
+                'edit_task',
+                'view_payroll',
+            ],
+            'VIEWER' => [
+                'view_all_employees',
+                'view_payroll',
+                'export_reports',
+            ],
+            default => [],
+        };
+    }
+
+    /**
+     * Normalize custom per-user permission overrides into sanitized { grant, revoke } arrays.
+     *
+     * @param  array<string, mixed>|null  $raw
+     * @return array{grant: array<int, string>, revoke: array<int, string>}
+     */
+    public static function normalizeCustomPermissions(?array $raw, ?string $role = null): array
+    {
+        $valid = self::allPermissionKeys();
+        $grantRaw = is_array($raw['grant'] ?? null) ? $raw['grant'] : [];
+        $revokeRaw = is_array($raw['revoke'] ?? null) ? $raw['revoke'] : [];
+
+        $grant = array_values(array_unique(array_filter(
+            array_map(fn ($v) => is_string($v) ? trim($v) : '', $grantRaw),
+            fn (string $key) => in_array($key, $valid, true)
+        )));
+
+        $revoke = array_values(array_unique(array_filter(
+            array_map(fn ($v) => is_string($v) ? trim($v) : '', $revokeRaw),
+            fn (string $key) => in_array($key, $valid, true) && ! in_array($key, $grant, true)
+        )));
+
+        if ($role !== null) {
+            $defaults = self::defaultPermissionsForRole($role);
+            // Only keep overrides that actually differ from the role's baseline.
+            $grant = array_values(array_diff($grant, $defaults));
+            $revoke = array_values(array_intersect($revoke, $defaults));
+
+            // System Admin always retains core access-control capability to prevent self-lockout.
+            if (self::canonical($role) === 'ADMIN') {
+                $revoke = array_values(array_diff($revoke, ['manage_access_control']));
+            }
+        }
+
+        return [
+            'grant' => $grant,
+            'revoke' => $revoke,
+        ];
+    }
+
+    /**
+     * Compute effective permission keys for a user (role baseline + custom grants - custom revocations).
+     *
+     * @return array<int, string>
+     */
+    public static function effectivePermissions(User $user): array
+    {
+        $defaults = self::defaultPermissionsForRole($user->role);
+        $overrides = self::normalizeCustomPermissions(
+            is_array($user->custom_permissions) ? $user->custom_permissions : null,
+            $user->role
+        );
+
+        $merged = array_values(array_unique(array_merge($defaults, $overrides['grant'])));
+
+        return array_values(array_diff($merged, $overrides['revoke']));
+    }
+
+    public static function hasPermission(User $user, string $permission): bool
+    {
+        return in_array($permission, self::effectivePermissions($user), true);
+    }
+
     public static function canonical(?string $role): ?string
     {
         return match (strtoupper(trim($role ?? ''))) {

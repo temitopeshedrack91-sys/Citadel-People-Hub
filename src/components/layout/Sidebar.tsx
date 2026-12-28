@@ -28,6 +28,7 @@ import {
   StickyNote,
   HelpCircle,
   ReceiptText,
+  KeyRound,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -57,6 +58,7 @@ export type NavModule =
   | 'integrations'
   | 'ai-assistant'
   | 'settings'
+  | 'access-control'
   | 'audit-logs'
   | 'governance'
   | 'approvals'
@@ -272,6 +274,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: 'Governance Hub',
           icon: ShieldCheck,
           visible: canAccessModule(currentUser || currentRole, 'governance'),
+        },
+        {
+          id: 'access-control' as NavModule,
+          label: 'Access Control',
+          icon: KeyRound,
+          visible: canAccessModule(currentUser || currentRole, 'access-control'),
         },
         {
           id: 'settings' as NavModule,

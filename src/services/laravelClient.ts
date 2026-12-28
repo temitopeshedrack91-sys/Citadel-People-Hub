@@ -145,6 +145,9 @@ export function inferRealtimeTablesFromPath(path: string): string[] {
   if (path.startsWith('/claims')) return ['claim_requests'];
   if (path.startsWith('/team-notes')) return ['team_notes'];
   if (path.startsWith('/governance')) return ['profile_change_requests', 'employee_lifecycle_events', 'employees'];
+  if (path.startsWith('/admin/users') || path.startsWith('/admin/invitations') || path.startsWith('/auth/registrations') || path.startsWith('/auth/invitations')) {
+    return ['users', 'employees'];
+  }
   return [];
 }
 

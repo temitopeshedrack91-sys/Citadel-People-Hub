@@ -26,6 +26,7 @@ import {
   StickyNote,
   HelpCircle,
   ReceiptText,
+  KeyRound,
   CheckSquare,
   ChevronRight,
 } from 'lucide-react';
@@ -74,6 +75,7 @@ const MODULE_ICON_MAP: Record<NavModule, React.ComponentType<{ className?: strin
   governance: ShieldCheck,
   settings: Settings,
   'audit-logs': ShieldCheck,
+  'access-control': KeyRound,
   approvals: ShieldCheck,
   birthdays: Calendar,
 };
