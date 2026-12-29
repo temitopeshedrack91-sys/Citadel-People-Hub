@@ -5,6 +5,7 @@ export interface StepItem {
   id: string | number;
   title: string;
   subtitle?: string;
+  badge?: number | string;
   isCompleted?: boolean;
 }
 
@@ -12,7 +13,7 @@ export interface ChevronStepperProps {
   steps: StepItem[];
   currentStep: number; // 1-based index
   onStepClick?: (stepIndex: number) => void;
-  variant?: 'compact' | 'detailed' | 'numbered' | 'breadcrumb';
+  variant?: 'compact' | 'detailed' | 'numbered' | 'breadcrumb' | 'tabs';
   ariaLabel?: string;
   className?: string;
 }
@@ -26,42 +27,48 @@ export const ChevronStepper: React.FC<ChevronStepperProps> = ({
   className = '',
 }) => {
   const isBreadcrumb = variant === 'breadcrumb';
+  const isTabs = variant === 'tabs';
 
-  if (isBreadcrumb) {
+  if (isBreadcrumb || isTabs) {
     return (
       <nav
-        aria-label={ariaLabel || 'Breadcrumb Stepper'}
+        aria-label={ariaLabel || (isTabs ? 'Section Stepper' : 'Breadcrumb Stepper')}
         className={`w-full overflow-x-auto no-scrollbar ${className}`}
       >
-        <div className="inline-flex items-stretch gap-0.5 min-w-max">
+        <div className={`inline-flex items-stretch gap-1 min-w-max ${isTabs ? 'w-full' : ''}`}>
           {steps.map((step, index) => {
             const stepNumber = index + 1;
             const isActive = stepNumber === currentStep;
-            const isCompleted = stepNumber < currentStep || step.isCompleted;
+            const isCompleted = !isTabs && (stepNumber < currentStep || step.isCompleted);
             const isFirst = index === 0;
             const isLast = index === steps.length - 1;
             const isClickable = !!onStepClick;
+            const notch = isTabs ? 12 : 10;
 
             let clipStyle: React.CSSProperties = {};
             if (isFirst && !isLast) {
               clipStyle = {
-                clipPath: 'polygon(0% 0%, calc(100% - 10px) 0%, 100% 50%, calc(100% - 10px) 100%, 0% 100%)',
+                clipPath: `polygon(0% 0%, calc(100% - ${notch}px) 0%, 100% 50%, calc(100% - ${notch}px) 100%, 0% 100%)`,
               };
             } else if (isLast && !isFirst) {
               clipStyle = {
-                clipPath: 'polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%, 10px 50%)',
+                clipPath: `polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%, ${notch}px 50%)`,
               };
             } else if (!isFirst && !isLast) {
               clipStyle = {
-                clipPath: 'polygon(0% 0%, calc(100% - 10px) 0%, 100% 50%, calc(100% - 10px) 100%, 0% 100%, 10px 50%)',
+                clipPath: `polygon(0% 0%, calc(100% - ${notch}px) 0%, 100% 50%, calc(100% - ${notch}px) 100%, 0% 100%, ${notch}px 50%)`,
               };
             }
 
-            const stepStyle = isActive
-              ? 'bg-[#0B1F3A] text-white font-semibold'
-              : isCompleted
-                ? 'bg-[#E8EEF6] hover:bg-[#DCE6F5] text-[#1E293B] font-semibold'
-                : 'bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#475569] font-medium';
+            const stepStyle = isTabs
+              ? isActive
+                ? 'bg-[#174EA6] text-white font-bold shadow-xs'
+                : 'bg-white hover:bg-[#F1F5F9] text-[#1E293B] font-semibold'
+              : isActive
+                ? 'bg-[#0B1F3A] text-white font-semibold'
+                : isCompleted
+                  ? 'bg-[#E8EEF6] hover:bg-[#DCE6F5] text-[#1E293B] font-semibold'
+                  : 'bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#475569] font-medium';
 
             return (
               <button
@@ -71,11 +78,30 @@ export const ChevronStepper: React.FC<ChevronStepperProps> = ({
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onStepClick && onStepClick(stepNumber)}
                 style={clipStyle}
-                className={`py-1.5 text-[11px] leading-tight tracking-tight transition-colors select-none whitespace-nowrap ${stepStyle} ${
-                  isFirst ? 'pl-3 pr-4 rounded-l-md' : isLast ? 'pl-4 pr-3.5 rounded-r-md' : 'pl-4 pr-4'
-                } ${isClickable ? 'cursor-pointer' : 'cursor-default'}`}
+                className={`${
+                  isTabs
+                    ? `flex-1 py-2.5 text-xs inline-flex items-center justify-center gap-1.5 ${
+                        isFirst ? 'pl-4 pr-5 rounded-l-lg' : isLast ? 'pl-5 pr-4 rounded-r-lg' : 'pl-5 pr-5'
+                      }`
+                    : `py-1.5 text-[11px] inline-flex items-center gap-1.5 ${
+                        isFirst ? 'pl-3 pr-4 rounded-l-md' : isLast ? 'pl-4 pr-3.5 rounded-r-md' : 'pl-4 pr-4'
+                      }`
+                } leading-tight tracking-tight transition-colors select-none whitespace-nowrap ${stepStyle} ${
+                  isClickable ? 'cursor-pointer' : 'cursor-default'
+                }`}
               >
-                {step.title}
+                <span>{step.title}</span>
+                {step.badge !== undefined && (
+                  <span
+                    className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full font-bold ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[#EFF6FF] text-[#174EA6]'
+                    }`}
+                  >
+                    {step.badge}
+                  </span>
+                )}
               </button>
             );
           })}

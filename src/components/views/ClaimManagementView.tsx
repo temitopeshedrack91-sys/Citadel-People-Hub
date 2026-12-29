@@ -28,6 +28,7 @@ import {
   getClaimActionPermissions,
   isClaimOwnedByUser,
 } from '../../utils/hrisAuditHelpers';
+import { ChevronStepper } from '../common/ChevronStepper';
 
 /** Safely coerce decimal strings returned by MySQL/Laravel (e.g. "145000.00") to finite numbers. */
 function toMoneyNumber(value: unknown): number {
@@ -726,51 +727,39 @@ export const ClaimManagementView: React.FC = () => {
         </div>
       </section>
 
-      {/* Architectural Underline Navigation Tabs */}
-      <div className="border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1">
-        <nav className="flex items-center gap-1" aria-label="Claims views">
-          {[
-            { key: 'all', label: 'All Claim Requests', count: claims.length, visible: baseClaimPerms.canViewAllTab },
-            { key: 'my-claims', label: 'My Claims', visible: true },
-            { key: 'pending', label: 'Pending Review', count: metrics.pendingCount, visible: true },
-            { key: 'approved', label: 'Approved & Unsettled', count: metrics.approvedCount, visible: true },
-            { key: 'paid', label: 'Settled / Paid', count: metrics.paidCount, visible: true },
-            { key: 'events-types', label: 'Events & Expense Categories', visible: baseClaimPerms.canManageConfig },
-          ]
-            .filter((tab) => tab.visible)
-            .map((tab) => {
-              const isActive = activeTab === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key as TabKey)}
-                  className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
-                    isActive
-                      ? 'text-[#174EA6]'
-                      : 'text-slate-500 hover:text-slate-900'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  {typeof tab.count === 'number' && (
-                    <span
-                      className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
-                        isActive
-                          ? 'bg-[#EFF6FF] text-[#174EA6] font-semibold'
-                          : 'bg-slate-100 text-slate-600 font-medium'
-                      }`}
-                    >
-                      {tab.count}
-                    </span>
-                  )}
-                  {isActive && (
-                    <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-                  )}
-                </button>
-              );
-            })}
-        </nav>
-      </div>
+      {/* Reusable Chevron Stepper Navigation for Claims Views */}
+      {(() => {
+        const visibleClaimTabs = (
+          [
+            { id: 'all', title: 'All Claim Requests', badge: claims.length, visible: baseClaimPerms.canViewAllTab },
+            { id: 'my-claims', title: 'My Claims', visible: true },
+            { id: 'pending', title: 'Pending Review', badge: metrics.pendingCount, visible: true },
+            { id: 'approved', title: 'Approved & Unsettled', badge: metrics.approvedCount, visible: true },
+            { id: 'paid', title: 'Settled / Paid', badge: metrics.paidCount, visible: true },
+            { id: 'events-types', title: 'Events & Expense Categories', visible: baseClaimPerms.canManageConfig },
+          ] as Array<{ id: TabKey; title: string; badge?: number; visible: boolean }>
+        ).filter((tab) => tab.visible);
+
+        const activeStepIndex = Math.max(
+          1,
+          visibleClaimTabs.findIndex((t) => t.id === activeTab) + 1
+        );
+
+        return (
+          <div className="bg-[#F6F5F1] border border-[#D8D6D0] rounded-xl p-1.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <ChevronStepper
+              variant="tabs"
+              ariaLabel="Claims views"
+              steps={visibleClaimTabs.map(({ id, title, badge }) => ({ id, title, badge }))}
+              currentStep={activeStepIndex}
+              onStepClick={(stepNumber) => {
+                const chosen = visibleClaimTabs[stepNumber - 1];
+                if (chosen) setActiveTab(chosen.id);
+              }}
+            />
+          </div>
+        );
+      })()}
 
       {/* TAB CONTENT: CLAIMS LEDGER (Desktop Table + Responsive Mobile Cards) */}
       {activeTab !== 'events-types' && (

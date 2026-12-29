@@ -194,9 +194,8 @@
   }
 
   #citadel-hub-header {
-    background: rgba(234, 234, 234, 0.96);
-    backdrop-filter: blur(8px);
-    border-color: #D4D4D4;
+    background: #FFFFFF;
+    border-color: #E2E8F0;
   }
 
   #citadel-hub-sidebar {

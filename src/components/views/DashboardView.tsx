@@ -625,22 +625,22 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35, ease: EXECUTIVE_EASE }}
-          className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200/80"
+          className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[#D4D4D4]"
         >
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] mb-1.5">
-              <span className="font-semibold uppercase tracking-[0.11em] text-[#174EA6]">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs mb-2">
+              <span className="font-bold uppercase tracking-[0.11em] text-[#174EA6]">
                 People, Culture &amp; Change · Workforce Overview
               </span>
-              <span className="text-slate-300 hidden sm:inline" aria-hidden="true">|</span>
-              <span className="font-mono text-[11px] text-slate-400">
+              <span className="text-[#94A3B8] hidden sm:inline" aria-hidden="true">|</span>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-white border border-[#D4D4D4] font-mono text-xs font-semibold text-[#0F172A] shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
                 {formattedBriefDate}
               </span>
             </div>
-            <h1 className="font-editorial text-[32px] sm:text-[38px] font-normal text-slate-900 tracking-[-0.02em] leading-[1.08]">
+            <h1 className="font-editorial text-[32px] sm:text-[38px] font-normal text-[#0F172A] tracking-[-0.02em] leading-[1.08]">
               {greeting}, {greetingName}
             </h1>
-            <p className="text-xs text-slate-500 mt-1.5 tracking-[0.005em]">
+            <p className="text-[13px] font-semibold text-[#1E293B] mt-2 tracking-[0.005em]">
               Citadel Global Community Church, Citadel Holdings &amp; Citadel School of Government
             </p>
           </div>
