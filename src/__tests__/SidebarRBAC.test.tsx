@@ -75,13 +75,15 @@ describe('Sidebar RBAC & Visual Hierarchy (<Sidebar />)', () => {
     );
   };
 
-  // 1. Pure Black Background & Readable Contrast
-  describe('1. Sidebar Black Background & Contrast Styling', () => {
-    it('renders sidebar with pure black background class (bg-black) and zinc borders', () => {
+  // 1. Soft #EAEAEA Background & High-Contrast Readable Text
+  describe('1. Sidebar #EAEAEA Background & Contrast Styling', () => {
+    it('renders sidebar with #EAEAEA background, soft divider border, and high-contrast dark text (never pure black)', () => {
       renderSidebarWithRole('ADMIN');
       const aside = screen.getByTestId('citadel-sidebar');
-      expect(aside).toHaveClass('bg-black');
-      expect(aside).toHaveClass('border-zinc-800');
+      expect(aside).toHaveClass('bg-[#EAEAEA]');
+      expect(aside).toHaveClass('border-[#D4D4D4]');
+      expect(aside).toHaveClass('text-[#111827]');
+      expect(aside).not.toHaveClass('bg-black');
     });
 
     it('applies high-contrast active styling with Royal Blue accent (#174EA6) to current item', () => {

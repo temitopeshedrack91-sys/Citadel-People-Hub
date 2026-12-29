@@ -175,7 +175,7 @@ export const Header: React.FC<HeaderProps> = ({
       <header
         id="citadel-hub-header"
         data-testid="citadel-header"
-        className="w-full bg-white/95 backdrop-blur-sm border-b border-slate-200/80 sticky top-0 z-40"
+        className="w-full bg-[#EAEAEA]/95 backdrop-blur-sm border-b border-[#D4D4D4] sticky top-0 z-40"
       >
         <div className="w-full px-3.5 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 sm:gap-6">
           {/* Left: Mobile Toggle & Brand Logo */}
@@ -183,7 +183,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onToggleSidebar}
-              className="lg:hidden p-2 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 transition shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174EA6]/30"
+              className="lg:hidden p-2 text-[#1E293B] hover:text-[#0B1F3A] rounded-lg hover:bg-white/75 transition shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#174EA6]/30"
               title="Toggle Navigation Menu"
               aria-label="Toggle Navigation Menu"
             >
@@ -204,10 +204,10 @@ export const Header: React.FC<HeaderProps> = ({
                 className="h-7 w-7 object-contain rounded"
               />
               <div className="hidden min-[420px]:flex flex-col">
-                <span className="font-display text-[13px] font-bold text-slate-900 tracking-tight leading-none">
+                <span className="font-display text-[13px] font-bold text-[#0B1F3A] tracking-tight leading-none">
                   Citadel
                 </span>
-                <span className="text-[10px] text-slate-500 font-medium tracking-wide mt-0.5">
+                <span className="text-[10px] text-[#475569] font-semibold tracking-wide mt-0.5">
                   People Hub
                 </span>
               </div>
@@ -219,7 +219,7 @@ export const Header: React.FC<HeaderProps> = ({
             onSubmit={handleSearchSubmit}
             className="relative flex-1 max-w-md hidden sm:block mx-auto"
           >
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#475569] pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
@@ -233,13 +233,13 @@ export const Header: React.FC<HeaderProps> = ({
                 setSearchQuery(e.target.value);
                 setIsGlobalSearchOpen(true);
               }}
-              className="w-full pl-9 pr-14 py-2 bg-[#F5F7FA] hover:bg-slate-100/70 border border-[#E5E7EB] rounded-lg text-xs text-[#111827] font-medium placeholder:text-[#64748B] focus:outline-none focus:border-[#174EA6] focus:bg-white focus:ring-2 focus:ring-[#174EA6]/15 transition cursor-pointer"
+              className="w-full pl-9 pr-14 py-2 bg-white hover:bg-white border border-[#D4D4D4] rounded-lg text-xs text-[#111827] font-medium placeholder:text-[#475569] focus:outline-none focus:border-[#174EA6] focus:bg-white focus:ring-2 focus:ring-[#174EA6]/15 transition cursor-pointer"
             />
             <button
               type="button"
               onClick={() => setIsGlobalSearchOpen(true)}
               aria-label="Open global search (Cmd+K)"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 text-[10px] font-mono font-semibold text-slate-500 bg-white border border-slate-200/90 px-1.5 py-0.5 rounded cursor-pointer hover:border-slate-300"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 text-[10px] font-mono font-semibold text-[#334155] bg-[#EAEAEA] border border-[#D4D4D4] px-1.5 py-0.5 rounded cursor-pointer hover:border-[#94A3B8]"
             >
               <Command className="w-2.5 h-2.5" />
               <span>K</span>
