@@ -20,6 +20,7 @@ import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { Employee, ExitRequest } from '../../types';
 import { employeeRepository, offboardingRepository } from '../../services';
 import { isHrOrAdminUser } from '../../utils/rbac';
+import { ChevronStepper } from '../common/ChevronStepper';
 
 export type { ExitRequest };
 
@@ -473,44 +474,31 @@ export const OffboardingView: React.FC = () => {
         </div>
       </section>
 
-      {/* Architectural Underline Navigation */}
-      <div className="border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1">
-        <nav className="flex items-center gap-1" role="tablist" aria-label="Offboarding sections">
-          {[
-            { id: 'requests' as const, label: 'Active Exits', count: exitRequests.length },
-            { id: 'clearance' as const, label: 'Department Clearances' },
-            { id: 'lifecycle' as const, label: 'SOP Policy Charter' },
-          ].map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
-                  active ? 'text-[#174EA6]' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {typeof tab.count === 'number' && (
-                  <span
-                    className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
-                      active ? 'bg-[#EFF6FF] text-[#174EA6]' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-                {active && (
-                  <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {/* Reusable Chevron Stepper Navigation */}
+      {(() => {
+        const offboardingTabs = [
+          { id: 'requests' as const, title: 'Active Exits', badge: exitRequests.length },
+          { id: 'clearance' as const, title: 'Department Clearances' },
+          { id: 'lifecycle' as const, title: 'SOP Policy Charter' },
+        ];
+        const activeIndex = Math.max(
+          1,
+          offboardingTabs.findIndex((t) => t.id === activeTab) + 1
+        );
+        return (
+          <ChevronStepper
+            variant="tabs"
+            asTabList
+            ariaLabel="Offboarding sections"
+            steps={offboardingTabs}
+            currentStep={activeIndex}
+            onStepClick={(stepNumber) => {
+              const target = offboardingTabs[stepNumber - 1];
+              if (target) setActiveTab(target.id);
+            }}
+          />
+        );
+      })()}
 
       {/* TAB 1: ACTIVE EXIT REQUESTS WORKFLOW */}
       {activeTab === 'requests' && (

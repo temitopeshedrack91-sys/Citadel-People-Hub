@@ -38,6 +38,7 @@ import {
   isManagerUser,
 } from '../../utils/rbac';
 import { Badge } from '../common/Badge';
+import { ChevronStepper } from '../common/ChevronStepper';
 import { CitadelLogo } from '../brand/CitadelLogo';
 import { ShiftSchedulesPanel } from '../attendance/ShiftSchedulesPanel';
 import {
@@ -762,76 +763,32 @@ export const AttendanceView: React.FC = () => {
         )}
       </div>
 
-      {/* View Tabs — crisp architectural underline navigation */}
-      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1" role="tablist">
-        <button
-          role="tab"
-          aria-selected={activeTab === 'daily_summary'}
-          onClick={() => setActiveTab('daily_summary')}
-          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'daily_summary'
-              ? 'text-[#174EA6]'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <Fingerprint className="w-3.5 h-3.5" />
-          <span>Import &amp; Daily Summary</span>
-          {activeTab === 'daily_summary' && (
-            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-          )}
-        </button>
-
-        <button
-          role="tab"
-          aria-selected={activeTab === 'schedules'}
-          onClick={() => setActiveTab('schedules')}
-          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'schedules'
-              ? 'text-[#174EA6]'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <Building className="w-3.5 h-3.5" />
-          <span>Shift Schedules &amp; Policies</span>
-          {activeTab === 'schedules' && (
-            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-          )}
-        </button>
-
-        <button
-          role="tab"
-          aria-selected={activeTab === 'overtime'}
-          onClick={() => setActiveTab('overtime')}
-          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'overtime'
-              ? 'text-[#174EA6]'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <Clock className="w-3.5 h-3.5" />
-          <span>Overtime ({overtimes.length})</span>
-          {activeTab === 'overtime' && (
-            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-          )}
-        </button>
-
-        <button
-          role="tab"
-          aria-selected={activeTab === 'timesheets'}
-          onClick={() => setActiveTab('timesheets')}
-          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'timesheets'
-              ? 'text-[#174EA6]'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <CalendarDays className="w-3.5 h-3.5" />
-          <span>Weekly Timesheets</span>
-          {activeTab === 'timesheets' && (
-            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-          )}
-        </button>
-      </div>
+      {/* Reusable Chevron Stepper Navigation Tabs */}
+      {(() => {
+        const attendanceTabs = [
+          { id: 'daily_summary' as const, title: 'Import & Daily Summary' },
+          { id: 'schedules' as const, title: 'Shift Schedules & Policies' },
+          { id: 'overtime' as const, title: 'Overtime', badge: overtimes.length },
+          { id: 'timesheets' as const, title: 'Weekly Timesheets' },
+        ];
+        const activeIndex = Math.max(
+          1,
+          attendanceTabs.findIndex((t) => t.id === activeTab) + 1
+        );
+        return (
+          <ChevronStepper
+            variant="tabs"
+            asTabList
+            ariaLabel="Attendance sections"
+            steps={attendanceTabs}
+            currentStep={activeIndex}
+            onStepClick={(stepNumber) => {
+              const target = attendanceTabs[stepNumber - 1];
+              if (target) setActiveTab(target.id);
+            }}
+          />
+        );
+      })()}
 
       {activeTab === 'daily_summary' ? (
         <div className="space-y-5">

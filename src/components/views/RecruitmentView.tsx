@@ -30,6 +30,7 @@ import {
 import { RecruitmentRequisition, CitadelEntity, CitadelDepartment, Employee, Candidate, CandidateInterview, JobVacancy } from '../../types';
 import { talentRepository, organizationRepository, employeeRepository, recruitmentPipelineRepository } from '../../services';
 import { Badge } from '../common/Badge';
+import { ChevronStepper } from '../common/ChevronStepper';
 import { CreateRequisitionModal } from '../recruitment/CreateRequisitionModal';
 import { HiringProtocolPanel } from '../recruitment/HiringProtocolPanel';
 
@@ -462,80 +463,31 @@ export const RecruitmentView: React.FC = () => {
         </div>
       )}
 
-      {/* Architectural Underline Sub Tabs */}
-      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'requisitions'}
-          onClick={() => setActiveTab('requisitions')}
-          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'requisitions'
-              ? 'text-[#174EA6]'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <Briefcase className="w-3.5 h-3.5" />
-          <span>Active Requisitions</span>
-          <span
-            className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
-              activeTab === 'requisitions'
-                ? 'bg-[#EFF6FF] text-[#174EA6] font-semibold'
-                : 'bg-slate-100 text-slate-600 font-medium'
-            }`}
-          >
-            {requisitions.length}
-          </span>
-          {activeTab === 'requisitions' && (
-            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-          )}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'candidates'}
-          onClick={() => setActiveTab('candidates')}
-          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'candidates'
-              ? 'text-[#174EA6]'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>Candidate Pipeline</span>
-          <span
-            className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
-              activeTab === 'candidates'
-                ? 'bg-[#EFF6FF] text-[#174EA6] font-semibold'
-                : 'bg-slate-100 text-slate-600 font-medium'
-            }`}
-          >
-            {candidates.length}
-          </span>
-          {activeTab === 'candidates' && (
-            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-          )}
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'sop_stages'}
-          onClick={() => setActiveTab('sop_stages')}
-          className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'sop_stages'
-              ? 'text-[#174EA6]'
-              : 'text-slate-500 hover:text-slate-900'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>10-Stage Hiring Protocol</span>
-          {activeTab === 'sop_stages' && (
-            <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-          )}
-        </button>
-      </div>
+      {/* Reusable Chevron Stepper Section Tabs */}
+      {(() => {
+        const recruitmentTabs = [
+          { id: 'requisitions' as const, title: 'Active Requisitions', badge: requisitions.length },
+          { id: 'candidates' as const, title: 'Candidate Pipeline', badge: candidates.length },
+          { id: 'sop_stages' as const, title: '10-Stage Hiring Protocol' },
+        ];
+        const activeIndex = Math.max(
+          1,
+          recruitmentTabs.findIndex((t) => t.id === activeTab) + 1
+        );
+        return (
+          <ChevronStepper
+            variant="tabs"
+            asTabList
+            ariaLabel="Recruitment sections"
+            steps={recruitmentTabs}
+            currentStep={activeIndex}
+            onStepClick={(stepNumber) => {
+              const target = recruitmentTabs[stepNumber - 1];
+              if (target) setActiveTab(target.id);
+            }}
+          />
+        );
+      })()}
 
       {/* TAB 1: ACTIVE REQUISITIONS */}
       {activeTab === 'requisitions' && (

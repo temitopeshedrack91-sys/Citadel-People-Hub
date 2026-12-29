@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { employeeRepository, governanceRepository, leaveRepository } from '../../services';
+import { ChevronStepper } from '../common/ChevronStepper';
 import type { Employee, LeaveRequest } from '../../types';
 import {
   WORKBOOK_PROJECT_SCOPE,
@@ -616,54 +617,38 @@ export const WorkbookHubView: React.FC = () => {
         </div>
       )}
 
-      {/* Architectural Underline Navigation Tabs */}
-      <div className="border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1">
-        <nav role="tablist" aria-label="Governance Hub Sections" className="flex items-center gap-1">
-          {(
-            (isRegularEmployee
-              ? [
-                  { id: 'approvals', label: 'My Bio-Data & Lifecycle', count: pendingApprovalsCount },
-                  { id: 'org', label: 'Org & Reporting Structure', count: WORKBOOK_DEPARTMENTS.length },
-                ]
-              : [
-                  { id: 'approvals', label: 'Master Data & Lifecycle', count: pendingApprovalsCount },
-                  { id: 'org', label: 'Org & Role Governance', count: WORKBOOK_DEPARTMENTS.length },
-                  { id: 'recruitment', label: '10-Stage Hiring Gate' },
-                  { id: 'migration', label: 'Migration & Reports' },
-                  { id: 'readiness', label: 'V1 Readiness & Audit', count: openDecisionsCount },
-                ]) as Array<{ id: HubTab; label: string; count?: number }>
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`gov-tab-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                  active ? 'text-[#174EA6]' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {typeof tab.count === 'number' && (
-                  <span
-                    className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
-                      active ? 'bg-[#EFF6FF] text-[#174EA6]' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-                {active && (
-                  <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {/* Reusable Chevron Stepper Navigation Tabs */}
+      {(() => {
+        const governanceTabs: Array<{ id: HubTab; title: string; badge?: number; testId: string }> = isRegularEmployee
+          ? [
+              { id: 'approvals', title: 'My Bio-Data & Lifecycle', badge: pendingApprovalsCount, testId: 'gov-tab-approvals' },
+              { id: 'org', title: 'Org & Reporting Structure', badge: WORKBOOK_DEPARTMENTS.length, testId: 'gov-tab-org' },
+            ]
+          : [
+              { id: 'approvals', title: 'Master Data & Lifecycle', badge: pendingApprovalsCount, testId: 'gov-tab-approvals' },
+              { id: 'org', title: 'Org & Role Governance', badge: WORKBOOK_DEPARTMENTS.length, testId: 'gov-tab-org' },
+              { id: 'recruitment', title: '10-Stage Hiring Gate', testId: 'gov-tab-recruitment' },
+              { id: 'migration', title: 'Migration & Reports', testId: 'gov-tab-migration' },
+              { id: 'readiness', title: 'V1 Readiness & Audit', badge: openDecisionsCount, testId: 'gov-tab-readiness' },
+            ];
+        const activeIndex = Math.max(
+          1,
+          governanceTabs.findIndex((t) => t.id === activeTab) + 1
+        );
+        return (
+          <ChevronStepper
+            variant="tabs"
+            asTabList
+            ariaLabel="Governance Hub Sections"
+            steps={governanceTabs}
+            currentStep={activeIndex}
+            onStepClick={(stepNumber) => {
+              const target = governanceTabs[stepNumber - 1];
+              if (target) setActiveTab(target.id);
+            }}
+          />
+        );
+      })()}
 
       {/* =========================================================================
           TAB 1: MASTER DATA APPROVALS & LIFECYCLE

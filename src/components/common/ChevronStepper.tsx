@@ -6,6 +6,7 @@ export interface StepItem {
   title: string;
   subtitle?: string;
   badge?: number | string;
+  testId?: string;
   isCompleted?: boolean;
 }
 
@@ -14,6 +15,7 @@ export interface ChevronStepperProps {
   currentStep: number; // 1-based index
   onStepClick?: (stepIndex: number) => void;
   variant?: 'compact' | 'detailed' | 'numbered' | 'breadcrumb' | 'tabs';
+  asTabList?: boolean;
   ariaLabel?: string;
   className?: string;
 }
@@ -23,6 +25,7 @@ export const ChevronStepper: React.FC<ChevronStepperProps> = ({
   currentStep,
   onStepClick,
   variant = 'numbered',
+  asTabList = false,
   ariaLabel,
   className = '',
 }) => {
@@ -35,7 +38,10 @@ export const ChevronStepper: React.FC<ChevronStepperProps> = ({
         aria-label={ariaLabel || (isTabs ? 'Section Stepper' : 'Breadcrumb Stepper')}
         className={`w-full overflow-x-auto no-scrollbar ${className}`}
       >
-        <div className={`inline-flex items-stretch gap-1 min-w-max ${isTabs ? 'w-full' : ''}`}>
+        <div
+          role={isTabs && asTabList ? 'tablist' : undefined}
+          className={`inline-flex items-stretch gap-1 min-w-max ${isTabs ? 'w-full' : ''}`}
+        >
           {steps.map((step, index) => {
             const stepNumber = index + 1;
             const isActive = stepNumber === currentStep;
@@ -74,8 +80,11 @@ export const ChevronStepper: React.FC<ChevronStepperProps> = ({
               <button
                 key={step.id}
                 type="button"
+                role={isTabs && asTabList ? 'tab' : undefined}
+                aria-selected={isTabs && asTabList ? isActive : undefined}
+                aria-current={!(isTabs && asTabList) && isActive ? 'page' : undefined}
+                data-testid={step.testId}
                 disabled={!isClickable}
-                aria-current={isActive ? 'page' : undefined}
                 onClick={() => onStepClick && onStepClick(stepNumber)}
                 style={clipStyle}
                 className={`${

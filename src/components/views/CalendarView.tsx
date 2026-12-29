@@ -17,6 +17,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { isHrOrAdminUser, isManagerUser, normalizeRole } from '../../utils/rbac';
 import { buildCalendarIcs } from '../../utils/hrisAuditHelpers';
+import { ChevronStepper } from '../common/ChevronStepper';
 
 export interface CalendarEventItem {
   id: string;
@@ -424,24 +425,24 @@ export const CalendarView: React.FC = () => {
         </div>
       </div>
 
-      {/* Category filter pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar" role="tablist">
-        {['All', 'Meeting', 'Holiday', 'TownHall', 'Leave', 'Birthday'].map((cat) => (
-          <button
-            key={cat}
-            role="tab"
-            aria-selected={activeCategory === cat}
-            onClick={() => setActiveCategory(cat)}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-              activeCategory === cat
-                ? 'bg-[#D4AF37] text-slate-950 shadow-xs'
-                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-            }`}
-          >
-            {cat}
-          </button>
-        ))}
-      </div>
+      {/* Reusable Chevron Stepper Category Filter */}
+      {(() => {
+        const calendarCategories = ['All', 'Meeting', 'Holiday', 'TownHall', 'Leave', 'Birthday'];
+        const activeIndex = Math.max(1, calendarCategories.indexOf(activeCategory) + 1);
+        return (
+          <ChevronStepper
+            variant="tabs"
+            asTabList
+            ariaLabel="Calendar event categories"
+            steps={calendarCategories.map((cat) => ({ id: cat, title: cat }))}
+            currentStep={activeIndex}
+            onStepClick={(stepNumber) => {
+              const target = calendarCategories[stepNumber - 1];
+              if (target) setActiveCategory(target);
+            }}
+          />
+        );
+      })()}
 
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.03)] p-5 space-y-4">
         <div className="flex items-center justify-between pb-1">

@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useRealtimeTable } from '../../hooks/useRealtimeTable';
 import { isHrOrAdminUser, filterEmployeesForUser } from '../../utils/rbac';
+import { ChevronStepper } from '../common/ChevronStepper';
 import {
   performanceRepository,
   employeeRepository,
@@ -986,52 +987,38 @@ export const PerformanceView: React.FC = () => {
         </div>
       </section>
 
-      {/* Architectural Underline Navigation */}
-      <div className="border-b border-slate-200 overflow-x-auto no-scrollbar -mx-1 px-1">
-        <nav className="flex items-center gap-1" role="tablist" aria-label="Performance sections">
-          {[
-            { id: 'reviews' as const, label: 'Appraisals & Reviews', count: reviews.length },
-            { id: 'kpis' as const, label: 'KPI Library', count: kpis.length },
-            {
-              id: 'training' as const,
-              label: 'Training & Learning',
-              count: trainingSessions.length,
-              testId: 'performance-training-tab',
-            },
-            { id: 'framework' as const, label: 'Appraisal Framework' },
-            { id: 'okrs' as const, label: 'Strategic OKRs' },
-          ].map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={tab.testId}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative px-3.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
-                  active ? 'text-[#174EA6]' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {typeof tab.count === 'number' && (
-                  <span
-                    className={`text-[11px] tabular-nums px-1.5 py-0.25 rounded-full ${
-                      active ? 'bg-[#EFF6FF] text-[#174EA6]' : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-                {active && (
-                  <span className="absolute inset-x-0 -bottom-px h-0.5 bg-[#174EA6] rounded-full" />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      {/* Reusable Chevron Stepper Navigation */}
+      {(() => {
+        const performanceTabs = [
+          { id: 'reviews' as const, title: 'Appraisals & Reviews', badge: reviews.length },
+          { id: 'kpis' as const, title: 'KPI Library', badge: kpis.length },
+          {
+            id: 'training' as const,
+            title: 'Training & Learning',
+            badge: trainingSessions.length,
+            testId: 'performance-training-tab',
+          },
+          { id: 'framework' as const, title: 'Appraisal Framework' },
+          { id: 'okrs' as const, title: 'Strategic OKRs' },
+        ];
+        const activeIndex = Math.max(
+          1,
+          performanceTabs.findIndex((t) => t.id === activeTab) + 1
+        );
+        return (
+          <ChevronStepper
+            variant="tabs"
+            asTabList
+            ariaLabel="Performance sections"
+            steps={performanceTabs}
+            currentStep={activeIndex}
+            onStepClick={(stepNumber) => {
+              const target = performanceTabs[stepNumber - 1];
+              if (target) setActiveTab(target.id);
+            }}
+          />
+        );
+      })()}
 
       {/* TAB 1: APPRAISALS & REVIEWS */}
       {activeTab === 'reviews' && (
