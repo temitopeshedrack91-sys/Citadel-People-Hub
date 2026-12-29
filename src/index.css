@@ -17,7 +17,7 @@
 
   --muted: #EAEAEA;
   --border: #D4D4D4;
-  --surface-dark: #EAEAEA;
+  --surface-dark: #111827;
 
   --citadel-ink: #111827;
   --citadel-muted: #475569;
@@ -200,8 +200,8 @@
   }
 
   #citadel-hub-sidebar {
-    background: #EAEAEA;
-    border-color: #D4D4D4;
+    background: var(--surface-dark);
+    border-color: rgba(255, 255, 255, 0.08);
   }
 
   #citadel-hub-sidebar nav,
@@ -210,8 +210,8 @@
   }
 
   #citadel-hub-sidebar button.bg-zinc-900 {
-    background-color: rgba(11, 31, 58, 0.08);
-    border-color: rgba(11, 31, 58, 0.16);
+    background-color: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.16);
   }
 
   main {
@@ -269,7 +269,7 @@
   }
 
   #citadel-hub-sidebar .custom-scrollbar::-webkit-scrollbar-thumb {
-    background: rgba(15, 23, 42, 0.22);
+    background: rgba(255, 255, 255, 0.16);
   }
 
   main table {
