@@ -521,4 +521,67 @@ describe('Citadel Approved 18-Column Payroll Schedule & Formula Parity', () => {
     expect(screen.getByText('Okafor, Adaeze')).toBeInTheDocument();
     expect(screen.getByText('Balogun, Chinedu')).toBeInTheDocument();
   });
+
+  it('populates Basic, Housing, Transport, Monthly Gross, Earning/Day, and NSITF for pre-migration legacy rows with zeroed new columns', () => {
+    const legacyItem: PayrollItem = {
+      id: 'legacy-1',
+      payroll_run_id: 'run-dec-2026',
+      employee_id: 'emp-1',
+      employee: {
+        id: 'emp-1',
+        first_name: 'Tunde',
+        last_name: 'Bakare',
+        full_name: 'Tunde Bakare',
+        staff_id: 'CGCC-000',
+      },
+      // Simulate pre-migration DB default 0.00 columns
+      basic_monthly: 0,
+      housing_monthly: 0,
+      transport_monthly: 0,
+      other_monthly_allowance: 0,
+      monthly_gross: 0,
+      days_in_month: 30,
+      days_worked: 30,
+      earning_per_day: 0,
+      month_gross: 0,
+      leave_allowance: 0,
+      total_gross_with_leave: 0,
+      // Real legacy columns preserved in DB
+      basic_salary: 360000,
+      allowance_total: 540000,
+      gross_salary: 900000,
+      provident_fund_deduction: 72000,
+      tax_deduction: 90000,
+      total_deduction: 162000,
+      net_payable: 738000,
+      net_salary: 738000,
+      employer_pf_contribution: 90000,
+      nsitf_contribution: 0,
+      payment_status: 'paid',
+    };
+
+    render(
+      <CitadelPayrollScheduleModal
+        run={buildDraftRun({ status: 'paid' })}
+        items={[legacyItem]}
+        loading={false}
+        employees={[]}
+        assignments={[]}
+        currentUserId="hr-user-1"
+        useMakerCheckerFlow={true}
+        onClose={vi.fn()}
+        onSaveItem={vi.fn()}
+        onMarkPaid={vi.fn()}
+        onViewPayslip={vi.fn()}
+        onExportBankCsv={vi.fn()}
+      />
+    );
+
+    // Must show real ₦900,000.00 Monthly Gross, ₦360,000.00 Basic, ₦270,000.00 Housing/Transport, ₦30,000.00 Earning/Day, ₦9,000.00 NSITF
+    expect(screen.getAllByText(/900,000\.00/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/360,000\.00/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/270,000\.00/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(/30,000\.00/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/9,000\.00/).length).toBeGreaterThanOrEqual(1);
+  });
 });

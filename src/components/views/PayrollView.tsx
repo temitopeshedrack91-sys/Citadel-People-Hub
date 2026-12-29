@@ -1618,23 +1618,23 @@ export const PayrollView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 animate-fade-in text-slate-800">
+    <div className="payroll-ledger-surface rounded-xl border border-[#E5DFD3] p-4 sm:p-6 space-y-6 animate-fade-in text-[#1C2129]">
       {/* Loading State */}
       {loading && (
         <div className="flex flex-col items-center justify-center py-20">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#174EA6] mb-4"></div>
-          <p className="text-slate-500 text-sm font-medium">Loading payroll data...</p>
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#A8894C] mb-4"></div>
+          <p className="text-[#666B73] text-xs font-medium tracking-wide">Loading payroll ledger...</p>
         </div>
       )}
 
       {/* Data Load Error */}
       {dataLoadError && !loading && (
-        <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-800 px-6 py-4 rounded-xl text-sm">
-          <p className="font-bold">Unable to load some payroll data</p>
-          <p className="mt-1">{dataLoadError}</p>
+        <div role="alert" className="bg-[#FBF2F3] border border-[#DFB6BC] text-[#7D2230] px-5 py-4 rounded-lg text-sm">
+          <p className="font-semibold">Unable to load some payroll data</p>
+          <p className="mt-1 text-xs">{dataLoadError}</p>
           <button
             onClick={() => void loadData()}
-            className="mt-3 text-xs text-[#174EA6] underline hover:text-[#0B1F3A] cursor-pointer"
+            className="mt-3 text-xs text-[#141920] underline hover:text-[#8A6B30] cursor-pointer font-medium"
           >
             Retry
           </button>
@@ -1643,12 +1643,12 @@ export const PayrollView: React.FC = () => {
 
       {/* Toast Notification */}
       {actionSuccessMessage && (
-        <div className="fixed top-5 right-5 z-50 flex items-center gap-3 bg-[#0B1F3A] text-white px-5 py-3 rounded-xl shadow-xl border border-slate-700 animate-slide-in">
-          <CheckCircle2 className="w-5 h-5 text-white shrink-0" />
-          <span className="text-sm font-semibold">{actionSuccessMessage}</span>
+        <div className="fixed top-5 right-5 z-50 flex items-center gap-3 bg-[#141920] text-[#FAF7F0] px-5 py-3 rounded-lg shadow-xl border border-[#B89658]/50 animate-slide-in">
+          <CheckCircle2 className="w-4 h-4 text-[#C8A86B] shrink-0" />
+          <span className="text-xs font-medium tracking-wide">{actionSuccessMessage}</span>
           <button
             onClick={() => setActionSuccessMessage(null)}
-            className="text-white/60 hover:text-white ml-2"
+            className="text-[#9AA1AC] hover:text-white ml-2 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1659,192 +1659,227 @@ export const PayrollView: React.FC = () => {
       {actionErrorMessage && (
         <div
           role="alert"
-          className="fixed top-20 right-5 z-50 flex items-center gap-3 bg-rose-950 text-white px-5 py-3 rounded-xl shadow-xl border border-rose-400/50 animate-slide-in"
+          className="fixed top-20 right-5 z-50 flex items-center gap-3 bg-[#5A1822] text-[#FAF7F0] px-5 py-3 rounded-lg shadow-xl border border-[#9E4552] animate-slide-in"
         >
-          <AlertCircle className="w-5 h-5 text-rose-300 shrink-0" />
-          <span className="text-sm font-semibold">{actionErrorMessage}</span>
+          <AlertCircle className="w-4 h-4 text-[#F3B8C0] shrink-0" />
+          <span className="text-xs font-medium">{actionErrorMessage}</span>
           <button
             type="button"
             onClick={() => setActionErrorMessage(null)}
-            className="text-white/70 hover:text-white ml-2"
+            className="text-white/70 hover:text-white ml-2 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* Header Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-slate-200 pb-5">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-            <Banknote className="w-3.5 h-3.5 text-[#174EA6]" />
-            <span>Citadel Payroll</span>
+      {/* Deep Ink Private-Bank Masthead */}
+      <div className="rounded-xl overflow-hidden border border-[#242B36]">
+        <div className="px-5 sm:px-6 py-5 bg-[#141920] text-[#F7F4EE] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-4 min-w-0">
+            {/* Octagonal Brass Monogram Crest */}
+            <div aria-hidden="true" className="w-11 h-11 shrink-0 hidden sm:flex items-center justify-center">
+              <svg viewBox="0 0 40 40" className="w-11 h-11">
+                <polygon
+                  points="12,2 28,2 38,12 38,28 28,38 12,38 2,28 2,12"
+                  fill="#191F28"
+                  stroke="#B89658"
+                  strokeWidth="1.2"
+                />
+                <polygon
+                  points="13.5,5 26.5,5 35,13.5 35,26.5 26.5,35 13.5,35 5,26.5 5,13.5"
+                  fill="none"
+                  stroke="#B89658"
+                  strokeOpacity="0.35"
+                  strokeWidth="0.75"
+                />
+                <text
+                  x="20"
+                  y="25.5"
+                  textAnchor="middle"
+                  fill="#D2B274"
+                  fontFamily="Newsreader, Georgia, serif"
+                  fontSize="18"
+                  fontWeight="500"
+                >
+                  C
+                </text>
+              </svg>
+            </div>
+
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-[0.18em] text-[#C8A86B]">
+                <Banknote className="w-3.5 h-3.5 text-[#C8A86B]" strokeWidth={1.6} />
+                <span>Citadel Payroll</span>
+              </div>
+              <h1 className="font-editorial text-2xl sm:text-[27px] font-medium tracking-[-0.01em] text-[#FAF7F0] leading-tight">
+                Payroll & Compensation Management
+              </h1>
+              <p className="text-xs text-[#A3A9B3] max-w-2xl">
+                Set staff salaries, run monthly or partial-month payroll, edit Days Worked, Leave Allowance, and ETR % per employee, and submit for approval.
+              </p>
+            </div>
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Payroll & Compensation Management
-          </h1>
-          <p className="text-xs text-slate-500 max-w-2xl">
-            Set staff salaries, run monthly or partial-month payroll, edit Days Worked, Leave Allowance, and ETR % per employee, and submit for approval.
-          </p>
+
+          {/* Global Action Buttons */}
+          {payrollPerms.canManagePayroll && (
+            <div className="flex items-center flex-wrap gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setStatutoryDraft({ ...statutoryRates, payeBrackets: statutoryRates.payeBrackets.map((b) => ({ ...b })) });
+                  setStatutoryErrors([]);
+                  setIsStatutoryModalOpen(true);
+                }}
+                className="flex items-center gap-1.5 bg-[#1B222C] hover:bg-[#232B37] text-[#EAE4D7] border border-[#353D4B] hover:border-[#B89658]/60 px-3 py-2 rounded-md text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Sliders className="w-3.5 h-3.5 text-[#C8A86B]" strokeWidth={1.6} />
+                <span>Statutory Rates</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setStructureFormError(null);
+                  setIsTemplateModalOpen(true);
+                }}
+                className="flex items-center gap-1.5 bg-[#1B222C] hover:bg-[#232B37] text-[#EAE4D7] border border-[#353D4B] hover:border-[#B89658]/60 px-3 py-2 rounded-md text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Building className="w-3.5 h-3.5 text-[#C8A86B]" strokeWidth={1.6} />
+                <span>New Structure</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAssignmentFormError(null);
+                  setIsAssignmentModalOpen(true);
+                }}
+                className="flex items-center gap-1.5 bg-[#1B222C] hover:bg-[#232B37] text-[#EAE4D7] border border-[#353D4B] hover:border-[#B89658]/60 px-3 py-2 rounded-md text-xs font-medium transition-colors cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5 text-[#C8A86B]" strokeWidth={1.6} />
+                <span>Assign Staff</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openPayRunWizardForMonth(summaryMonth)}
+                className="flex items-center gap-1.5 bg-[#B49254] hover:bg-[#9E7E43] text-[#141920] px-4 py-2 rounded-md text-xs font-semibold border border-[#C6A76C] transition-colors active:scale-[0.98] cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-[#141920]" strokeWidth={2} />
+                <span>Generate Pay Run</span>
+              </button>
+            </div>
+          )}
         </div>
-
-        {/* Global Action Buttons */}
-        {payrollPerms.canManagePayroll && (
-          <div className="flex items-center flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setStatutoryDraft({ ...statutoryRates, payeBrackets: statutoryRates.payeBrackets.map((b) => ({ ...b })) });
-                setStatutoryErrors([]);
-                setIsStatutoryModalOpen(true);
-              }}
-              className="flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <Sliders className="w-3.5 h-3.5 text-slate-500" />
-              <span>Statutory Rates</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setStructureFormError(null);
-                setIsTemplateModalOpen(true);
-              }}
-              className="flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <Building className="w-3.5 h-3.5 text-slate-500" />
-              <span>New Structure</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setAssignmentFormError(null);
-                setIsAssignmentModalOpen(true);
-              }}
-              className="flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-            >
-              <Users className="w-3.5 h-3.5 text-slate-500" />
-              <span>Assign Staff</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openPayRunWizardForMonth(summaryMonth)}
-              className="flex items-center gap-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white px-4 py-2 rounded-lg text-xs font-semibold border border-[#174EA6] transition-colors active:scale-[0.98] cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-white" />
-              <span>Generate Pay Run</span>
-            </button>
-          </div>
-        )}
+        <div className="payroll-gold-rule" />
       </div>
 
-      {/* KPI Stats Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* Engraved 4-Card KPI Ledger Band */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         {/* Total YTD Payout */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+        <div className="payroll-ledger-card rounded-lg border p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A7E86]">
             <span>YTD Payroll Volume</span>
-            <DollarSign className="w-4 h-4 text-[#174EA6]" />
+            <DollarSign className="w-3.5 h-3.5 text-[#A8894C]" strokeWidth={1.6} />
           </div>
-          <div className="mt-3 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <div className="mt-2.5 font-editorial text-[26px] font-medium tracking-tight text-[#141920] tabular-nums leading-tight">
             {formatMoney(metrics.totalGrossYtd)}
           </div>
-          <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
-            <span className="text-emerald-700 font-semibold">{runs.length} pay cycle{runs.length === 1 ? '' : 's'}</span>
+          <div className="mt-3 pt-2.5 border-t border-[#ECE7DC] text-xs text-[#6A6F78] flex items-center justify-between">
+            <span className="text-[#1F563D] font-semibold">{runs.length} pay cycle{runs.length === 1 ? '' : 's'}</span>
             <span>All entities</span>
           </div>
         </div>
 
-        {/* Latest Net Disbursement */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+        {/* Latest Net Disbursement — Featured Brass-Framed Folio Card */}
+        <div className="bg-[#F5EFE1] rounded-lg border border-[#C5A66B] p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.12em] text-[#7E622E]">
             <span>Latest Net Payout</span>
-            <TrendingUp className="w-4 h-4 text-emerald-700" />
+            <TrendingUp className="w-3.5 h-3.5 text-[#8D6E35]" strokeWidth={1.6} />
           </div>
-          <div className="mt-3 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <div className="mt-2.5 font-editorial text-[26px] font-semibold tracking-tight text-[#141920] tabular-nums leading-tight">
             {formatMoney(metrics.latestNet)}
           </div>
-          <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between gap-2">
-            <span className="text-slate-800 font-semibold truncate">{runs[0]?.run_number || 'No cycle'}</span>
-            <span className="shrink-0 tabular-nums">{runs[0]?.pay_date || 'N/A'}</span>
+          <div className="mt-3 pt-2.5 border-t border-[#DFD2B6] text-xs text-[#5C5343] flex items-center justify-between gap-2">
+            <span className="text-[#141920] font-semibold truncate">{runs[0]?.run_number || 'No cycle'}</span>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums">{runs[0]?.pay_date || 'N/A'}</span>
           </div>
         </div>
 
         {/* Assigned Staff on Structure */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+        <div className="payroll-ledger-card rounded-lg border p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A7E86]">
             <span>Structure Coverage</span>
-            <Users className="w-4 h-4 text-[#174EA6]" />
+            <Users className="w-3.5 h-3.5 text-[#A8894C]" strokeWidth={1.6} />
           </div>
-          <div className="mt-3 flex items-baseline justify-between gap-2">
-            <div className="text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <div className="mt-2.5 flex items-baseline justify-between gap-2">
+            <div className="font-editorial text-[26px] font-medium tracking-tight text-[#141920] tabular-nums leading-tight">
               {metrics.assignedStaffCount}{' '}
-              <span className="text-sm font-normal text-slate-400">/ {employees.length} Staff</span>
+              <span className="font-sans text-xs font-normal text-[#858991]">/ {employees.length} Staff</span>
             </div>
-            <span className="text-xs font-semibold text-[#174EA6] tabular-nums">
+            <span className="text-xs font-semibold text-[#8A6B30] tabular-nums">
               {metrics.coveragePct}%
             </span>
           </div>
-          <div className="mt-2.5 space-y-1.5">
+          <div className="mt-3 space-y-1.5">
             <div
               role="progressbar"
               aria-label="Salary structure coverage"
               aria-valuenow={metrics.coveragePct}
               aria-valuemin={0}
               aria-valuemax={100}
-              className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden"
+              className="w-full h-1 bg-[#EAE4D7] rounded-full overflow-hidden"
             >
               <div
-                className="h-full bg-[#174EA6] rounded-full transition-all duration-300"
+                className="h-full bg-[#A8894C] rounded-full transition-all duration-300"
                 style={{ width: `${metrics.coveragePct}%` }}
               />
             </div>
-            <div className="text-xs text-slate-500 flex items-center justify-between">
-              <span className="font-medium text-slate-700">{metrics.structuresCount} salary tiers</span>
+            <div className="text-xs text-[#6A6F78] flex items-center justify-between">
+              <span className="font-medium text-[#2A303A]">{metrics.structuresCount} salary tiers</span>
               <span>{Math.max(0, employees.length - metrics.assignedStaffCount)} unassigned</span>
             </div>
           </div>
         </div>
 
         {/* Active Staff Loans */}
-        <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">
+        <div className="payroll-ledger-card rounded-lg border p-5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A7E86]">
             <span>Revolving Loans</span>
-            <CreditCard className="w-4 h-4 text-slate-600" />
+            <CreditCard className="w-3.5 h-3.5 text-[#7A7E86]" strokeWidth={1.6} />
           </div>
-          <div className="mt-3 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <div className="mt-2.5 font-editorial text-[26px] font-medium tracking-tight text-[#141920] tabular-nums leading-tight">
             {formatMoney(metrics.totalLoanRemaining)}
           </div>
-          <div className="mt-2 pt-2 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
-            <span className="text-slate-800 font-semibold">{metrics.activeLoansCount} active loan{metrics.activeLoansCount === 1 ? '' : 's'}</span>
+          <div className="mt-3 pt-2.5 border-t border-[#ECE7DC] text-xs text-[#6A6F78] flex items-center justify-between">
+            <span className="text-[#141920] font-semibold">{metrics.activeLoansCount} active loan{metrics.activeLoansCount === 1 ? '' : 's'}</span>
             <span>Auto-deducted</span>
           </div>
         </div>
       </div>
 
-      {/* Simple 3-Step Payroll Guide & Compact Statutory Rules Strip */}
+      {/* Engraved 3-Step Payroll Guide & Compact Statutory Rules Strip */}
       {payrollPerms.canManagePayroll && (
         <div className="space-y-3">
           {/* Plain-English 3-Step Workflow Guide */}
-          <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="payroll-ledger-card border rounded-lg overflow-hidden">
+            <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E8E2D6]">
               <button
                 type="button"
                 onClick={() => setActiveTab(metrics.assignedStaffCount < employees.length ? 'assignments' : 'structures')}
-                className="text-left p-3 rounded-lg bg-slate-50/80 hover:bg-blue-50/60 border border-slate-200/80 hover:border-blue-200 transition cursor-pointer group"
+                className="text-left p-4 hover:bg-[#F7F2E7] transition cursor-pointer group"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A]">
-                    <span className="w-5 h-5 rounded-full bg-[#174EA6] text-white text-[10px] font-bold flex items-center justify-center shrink-0">1</span>
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#141920]">
+                    <span className="w-5 h-5 rounded-full border border-[#C5A66B] bg-[#F6EFE0] text-[#7E622E] text-[10px] font-semibold flex items-center justify-center shrink-0">1</span>
                     Set Staff Salaries
                   </span>
-                  <span className="text-[11px] font-semibold text-[#174EA6] tabular-nums">
+                  <span className="text-[11px] font-medium text-[#8A6B30] tabular-nums">
                     {metrics.assignedStaffCount}/{employees.length} ready
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                <p className="text-[11px] text-[#666B73] mt-1.5 leading-relaxed">
                   Create 40% Basic / 30% Housing / 30% Transport salary templates and assign each employee.
                 </p>
               </button>
@@ -1852,18 +1887,18 @@ export const PayrollView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openPayRunWizardForMonth(summaryMonth)}
-                className="text-left p-3 rounded-lg bg-blue-50/50 hover:bg-blue-50 border border-blue-200/80 transition cursor-pointer group"
+                className="text-left p-4 bg-[#FAF6EC]/60 hover:bg-[#F4ECDC] transition cursor-pointer group"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A]">
-                    <span className="w-5 h-5 rounded-full bg-[#174EA6] text-white text-[10px] font-bold flex items-center justify-center shrink-0">2</span>
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#141920]">
+                    <span className="w-5 h-5 rounded-full border border-[#B89658] bg-[#141920] text-[#D2B274] text-[10px] font-semibold flex items-center justify-center shrink-0">2</span>
                     Run &amp; Edit Schedule
                   </span>
-                  <span className="text-[11px] font-semibold text-[#174EA6] group-hover:translate-x-0.5 transition-transform">
+                  <span className="text-[11px] font-semibold text-[#8A6B30] group-hover:translate-x-0.5 transition-transform">
                     Start →
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
+                <p className="text-[11px] text-[#5C616B] mt-1.5 leading-relaxed">
                   Run for all staff or 1 employee, then edit Days Worked, Leave Allowance, ETR %, Voluntary Pension &amp; Dev Levy.
                 </p>
               </button>
@@ -1875,18 +1910,18 @@ export const PayrollView: React.FC = () => {
                   const firstPendingOrDraft = runs.find((r) => ['draft', 'pending_approval'].includes(String(r.status).toLowerCase()));
                   if (firstPendingOrDraft) void handleOpenRunBreakdown(firstPendingOrDraft);
                 }}
-                className="text-left p-3 rounded-lg bg-slate-50/80 hover:bg-emerald-50/60 border border-slate-200/80 hover:border-emerald-200 transition cursor-pointer group"
+                className="text-left p-4 hover:bg-[#F7F2E7] transition cursor-pointer group"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0B1F3A]">
-                    <span className="w-5 h-5 rounded-full bg-emerald-700 text-white text-[10px] font-bold flex items-center justify-center shrink-0">3</span>
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#141920]">
+                    <span className="w-5 h-5 rounded-full border border-[#C6D8CC] bg-[#EEF4F0] text-[#1F563D] text-[10px] font-semibold flex items-center justify-center shrink-0">3</span>
                     Submit &amp; Approve
                   </span>
-                  <span className="text-[11px] font-semibold text-emerald-700">
+                  <span className="text-[11px] font-medium text-[#1F563D]">
                     2-Person Check
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+                <p className="text-[11px] text-[#666B73] mt-1.5 leading-relaxed">
                   HR prepares &amp; submits the schedule; a separate approver reviews, approves, and downloads Excel or Bank CSV.
                 </p>
               </button>
@@ -1896,16 +1931,16 @@ export const PayrollView: React.FC = () => {
           {/* Compact Collapsible Statutory Basis Bar */}
           <section
             aria-label="Nigerian Statutory Compliance Basis"
-            className="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden"
+            className="bg-[#F4EFE4] border border-[#E2DAC8] rounded-lg overflow-hidden"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-slate-50/70">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#174EA6]" />
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[#141920]">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#9A7B3E]" strokeWidth={1.7} />
                   <span>Payroll Rates:</span>
                 </span>
-                <span className="text-[11px] text-slate-600 tabular-nums">
-                  40/30/30 Split · Pension <strong>{statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER</strong> · NSITF <strong>1%</strong> · Per-Staff ETR %
+                <span className="text-[11px] text-[#5C616B] tabular-nums">
+                  40/30/30 Split · Pension <strong className="text-[#141920]">{statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER</strong> · NSITF <strong className="text-[#141920]">1%</strong> · Per-Staff ETR %
                 </span>
               </div>
 
@@ -1913,7 +1948,7 @@ export const PayrollView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowStatutoryDetails((v) => !v)}
-                  className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 px-2 py-1 rounded hover:bg-slate-200/60 cursor-pointer transition"
+                  className="text-[11px] font-medium text-[#5C616B] hover:text-[#141920] px-2 py-1 rounded hover:bg-[#EAE3D4] cursor-pointer transition"
                 >
                   {showStatutoryDetails ? 'Hide Details' : 'Rate Details'}
                 </button>
@@ -1927,62 +1962,62 @@ export const PayrollView: React.FC = () => {
                     setStatutoryErrors([]);
                     setIsStatutoryModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white hover:bg-slate-50 text-slate-700 hover:text-[#0B1F3A] border border-slate-200 hover:border-slate-300 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#FCFBF8] hover:bg-white text-[#2A303A] border border-[#D8D0C0] hover:border-[#B89658] rounded-md text-[11px] font-medium transition-colors cursor-pointer"
                 >
-                  <Sliders className="w-3 h-3 text-[#174EA6]" />
+                  <Sliders className="w-3 h-3 text-[#9A7B3E]" />
                   <span>Configure Rates</span>
                 </button>
               </div>
             </div>
 
             {showStatutoryDetails && (
-              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-t border-slate-200/80">
-                <div className="px-5 py-3 border-b lg:border-b-0 sm:border-r border-slate-200/80">
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-t border-[#E2DAC8] bg-[#FCFBF8]">
+                <div className="px-5 py-3 border-b lg:border-b-0 sm:border-r border-[#EAE4D7]">
+                  <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#858991]">
                     PAYE Income Tax
                   </dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                  <dd className="mt-1 text-sm font-semibold text-[#141920] tabular-nums">
                     {statutoryRates.payeMode === 'progressive'
                       ? 'Per-Staff ETR / PITA'
                       : `Flat ${statutoryRates.payeFlatRatePercent}% Override`}
                   </dd>
-                  <dd className="mt-0.5 text-[11px] text-slate-500">
+                  <dd className="mt-0.5 text-[11px] text-[#666B73]">
                     Editable ETR % per employee in the payroll schedule
                   </dd>
                 </div>
 
-                <div className="px-5 py-3 border-b lg:border-b-0 lg:border-r border-slate-200/80">
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                <div className="px-5 py-3 border-b lg:border-b-0 lg:border-r border-[#EAE4D7]">
+                  <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#858991]">
                     Pension · PRA 2014
                   </dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                  <dd className="mt-1 text-sm font-semibold text-[#141920] tabular-nums">
                     {statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER
                   </dd>
-                  <dd className="mt-0.5 text-[11px] text-slate-500">
+                  <dd className="mt-0.5 text-[11px] text-[#666B73]">
                     Calculated on prorated Basic + Housing + Transport
                   </dd>
                 </div>
 
-                <div className="px-5 py-3 border-b sm:border-b-0 sm:border-r border-slate-200/80">
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                <div className="px-5 py-3 border-b sm:border-b-0 sm:border-r border-[#EAE4D7]">
+                  <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#858991]">
                     Employer Benefits
                   </dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                  <dd className="mt-1 text-sm font-semibold text-[#141920] tabular-nums">
                     10% Pension + 1% NSITF
                   </dd>
-                  <dd className="mt-0.5 text-[11px] text-slate-500">
+                  <dd className="mt-0.5 text-[11px] text-[#666B73]">
                     Shown separately — never deducted from employee pay
                   </dd>
                 </div>
 
                 <div className="px-5 py-3">
-                  <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                  <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#858991]">
                     National Housing Fund
                   </dt>
-                  <dd className={`mt-1 text-sm font-semibold tabular-nums ${statutoryRates.nhfEnabled ? 'text-slate-900' : 'text-slate-400'}`}>
+                  <dd className={`mt-1 text-sm font-semibold tabular-nums ${statutoryRates.nhfEnabled ? 'text-[#141920]' : 'text-[#9A9DA4]'}`}>
                     {statutoryRates.nhfEnabled ? `${statutoryRates.nhfRatePercent}% of Basic` : 'Disabled'}
                   </dd>
-                  <dd className="mt-0.5 text-[11px] text-slate-500">
+                  <dd className="mt-0.5 text-[11px] text-[#666B73]">
                     Optional statutory setting ({statutoryRates.standardWorkingDaysPerMonth} default days)
                   </dd>
                 </div>
@@ -1992,9 +2027,9 @@ export const PayrollView: React.FC = () => {
         </div>
       )}
 
-      {/* Navigation Tabs (Classic Underline Navigation) */}
-      <div className="border-b border-slate-200 bg-white rounded-t-xl px-3">
-        <nav aria-label="Payroll sections" className="flex space-x-1 overflow-x-auto no-scrollbar">
+      {/* Navigation Tabs (Classic Hairline Underline Navigation) */}
+      <div className="border-b border-[#DFD8C9] px-1">
+        <nav aria-label="Payroll sections" className="flex space-x-2 overflow-x-auto no-scrollbar">
           {(
             [
               { key: 'runs', label: 'Pay Runs & Cycles', count: runs.length },
@@ -2019,16 +2054,16 @@ export const PayrollView: React.FC = () => {
                   type="button"
                   aria-current={isActive ? 'page' : undefined}
                   onClick={() => setActiveTab(tab.key)}
-                  className={`py-3.5 px-3.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
+                  className={`py-3 px-3 text-xs border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 cursor-pointer ${
                     isActive
-                      ? 'border-[#174EA6] text-[#0B1F3A]'
-                      : 'border-transparent text-slate-500 hover:text-slate-900 hover:border-slate-300'
+                      ? 'border-[#141920] text-[#141920] font-semibold'
+                      : 'border-transparent text-[#6A6F78] font-medium hover:text-[#141920] hover:border-[#CFC6B4]'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-md font-bold tabular-nums ${
-                      isActive ? 'bg-[#174EA6]/10 text-[#174EA6]' : 'bg-slate-100 text-slate-600'
+                    className={`text-[10px] px-1.5 py-0.5 rounded font-mono tabular-nums ${
+                      isActive ? 'bg-[#EFE8D8] text-[#7E622E] font-semibold' : 'bg-[#EFEAE0] text-[#6A6F78]'
                     }`}
                   >
                     {tab.count}
@@ -2057,21 +2092,21 @@ export const PayrollView: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5 flex-1">
                 <div className="relative flex-1 min-w-[220px] max-w-sm">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-[#8A8E96] absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.6} />
                   <input
                     type="text"
                     aria-label="Search pay runs"
                     placeholder="Search pay run number or title..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-3.5 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6]"
+                    className="w-full pl-9 pr-3.5 py-2 bg-[#FCFBF8] border border-[#DDD6C7] rounded-md text-xs text-[#1C2129] placeholder-[#9498A0] focus:outline-none focus:bg-white focus:border-[#A8894C]"
                   />
                 </div>
                 <select
                   aria-label="Filter pay runs by status"
                   value={filterStatus}
                   onChange={(e) => setFilterStatus(e.target.value)}
-                  className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:border-[#174EA6]"
+                  className="px-3 py-2 bg-[#FCFBF8] border border-[#DDD6C7] rounded-md text-xs font-medium text-[#2A303A] focus:outline-none focus:border-[#A8894C]"
                 >
                   <option value="all">All Statuses</option>
                   <option value="draft">Draft</option>
@@ -2085,34 +2120,34 @@ export const PayrollView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openPayRunWizardForMonth(summaryMonth)}
-                className="flex items-center gap-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold border border-[#174EA6] px-3.5 py-2 rounded-lg text-xs transition cursor-pointer active:scale-95 shrink-0"
+                className="flex items-center gap-1.5 bg-[#141920] hover:bg-[#232A35] text-[#FAF7F0] font-medium border border-[#141920] px-3.5 py-2 rounded-md text-xs transition cursor-pointer active:scale-95 shrink-0"
               >
-                <Plus className="w-4 h-4 text-white" />
+                <Plus className="w-4 h-4 text-[#C8A86B]" />
                 <span>New Pay Run</span>
               </button>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
+            <div className="payroll-ledger-card rounded-lg border overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-slate-600">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                <table className="w-full text-left text-xs text-[#353B45]">
+                  <thead className="bg-[#141920] border-b border-[#2B323E] text-[10px] font-medium text-[#E7E1D4] uppercase tracking-[0.1em]">
                     <tr>
-                      <th className="py-3.5 px-4">Run Code &amp; Title</th>
-                      <th className="py-3.5 px-4">Period</th>
-                      <th className="py-3.5 px-4">Pay Date</th>
-                      <th className="py-3.5 px-4 text-right">Gross Pay</th>
-                      <th className="py-3.5 px-4 text-right">Deductions</th>
-                      <th className="py-3.5 px-4 text-right">Net Payout</th>
-                      <th className="py-3.5 px-4 text-center">Status</th>
-                      <th className="py-3.5 px-4 text-right">Actions</th>
+                      <th className="py-3.5 px-4 text-[#E7E1D4]">Run Code &amp; Title</th>
+                      <th className="py-3.5 px-4 text-[#E7E1D4]">Period</th>
+                      <th className="py-3.5 px-4 text-[#E7E1D4]">Pay Date</th>
+                      <th className="py-3.5 px-4 text-right text-[#E7E1D4]">Gross Pay</th>
+                      <th className="py-3.5 px-4 text-right text-[#E7E1D4]">Deductions</th>
+                      <th className="py-3.5 px-4 text-right text-[#E7E1D4]">Net Payout</th>
+                      <th className="py-3.5 px-4 text-center text-[#E7E1D4]">Status</th>
+                      <th className="py-3.5 px-4 text-right text-[#E7E1D4]">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#ECE7DC]">
                     {filteredRuns.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="py-12 px-4 text-center">
-                          <p className="text-sm font-semibold text-slate-700">No matching pay runs found</p>
-                          <p className="text-xs text-slate-500 mt-1">
+                          <p className="text-sm font-semibold text-[#141920]">No matching pay runs found</p>
+                          <p className="text-xs text-[#6A6F78] mt-1">
                             {searchQuery || filterStatus !== 'all'
                               ? 'Try clearing your search term or status filter.'
                               : 'Create your first monthly pay run to compute gross pay, statutory deductions, and net disbursements.'}
@@ -2130,40 +2165,40 @@ export const PayrollView: React.FC = () => {
                           'submitPayrollRun' in payrollRepository &&
                           typeof payrollRepository.submitPayrollRun === 'function';
                         return (
-                          <tr key={run.id} className="hover:bg-slate-50/80 transition-colors">
+                          <tr key={run.id} className="hover:bg-[#F7F3EA]/70 transition-colors">
                             <td className="py-3.5 px-4">
-                              <div className="font-bold text-slate-900">{run.run_number || `PR-${run.id}`}</div>
-                              <div className="text-[11px] text-slate-500 font-medium truncate max-w-xs">
+                              <div className="font-semibold text-[#141920]">{run.run_number || `PR-${run.id}`}</div>
+                              <div className="text-[11px] text-[#666B73] font-normal truncate max-w-xs">
                                 {run.title || run.period_label || `Period ${run.period_start} - ${run.period_end}`}
                               </div>
                             </td>
                             <td className="py-3.5 px-4">
-                              <span className="font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                              <span className="font-mono text-[11px] text-[#4F545C] whitespace-nowrap">
                                 {run.period_start} → {run.period_end}
                               </span>
                             </td>
-                            <td className="py-3.5 px-4 font-medium text-slate-700 tabular-nums whitespace-nowrap">
+                            <td className="py-3.5 px-4 font-mono text-[11px] text-[#4F545C] tabular-nums whitespace-nowrap">
                               {run.pay_date || '—'}
                             </td>
-                            <td className="py-3.5 px-4 text-right font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                            <td className="py-3.5 px-4 text-right font-mono font-semibold text-[#141920] tabular-nums whitespace-nowrap">
                               {formatMoney(Number(run.total_gross ?? run.gross_total ?? 0))}
                             </td>
-                            <td className="py-3.5 px-4 text-right font-medium text-rose-600 tabular-nums whitespace-nowrap">
+                            <td className="py-3.5 px-4 text-right font-mono font-medium text-[#8B2635] tabular-nums whitespace-nowrap">
                               -{formatMoney(Number(run.total_deduction ?? run.deduction_total ?? 0))}
                             </td>
-                            <td className="py-3.5 px-4 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                            <td className="py-3.5 px-4 text-right font-mono font-semibold text-[#1F563D] tabular-nums whitespace-nowrap">
                               {formatMoney(Number(run.total_net ?? run.net_total ?? 0))}
                             </td>
                             <td className="py-3.5 px-4 text-center">
                               <span
-                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-xs text-[10px] font-semibold uppercase tracking-[0.06em] border ${
                                   normalizedStatus === 'paid'
-                                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                    ? 'bg-[#EEF4F0] text-[#1F563D] border-[#C6D8CC]'
                                     : normalizedStatus === 'approved' || normalizedStatus === 'processed'
-                                    ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                                    ? 'bg-[#F4EFE4] text-[#5C4924] border-[#D8C59B]'
                                     : normalizedStatus === 'pending_approval'
-                                    ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
-                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    ? 'bg-[#FAF4E4] text-[#7E5E24] border-[#DFC790]'
+                                    : 'bg-[#F6F4EF] text-[#5C616B] border-[#DDD6C7]'
                                 }`}
                               >
                                 {normalizedStatus === 'pending_approval'
@@ -2180,22 +2215,22 @@ export const PayrollView: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleOpenRunBreakdown(run)}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer border ${
                                     isDraft
-                                      ? 'bg-blue-50 hover:bg-blue-100 text-[#174EA6] border border-blue-200'
-                                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                      ? 'bg-[#F5EFE1] hover:bg-[#ECE2CC] text-[#6B5021] border-[#C8AE79]'
+                                      : 'bg-[#F4EFE4] hover:bg-[#E9E1D0] text-[#2A303A] border-[#DCD4C3]'
                                   }`}
                                 >
-                                  <Eye className="w-3.5 h-3.5" />
+                                  <Eye className="w-3.5 h-3.5" strokeWidth={1.7} />
                                   <span>{isDraft ? 'Open & Edit Schedule' : 'View Schedule'}</span>
                                 </button>
                                 <button
                                   type="button"
                                   aria-label={`Export Bank CSV for ${run.run_number || run.id}`}
                                   onClick={() => void handleExportBankDisbursementCsv(run)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2 py-1 bg-[#FCFBF8] hover:bg-[#F4EFE4] text-[#353B45] border border-[#DDD6C7] rounded text-[11px] font-medium transition-colors cursor-pointer"
                                 >
-                                  <Download className="w-3 h-3" />
+                                  <Download className="w-3 h-3" strokeWidth={1.7} />
                                   <span>Bank CSV</span>
                                 </button>
                                 {isDraft && (
@@ -2204,25 +2239,25 @@ export const PayrollView: React.FC = () => {
                                       type="button"
                                       aria-label={`Edit ${run.run_number || run.id}`}
                                       onClick={() => handleOpenEditRun(run)}
-                                      className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2 py-1 bg-[#FCFBF8] hover:bg-[#F4EFE4] text-[#353B45] border border-[#DDD6C7] rounded text-[11px] font-medium transition-colors cursor-pointer"
                                     >
-                                      <Edit2 className="w-3 h-3" />
+                                      <Edit2 className="w-3 h-3" strokeWidth={1.7} />
                                       <span>Edit</span>
                                     </button>
                                     <button
                                       type="button"
                                       aria-label={`Delete ${run.run_number || run.id}`}
                                       onClick={() => setDeletingRun(run)}
-                                      className="inline-flex items-center gap-1 px-2 py-1 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                      className="inline-flex items-center gap-1 px-2 py-1 bg-[#FCFBF8] hover:bg-[#FBF2F3] text-[#8B2635] border border-[#E3C2C7] rounded text-[11px] font-medium transition-colors cursor-pointer"
                                     >
-                                      <Trash2 className="w-3 h-3" />
+                                      <Trash2 className="w-3 h-3" strokeWidth={1.7} />
                                       <span>Delete</span>
                                     </button>
                                     {useMakerCheckerFlow ? (
                                       <button
                                         type="button"
                                         onClick={() => void handleSubmitRun(run.id)}
-                                        className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                        className="px-2.5 py-1 bg-[#141920] hover:bg-[#232A35] text-[#FAF7F0] border border-[#141920] rounded text-[11px] font-semibold transition-colors cursor-pointer"
                                       >
                                         Submit for Approval
                                       </button>
@@ -2230,7 +2265,7 @@ export const PayrollView: React.FC = () => {
                                       <button
                                         type="button"
                                         onClick={() => handleFinalizeRun(run.id)}
-                                        className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                        className="px-2.5 py-1 bg-[#141920] hover:bg-[#232A35] text-[#FAF7F0] border border-[#141920] rounded text-[11px] font-semibold transition-colors cursor-pointer"
                                       >
                                         Finalize &amp; Approve
                                       </button>
@@ -2242,14 +2277,14 @@ export const PayrollView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => void handleApproveRun(run.id)}
-                                      className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white border border-[#174EA6] rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                      className="px-2.5 py-1 bg-[#1F563D] hover:bg-[#17422E] text-[#FAF7F0] border border-[#1F563D] rounded text-[11px] font-semibold transition-colors cursor-pointer"
                                     >
                                       Approve Run
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => void handleRejectRun(run.id)}
-                                      className="px-2 py-1 bg-white hover:bg-amber-50 text-amber-800 border border-amber-200 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                      className="px-2 py-1 bg-[#FCFBF8] hover:bg-[#FAF4E4] text-[#7A5B22] border border-[#D4BD88] rounded text-[11px] font-medium transition-colors cursor-pointer"
                                     >
                                       Return to Draft
                                     </button>
@@ -2259,7 +2294,7 @@ export const PayrollView: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => void handleFinalizeRun(run.id)}
-                                    className="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-800 text-white border border-emerald-700 rounded-md text-[11px] font-semibold transition-colors cursor-pointer"
+                                    className="px-2.5 py-1 bg-[#141920] hover:bg-[#232A35] text-[#FAF7F0] border border-[#141920] rounded text-[11px] font-semibold transition-colors cursor-pointer"
                                   >
                                     Finalize &amp; Lock
                                   </button>
@@ -2276,13 +2311,13 @@ export const PayrollView: React.FC = () => {
             </div>
 
             {/* Pay Run Preview: Monthly Overtime, Attendance & Leave Accruals */}
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
-              <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70">
+            <div className="payroll-ledger-card rounded-lg border overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E5DFD3] flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F6F2E9]">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <h3 className="font-editorial text-base font-medium text-[#141920]">
                     Monthly Overtime, Attendance &amp; Leave Accruals
                   </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-[#666B73] mt-0.5">
                     Estimated Gross = Basic Salary + Allowances + Approved Overtime &minus; Unpaid Leave Deduction.
                   </p>
                 </div>
@@ -2296,13 +2331,13 @@ export const PayrollView: React.FC = () => {
                       setSummaryMonth(nextMonth);
                       void handleRefreshMonthlySummary(nextMonth);
                     }}
-                    className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 font-medium"
+                    className="px-2.5 py-1.5 bg-[#FCFBF8] border border-[#DDD6C7] rounded-md text-xs text-[#2A303A] font-medium"
                   />
                   <button
                     type="button"
                     onClick={() => handleRefreshMonthlySummary(summaryMonth)}
                     disabled={loadingSummary}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FCFBF8] hover:bg-white border border-[#DDD6C7] text-[#2A303A] rounded-md text-xs font-medium transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${loadingSummary ? 'animate-spin' : ''}`} />
                     <span>Refresh Preview</span>
@@ -2310,9 +2345,9 @@ export const PayrollView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openPayRunWizardForMonth(summaryMonth)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0B1F3A] hover:bg-[#174EA6] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#141920] hover:bg-[#232A35] text-[#FAF7F0] rounded-md text-xs font-medium transition-colors cursor-pointer"
                   >
-                    <Plus className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5 text-[#C8A86B]" />
                     <span>Run Period</span>
                   </button>
                 </div>
@@ -5231,25 +5266,25 @@ export const PayrollView: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-labelledby="payslip-viewer-title"
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+            className="citadel-payslip-print-root fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0D1117]/75"
           >
-            <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-start justify-between border-b border-slate-200 pb-4">
+            <div className="citadel-payslip-print-card payroll-ledger-surface rounded-xl max-w-2xl w-full shadow-2xl border border-[#D8D0C0] overflow-hidden max-h-[90vh] flex flex-col">
+              <div className="bg-[#141920] text-[#FAF7F0] px-6 py-4 flex items-start justify-between shrink-0">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#174EA6]">
+                  <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-[#C8A86B]">
                     Citadel People Hub · Official Payslip
                   </div>
-                  <h2 id="payslip-viewer-title" className="text-lg font-bold text-slate-900 mt-0.5">
+                  <h2 id="payslip-viewer-title" className="font-editorial text-xl font-medium text-[#FAF7F0] mt-0.5">
                     {empName}
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    <span className="font-mono font-semibold text-slate-700">{staffCode}</span>
+                  <p className="text-xs text-[#9EA4AE] mt-0.5">
+                    <span className="font-mono font-medium text-[#E5DFD3]">{staffCode}</span>
                     {viewingPayslip.employee?.department_name ? ` · ${viewingPayslip.employee.department_name}` : ''}
                     {' · '}
                     {viewingPayslip.payroll_run?.run_number || viewingPayslip.payroll_run?.period_label || `Run #${viewingPayslip.payroll_run_id}`}
                   </p>
                   {daysInMonth !== null && (
-                    <p className="text-[11px] font-medium text-[#174EA6] mt-1 tabular-nums">
+                    <p className="text-[11px] font-medium text-[#D2B274] mt-1 tabular-nums">
                       Days Worked: <strong>{daysWorked} of {daysInMonth} days</strong>
                       {earningPerDay !== null ? ` · Earning per Day: ${formatMoney(earningPerDay)}` : ''}
                     </p>
@@ -5259,136 +5294,138 @@ export const PayrollView: React.FC = () => {
                   type="button"
                   aria-label="Close payslip viewer"
                   onClick={() => setViewingPayslip(null)}
-                  className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+                  className="text-[#9AA1AC] hover:text-white p-1.5 rounded-md cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
+              <div className="payroll-gold-rule shrink-0" />
 
+              <div className="p-6 space-y-5 overflow-y-auto">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 {/* Earnings Column */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 pb-1.5">
+                <div className="payroll-ledger-card border rounded-lg p-4 space-y-2.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#7A7E86] border-b border-[#E5DFD3] pb-1.5">
                     Earnings
                   </div>
                   {housingMonthly !== null && transportMonthly !== null ? (
                     <>
                       <div className="flex justify-between">
-                        <span className="text-slate-600">Monthly Basic (40%)</span>
-                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(Number(viewingPayslip.basic_monthly ?? basic))}</span>
+                        <span className="text-[#5C616B]">Monthly Basic (40%)</span>
+                        <span className="font-mono font-semibold text-[#141920] tabular-nums">{formatMoney(Number(viewingPayslip.basic_monthly ?? basic))}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-600">Monthly Housing (30%)</span>
-                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(housingMonthly)}</span>
+                        <span className="text-[#5C616B]">Monthly Housing (30%)</span>
+                        <span className="font-mono font-semibold text-[#141920] tabular-nums">{formatMoney(housingMonthly)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-600">Monthly Transport (30%)</span>
-                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(transportMonthly)}</span>
+                        <span className="text-[#5C616B]">Monthly Transport (30%)</span>
+                        <span className="font-mono font-semibold text-[#141920] tabular-nums">{formatMoney(transportMonthly)}</span>
                       </div>
-                      <div className="flex justify-between pt-1.5 border-t border-slate-200/70">
-                        <span className="text-slate-700 font-medium">Month Gross ({daysWorked ?? 30}/{daysInMonth ?? 30}d)</span>
-                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(monthGross)}</span>
+                      <div className="flex justify-between pt-1.5 border-t border-[#ECE7DC]">
+                        <span className="text-[#2A303A] font-medium">Month Gross ({daysWorked ?? 30}/{daysInMonth ?? 30}d)</span>
+                        <span className="font-mono font-semibold text-[#141920] tabular-nums">{formatMoney(monthGross)}</span>
                       </div>
                     </>
                   ) : (
                     <>
                       <div className="flex justify-between">
-                        <span className="text-slate-600">Basic Salary</span>
-                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(basic)}</span>
+                        <span className="text-[#5C616B]">Basic Salary</span>
+                        <span className="font-mono font-semibold text-[#141920] tabular-nums">{formatMoney(basic)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-slate-600">Allowances</span>
-                        <span className="font-semibold text-slate-900 tabular-nums">{formatMoney(allowances)}</span>
+                        <span className="text-[#5C616B]">Allowances</span>
+                        <span className="font-mono font-semibold text-[#141920] tabular-nums">{formatMoney(allowances)}</span>
                       </div>
                     </>
                   )}
                   {leaveAllowance > 0 && (
-                    <div className="flex justify-between text-emerald-700">
+                    <div className="flex justify-between text-[#1F563D]">
                       <span>Leave Allowance</span>
-                      <span className="font-semibold tabular-nums">+{formatMoney(leaveAllowance)}</span>
+                      <span className="font-mono font-semibold tabular-nums">+{formatMoney(leaveAllowance)}</span>
                     </div>
                   )}
                   {overtime > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Approved Overtime</span>
-                      <span className="font-semibold text-slate-900 tabular-nums">+{formatMoney(overtime)}</span>
+                      <span className="text-[#5C616B]">Approved Overtime</span>
+                      <span className="font-mono font-semibold text-[#141920] tabular-nums">+{formatMoney(overtime)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between pt-2 border-t border-slate-200 font-bold text-slate-900">
+                  <div className="flex justify-between pt-2 border-t border-[#DCD4C3] font-semibold text-[#141920]">
                     <span>{leaveAllowance > 0 ? 'Total Gross (with Leave)' : 'Gross Earnings'}</span>
-                    <span className="tabular-nums">{formatMoney(gross)}</span>
+                    <span className="font-mono tabular-nums">{formatMoney(gross)}</span>
                   </div>
                 </div>
 
                 {/* Deductions Column */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200 pb-1.5">
+                <div className="payroll-ledger-card border rounded-lg p-4 space-y-2.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#7A7E86] border-b border-[#E5DFD3] pb-1.5">
                     Employee Deductions
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Pension Contribution ({statutoryRates.pensionEmployeePercent}%)</span>
-                    <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(pension)}</span>
+                    <span className="text-[#5C616B]">Pension Contribution ({statutoryRates.pensionEmployeePercent}%)</span>
+                    <span className="font-mono font-semibold text-[#8B2635] tabular-nums">-{formatMoney(pension)}</span>
                   </div>
                   {voluntaryPension > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Voluntary Pension</span>
-                      <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(voluntaryPension)}</span>
+                      <span className="text-[#5C616B]">Voluntary Pension</span>
+                      <span className="font-mono font-semibold text-[#8B2635] tabular-nums">-{formatMoney(voluntaryPension)}</span>
                     </div>
                   )}
                   <div className="flex justify-between">
-                    <span className="text-slate-600">
+                    <span className="text-[#5C616B]">
                       PAYE Tax{payeEtr !== null && payeEtr > 0 ? ` (${payeEtr.toFixed(2)}% ETR)` : ''}
                     </span>
-                    <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(paye)}</span>
+                    <span className="font-mono font-semibold text-[#8B2635] tabular-nums">-{formatMoney(paye)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Loan Deduction</span>
-                    <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(loanDed)}</span>
+                    <span className="text-[#5C616B]">Loan Deduction</span>
+                    <span className="font-mono font-semibold text-[#8B2635] tabular-nums">-{formatMoney(loanDed)}</span>
                   </div>
                   {devLevy > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Development Levy</span>
-                      <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(devLevy)}</span>
+                      <span className="text-[#5C616B]">Development Levy</span>
+                      <span className="font-mono font-semibold text-[#8B2635] tabular-nums">-{formatMoney(devLevy)}</span>
                     </div>
                   )}
                   {otherDed > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-slate-600">Other Deductions</span>
-                      <span className="font-semibold text-rose-700 tabular-nums">-{formatMoney(otherDed)}</span>
+                      <span className="text-[#5C616B]">Other Deductions</span>
+                      <span className="font-mono font-semibold text-[#8B2635] tabular-nums">-{formatMoney(otherDed)}</span>
                     </div>
                   )}
-                  <div className="flex justify-between pt-2 border-t border-slate-200 font-bold text-rose-700">
+                  <div className="flex justify-between pt-2 border-t border-[#DCD4C3] font-semibold text-[#8B2635]">
                     <span>Total Deductions</span>
-                    <span className="tabular-nums">-{formatMoney(totalDed)}</span>
+                    <span className="font-mono tabular-nums">-{formatMoney(totalDed)}</span>
                   </div>
                 </div>
               </div>
 
               {/* Net Pay & Separate Employer Benefits */}
-              <div className="bg-[#0B1F3A] text-white rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="bg-[#141920] text-[#FAF7F0] rounded-lg border border-[#2B323E] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
-                  <span className="text-[10px] uppercase tracking-wider text-slate-300 block">
+                  <span className="text-[10px] uppercase tracking-[0.14em] text-[#C8A86B] block">
                     Net Take-Home Pay
                   </span>
-                  <span className="text-2xl font-bold tabular-nums">{formatMoney(netPay)}</span>
+                  <span className="font-editorial text-2xl font-medium tabular-nums text-[#FAF7F0]">{formatMoney(netPay)}</span>
                 </div>
-                <div className="text-xs text-slate-200 sm:text-right space-y-0.5">
+                <div className="text-xs text-[#CFC9BC] sm:text-right space-y-0.5">
                   <div>
-                    Bank: <strong className="text-white">{bankName}</strong> ({accountNumber})
+                    Bank: <strong className="text-[#FAF7F0]">{bankName}</strong> ({accountNumber})
                   </div>
-                  <div className="text-[11px] text-slate-300">
+                  <div className="text-[11px] text-[#A3A9B3]">
                     Employer Benefits (Not Deducted): Pension {formatMoney(employerPension)} · NSITF {formatMoney(nsitfBenefit)}
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#E5DFD3] no-print">
                 <button
                   type="button"
                   onClick={() => handleDownloadPayslipCsv(viewingPayslip)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-lg text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#FCFBF8] hover:bg-[#F4EFE4] border border-[#DDD6C7] text-[#2A303A] font-medium rounded-md text-xs cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  <Download className="w-3.5 h-3.5 text-[#9A7B3E]" />
                   <span>Download CSV</span>
                 </button>
                 <button
@@ -5398,7 +5435,7 @@ export const PayrollView: React.FC = () => {
                       window.print();
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#B49254] hover:bg-[#9E7E43] text-[#141920] font-semibold rounded-md text-xs cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Print Payslip</span>
@@ -5406,10 +5443,11 @@ export const PayrollView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setViewingPayslip(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs cursor-pointer"
+                  className="px-4 py-2 bg-[#FCFBF8] hover:bg-[#EFEAE0] border border-[#D7CFC0] text-[#2A303A] font-medium rounded-md text-xs cursor-pointer"
                 >
                   Close
                 </button>
+              </div>
               </div>
             </div>
           </div>
