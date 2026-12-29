@@ -203,7 +203,7 @@ export const PayrollView: React.FC = () => {
     setTimeout(() => setActionErrorMessage(null), 6000);
   };
 
-  const [showStatutoryDetails, setShowStatutoryDetails] = useState(false);
+  const [showStatutoryDetails, setShowStatutoryDetails] = useState(true);
 
   const buildDefaultWizardData = (monthIso?: string) => {
     const now = new Date();
@@ -1859,9 +1859,176 @@ export const PayrollView: React.FC = () => {
         </div>
       </div>
 
-      {/* Engraved 3-Step Payroll Guide & Compact Statutory Rules Strip */}
+      {/* Prominent Luxury Payroll Rates Schedule & 3-Step Guide */}
       {payrollPerms.canManagePayroll && (
-        <div className="space-y-3">
+        <div className="space-y-4">
+          {/* Authoritative Payroll Rates & Statutory Basis Ledger — Visible by Default */}
+          <section
+            aria-label="Nigerian Statutory Compliance Basis"
+            className="bg-[#FCFBF8] border border-[#C9B382] rounded-xl overflow-hidden shadow-[0_8px_28px_-14px_rgba(20,25,32,0.16)]"
+          >
+            <div className="payroll-gold-rule" />
+
+            {/* Deep-Ink Private-Bank Folio Header */}
+            <div className="flex flex-wrap items-center justify-between gap-4 px-5 sm:px-6 py-4 bg-[#161C24] text-[#FAF7F0]">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-9 h-9 rounded-md bg-[#1E2530] border border-[#B89658]/65 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4 text-[#D4B578]" strokeWidth={1.6} />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="text-[10px] font-medium uppercase tracking-[0.18em] text-[#C8A86B]">
+                      Payroll Rates
+                    </span>
+                    <span className="text-[#4B5463]" aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-[#9DD3B7] bg-[#172C24] border border-[#2C5644] px-2 py-0.5 rounded-xs">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#4BAE7E]" aria-hidden="true" />
+                      Active Policy
+                    </span>
+                  </div>
+                  <h2 className="font-editorial text-[19px] font-medium text-[#FAF7F0] tracking-[-0.01em] leading-snug mt-0.5">
+                    Statutory &amp; Compensation Schedule
+                  </h2>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowStatutoryDetails((v) => !v)}
+                  className="text-xs font-medium text-[#C8C2B6] hover:text-[#FAF7F0] px-3 py-1.5 rounded-md border border-[#323B48] hover:border-[#6A7382] bg-[#1D242E] hover:bg-[#252D39] cursor-pointer transition-colors"
+                >
+                  {showStatutoryDetails ? 'Hide Details' : 'Show Details'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatutoryDraft({
+                      ...statutoryRates,
+                      payeBrackets: statutoryRates.payeBrackets.map((b) => ({ ...b })),
+                    });
+                    setStatutoryErrors([]);
+                    setIsStatutoryModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#B49254] hover:bg-[#9E7E43] text-[#141920] border border-[#C6A76C] rounded-md text-xs font-semibold tracking-wide transition-colors cursor-pointer"
+                >
+                  <Sliders className="w-3.5 h-3.5 text-[#141920]" strokeWidth={1.8} />
+                  <span>Configure Rates</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="payroll-gold-rule" />
+
+            {/* Engraved Emolument Split & Basis Ribbon */}
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 sm:px-6 py-2.5 bg-[#F3EDE0] border-b border-[#DFD6C3] text-[11px]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#2A303A]">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7E622E]">
+                  40 / 30 / 30 Split
+                </span>
+                <span className="text-[#C8BC9F]" aria-hidden="true">|</span>
+                <span className="font-medium text-[#141920] tabular-nums">Basic 40%</span>
+                <span className="text-[#C8BC9F]" aria-hidden="true">·</span>
+                <span className="font-medium text-[#141920] tabular-nums">Housing 30%</span>
+                <span className="text-[#C8BC9F]" aria-hidden="true">·</span>
+                <span className="font-medium text-[#141920] tabular-nums">Transport 30%</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#5C616B] font-medium">
+                <span>PRA 2014 Pension</span>
+                <span className="text-[#C8BC9F]" aria-hidden="true">·</span>
+                <span>NSITF 1% Employer</span>
+                <span className="text-[#C8BC9F]" aria-hidden="true">·</span>
+                <span>Per-Staff ETR %</span>
+              </div>
+            </div>
+
+            {showStatutoryDetails && (
+              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E4DCCB] bg-[#FCFBF8]">
+                {/* I. PAYE Income Tax */}
+                <div className="px-6 py-5 flex flex-col justify-between">
+                  <div>
+                    <dt className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#6B7079]">
+                      <span className="font-editorial italic text-[#9A7B3E] text-[13px] normal-case tracking-normal">I.</span>
+                      <span>PAYE Income Tax</span>
+                    </dt>
+                    <dd className="mt-2.5 font-editorial text-[21px] font-medium text-[#141920] tabular-nums leading-snug tracking-[-0.01em]">
+                      {statutoryRates.payeMode === 'progressive'
+                        ? 'Per-Staff ETR / PITA'
+                        : `Flat ${statutoryRates.payeFlatRatePercent}% Override`}
+                    </dd>
+                    <dd className="mt-2 text-xs text-[#555B65] leading-relaxed">
+                      Editable ETR % per employee in the payroll schedule
+                    </dd>
+                  </div>
+                  <dd className="mt-4 pt-2.5 border-t border-[#ECE6D9] text-[10px] font-semibold uppercase tracking-[0.1em] text-[#8A6B30]">
+                    Editable per Staff Member
+                  </dd>
+                </div>
+
+                {/* II. Pension · PRA 2014 */}
+                <div className="px-6 py-5 flex flex-col justify-between">
+                  <div>
+                    <dt className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#6B7079]">
+                      <span className="font-editorial italic text-[#9A7B3E] text-[13px] normal-case tracking-normal">II.</span>
+                      <span>Pension · PRA 2014</span>
+                    </dt>
+                    <dd className="mt-2.5 font-editorial text-[21px] font-medium text-[#141920] tabular-nums leading-snug tracking-[-0.01em]">
+                      {statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER
+                    </dd>
+                    <dd className="mt-2 text-xs text-[#555B65] leading-relaxed">
+                      Calculated on prorated Basic + Housing + Transport
+                    </dd>
+                  </div>
+                  <dd className="mt-4 pt-2.5 border-t border-[#ECE6D9] text-[10px] font-semibold uppercase tracking-[0.1em] text-[#666B73]">
+                    Statutory Retirement Contribution
+                  </dd>
+                </div>
+
+                {/* III. Employer Benefits */}
+                <div className="px-6 py-5 flex flex-col justify-between bg-[#F7F2E6]">
+                  <div>
+                    <dt className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#7E622E]">
+                      <span className="font-editorial italic text-[#9A7B3E] text-[13px] normal-case tracking-normal">III.</span>
+                      <span>Employer Benefits</span>
+                    </dt>
+                    <dd className="mt-2.5 font-editorial text-[21px] font-medium text-[#141920] tabular-nums leading-snug tracking-[-0.01em]">
+                      {statutoryRates.pensionEmployerPercent}% Pension + 1% NSITF
+                    </dd>
+                    <dd className="mt-2 text-xs text-[#4F555E] leading-relaxed">
+                      Shown separately — never deducted from employee pay
+                    </dd>
+                  </div>
+                  <dd className="mt-4 pt-2.5 border-t border-[#E4D9C2] text-[10px] font-semibold uppercase tracking-[0.1em] text-[#1F563D]">
+                    Paid Exclusively by Citadel
+                  </dd>
+                </div>
+
+                {/* IV. National Housing Fund */}
+                <div className="px-6 py-5 flex flex-col justify-between">
+                  <div>
+                    <dt className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-[#6B7079]">
+                      <span className="font-editorial italic text-[#9A7B3E] text-[13px] normal-case tracking-normal">IV.</span>
+                      <span>National Housing Fund</span>
+                    </dt>
+                    <dd
+                      className={`mt-2.5 font-editorial text-[21px] font-medium tabular-nums leading-snug tracking-[-0.01em] ${
+                        statutoryRates.nhfEnabled ? 'text-[#141920]' : 'text-[#9A9DA4]'
+                      }`}
+                    >
+                      {statutoryRates.nhfEnabled ? `${statutoryRates.nhfRatePercent}% of Basic` : 'Disabled'}
+                    </dd>
+                    <dd className="mt-2 text-xs text-[#555B65] leading-relaxed">
+                      Optional statutory setting ({statutoryRates.standardWorkingDaysPerMonth} default days)
+                    </dd>
+                  </div>
+                  <dd className="mt-4 pt-2.5 border-t border-[#ECE6D9] text-[10px] font-semibold uppercase tracking-[0.1em] text-[#666B73]">
+                    {statutoryRates.nhfEnabled ? 'Enabled in Policy' : 'Excluded from Run'}
+                  </dd>
+                </div>
+              </dl>
+            )}
+          </section>
+
           {/* Plain-English 3-Step Workflow Guide */}
           <div className="payroll-ledger-card border rounded-lg overflow-hidden">
             <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#E8E2D6]">
@@ -1927,103 +2094,6 @@ export const PayrollView: React.FC = () => {
               </button>
             </div>
           </div>
-
-          {/* Compact Collapsible Statutory Basis Bar */}
-          <section
-            aria-label="Nigerian Statutory Compliance Basis"
-            className="bg-[#F4EFE4] border border-[#E2DAC8] rounded-lg overflow-hidden"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-[#141920]">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#9A7B3E]" strokeWidth={1.7} />
-                  <span>Payroll Rates:</span>
-                </span>
-                <span className="text-[11px] text-[#5C616B] tabular-nums">
-                  40/30/30 Split · Pension <strong className="text-[#141920]">{statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER</strong> · NSITF <strong className="text-[#141920]">1%</strong> · Per-Staff ETR %
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowStatutoryDetails((v) => !v)}
-                  className="text-[11px] font-medium text-[#5C616B] hover:text-[#141920] px-2 py-1 rounded hover:bg-[#EAE3D4] cursor-pointer transition"
-                >
-                  {showStatutoryDetails ? 'Hide Details' : 'Rate Details'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatutoryDraft({
-                      ...statutoryRates,
-                      payeBrackets: statutoryRates.payeBrackets.map((b) => ({ ...b })),
-                    });
-                    setStatutoryErrors([]);
-                    setIsStatutoryModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#FCFBF8] hover:bg-white text-[#2A303A] border border-[#D8D0C0] hover:border-[#B89658] rounded-md text-[11px] font-medium transition-colors cursor-pointer"
-                >
-                  <Sliders className="w-3 h-3 text-[#9A7B3E]" />
-                  <span>Configure Rates</span>
-                </button>
-              </div>
-            </div>
-
-            {showStatutoryDetails && (
-              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-t border-[#E2DAC8] bg-[#FCFBF8]">
-                <div className="px-5 py-3 border-b lg:border-b-0 sm:border-r border-[#EAE4D7]">
-                  <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#858991]">
-                    PAYE Income Tax
-                  </dt>
-                  <dd className="mt-1 text-sm font-semibold text-[#141920] tabular-nums">
-                    {statutoryRates.payeMode === 'progressive'
-                      ? 'Per-Staff ETR / PITA'
-                      : `Flat ${statutoryRates.payeFlatRatePercent}% Override`}
-                  </dd>
-                  <dd className="mt-0.5 text-[11px] text-[#666B73]">
-                    Editable ETR % per employee in the payroll schedule
-                  </dd>
-                </div>
-
-                <div className="px-5 py-3 border-b lg:border-b-0 lg:border-r border-[#EAE4D7]">
-                  <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#858991]">
-                    Pension · PRA 2014
-                  </dt>
-                  <dd className="mt-1 text-sm font-semibold text-[#141920] tabular-nums">
-                    {statutoryRates.pensionEmployeePercent}% EE / {statutoryRates.pensionEmployerPercent}% ER
-                  </dd>
-                  <dd className="mt-0.5 text-[11px] text-[#666B73]">
-                    Calculated on prorated Basic + Housing + Transport
-                  </dd>
-                </div>
-
-                <div className="px-5 py-3 border-b sm:border-b-0 sm:border-r border-[#EAE4D7]">
-                  <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#858991]">
-                    Employer Benefits
-                  </dt>
-                  <dd className="mt-1 text-sm font-semibold text-[#141920] tabular-nums">
-                    10% Pension + 1% NSITF
-                  </dd>
-                  <dd className="mt-0.5 text-[11px] text-[#666B73]">
-                    Shown separately — never deducted from employee pay
-                  </dd>
-                </div>
-
-                <div className="px-5 py-3">
-                  <dt className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#858991]">
-                    National Housing Fund
-                  </dt>
-                  <dd className={`mt-1 text-sm font-semibold tabular-nums ${statutoryRates.nhfEnabled ? 'text-[#141920]' : 'text-[#9A9DA4]'}`}>
-                    {statutoryRates.nhfEnabled ? `${statutoryRates.nhfRatePercent}% of Basic` : 'Disabled'}
-                  </dd>
-                  <dd className="mt-0.5 text-[11px] text-[#666B73]">
-                    Optional statutory setting ({statutoryRates.standardWorkingDaysPerMonth} default days)
-                  </dd>
-                </div>
-              </dl>
-            )}
-          </section>
         </div>
       )}
 
@@ -4972,15 +5042,19 @@ export const PayrollView: React.FC = () => {
             role="dialog"
             aria-modal="true"
             aria-labelledby="statutory-settings-title"
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0E131A]/75"
           >
-            <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="bg-[#FCFBF8] rounded-xl max-w-2xl w-full shadow-[0_24px_60px_-20px_rgba(14,19,26,0.5)] border border-[#C9B382] overflow-hidden max-h-[90vh] flex flex-col">
+              {/* Deep Ink Modal Header */}
+              <div className="px-6 py-4 bg-[#141920] text-[#FAF7F0] flex items-center justify-between gap-4 shrink-0">
                 <div>
-                  <h2 id="statutory-settings-title" className="text-base font-bold text-slate-900">
+                  <div className="text-[10px] font-medium uppercase tracking-[0.18em] text-[#C8A86B]">
+                    Statutory Policy Configuration
+                  </div>
+                  <h2 id="statutory-settings-title" className="font-editorial text-xl font-medium text-[#FAF7F0] mt-0.5">
                     Nigerian Statutory Rate Settings
                   </h2>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-[#9AA1AC] mt-0.5">
                     Configure PITA PAYE bands, PRA 2014 Pension rates, and NHF contributions. Saved locally for instant calculation updates.
                   </p>
                 </div>
@@ -4988,15 +5062,16 @@ export const PayrollView: React.FC = () => {
                   type="button"
                   aria-label="Close statutory settings"
                   onClick={() => setIsStatutoryModalOpen(false)}
-                  className="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer"
+                  className="text-[#9AA1AC] hover:text-[#FAF7F0] p-1.5 rounded-md border border-transparent hover:border-[#323B48] cursor-pointer transition-colors shrink-0"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
+              <div className="payroll-gold-rule shrink-0" />
 
-              <form onSubmit={handleSaveStatutoryRates} noValidate className="space-y-4 text-xs">
+              <form onSubmit={handleSaveStatutoryRates} noValidate className="p-6 space-y-5 text-xs overflow-y-auto">
                 {statutoryErrors.length > 0 && (
-                  <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 space-y-1">
+                  <div role="alert" className="p-3 bg-[#FBF2F3] border border-[#D8B4BA] rounded-lg text-[#8B2635] space-y-1">
                     {statutoryErrors.map((err, i) => (
                       <div key={i} className="font-medium">{err}</div>
                     ))}
@@ -5005,7 +5080,7 @@ export const PayrollView: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label htmlFor="stat-paye-mode" className="block font-bold text-slate-700 mb-1">
+                    <label htmlFor="stat-paye-mode" className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4F555E] mb-1.5">
                       PAYE Tax Calculation Mode
                     </label>
                     <select
@@ -5017,7 +5092,7 @@ export const PayrollView: React.FC = () => {
                           payeMode: e.target.value as 'progressive' | 'flat',
                         })
                       }
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl"
+                      className="w-full p-2.5 bg-[#F7F4EE] border border-[#D8CEBA] rounded-md text-[#141920] font-medium"
                     >
                       <option value="progressive">PITA Progressive Bands (with CRA)</option>
                       <option value="flat">Flat Percentage Override</option>
@@ -5026,7 +5101,7 @@ export const PayrollView: React.FC = () => {
 
                   {statutoryDraft.payeMode === 'progressive' ? (
                     <div>
-                      <label htmlFor="stat-min-tax" className="block font-bold text-slate-700 mb-1">
+                      <label htmlFor="stat-min-tax" className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4F555E] mb-1.5">
                         Minimum Annual Tax Floor (%)
                       </label>
                       <input
@@ -5040,12 +5115,12 @@ export const PayrollView: React.FC = () => {
                             payeMinimumTaxPercent: Number(e.target.value),
                           })
                         }
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl tabular-nums"
+                        className="w-full p-2.5 bg-[#F7F4EE] border border-[#D8CEBA] rounded-md text-[#141920] font-mono tabular-nums"
                       />
                     </div>
                   ) : (
                     <div>
-                      <label htmlFor="stat-flat-paye" className="block font-bold text-slate-700 mb-1">
+                      <label htmlFor="stat-flat-paye" className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4F555E] mb-1.5">
                         Flat PAYE Rate (%)
                       </label>
                       <input
@@ -5059,7 +5134,7 @@ export const PayrollView: React.FC = () => {
                             payeFlatRatePercent: Number(e.target.value),
                           })
                         }
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl tabular-nums"
+                        className="w-full p-2.5 bg-[#F7F4EE] border border-[#D8CEBA] rounded-md text-[#141920] font-mono tabular-nums"
                       />
                     </div>
                   )}
@@ -5068,7 +5143,7 @@ export const PayrollView: React.FC = () => {
                 {/* Pension & NHF Controls */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
-                    <label htmlFor="stat-pension-ee" className="block font-bold text-slate-700 mb-1">
+                    <label htmlFor="stat-pension-ee" className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4F555E] mb-1.5">
                       Employee Pension (%)
                     </label>
                     <input
@@ -5082,11 +5157,11 @@ export const PayrollView: React.FC = () => {
                           pensionEmployeePercent: Number(e.target.value),
                         })
                       }
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl tabular-nums"
+                      className="w-full p-2.5 bg-[#F7F4EE] border border-[#D8CEBA] rounded-md text-[#141920] font-mono tabular-nums"
                     />
                   </div>
                   <div>
-                    <label htmlFor="stat-pension-er" className="block font-bold text-slate-700 mb-1">
+                    <label htmlFor="stat-pension-er" className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4F555E] mb-1.5">
                       Employer Pension (%)
                     </label>
                     <input
@@ -5100,11 +5175,11 @@ export const PayrollView: React.FC = () => {
                           pensionEmployerPercent: Number(e.target.value),
                         })
                       }
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl tabular-nums"
+                      className="w-full p-2.5 bg-[#F7F4EE] border border-[#D8CEBA] rounded-md text-[#141920] font-mono tabular-nums"
                     />
                   </div>
                   <div>
-                    <label htmlFor="stat-nhf-rate" className="block font-bold text-slate-700 mb-1">
+                    <label htmlFor="stat-nhf-rate" className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4F555E] mb-1.5">
                       NHF Rate (% of Basic)
                     </label>
                     <input
@@ -5119,14 +5194,14 @@ export const PayrollView: React.FC = () => {
                           nhfRatePercent: Number(e.target.value),
                         })
                       }
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl tabular-nums disabled:opacity-50"
+                      className="w-full p-2.5 bg-[#F7F4EE] border border-[#D8CEBA] rounded-md text-[#141920] font-mono tabular-nums disabled:opacity-50"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
                   <div>
-                    <label htmlFor="stat-working-days" className="block font-bold text-slate-700 mb-1">
+                    <label htmlFor="stat-working-days" className="block text-[11px] font-semibold uppercase tracking-[0.08em] text-[#4F555E] mb-1.5">
                       Standard Working Days / Month
                     </label>
                     <input
@@ -5141,69 +5216,70 @@ export const PayrollView: React.FC = () => {
                           standardWorkingDaysPerMonth: Number(e.target.value),
                         })
                       }
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl tabular-nums"
+                      className="w-full p-2.5 bg-[#F7F4EE] border border-[#D8CEBA] rounded-md text-[#141920] font-mono tabular-nums"
                     />
                   </div>
-                  <div className="pt-4">
-                    <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                  <div className="pt-5">
+                    <label className="inline-flex items-center gap-2.5 font-medium text-[#2A303A] cursor-pointer">
                       <input
                         type="checkbox"
                         checked={statutoryDraft.nhfEnabled}
                         onChange={(e) =>
                           setStatutoryDraft({ ...statutoryDraft, nhfEnabled: e.target.checked })
                         }
+                        className="accent-[#141920]"
                       />
                       <span>Enable National Housing Fund (NHF) Deduction</span>
                     </label>
                   </div>
                 </div>
 
-                {/* Live Sample Verification Card */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                {/* Live Sample Verification Folio */}
+                <div className="bg-[#F4EFE4] border border-[#DCD2BE] rounded-lg p-4 space-y-2.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#7E622E]">
                     Live Sample Preview (₦500,000 Basic + ₦250,000 Allowances = ₦750,000 Gross)
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                     <div>
-                      <span className="text-[10px] text-slate-500 block">Monthly PAYE</span>
-                      <span className="font-bold text-rose-700 tabular-nums">{formatMoney(sampleBreakdown.payeTax)}</span>
+                      <span className="text-[10px] uppercase tracking-wider text-[#6A6F78] block">Monthly PAYE</span>
+                      <span className="font-mono font-semibold text-[#8B2635] tabular-nums">{formatMoney(sampleBreakdown.payeTax)}</span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-500 block">Employee Pension</span>
-                      <span className="font-bold text-rose-700 tabular-nums">{formatMoney(sampleBreakdown.pensionEmployee)}</span>
+                      <span className="text-[10px] uppercase tracking-wider text-[#6A6F78] block">Employee Pension</span>
+                      <span className="font-mono font-semibold text-[#8B2635] tabular-nums">{formatMoney(sampleBreakdown.pensionEmployee)}</span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-500 block">NHF Deduction</span>
-                      <span className="font-bold text-rose-700 tabular-nums">{formatMoney(sampleBreakdown.nhfDeduction)}</span>
+                      <span className="text-[10px] uppercase tracking-wider text-[#6A6F78] block">NHF Deduction</span>
+                      <span className="font-mono font-semibold text-[#8B2635] tabular-nums">{formatMoney(sampleBreakdown.nhfDeduction)}</span>
                     </div>
                     <div>
-                      <span className="text-[10px] text-slate-500 block">Estimated Net</span>
-                      <span className="font-bold text-emerald-700 tabular-nums">
+                      <span className="text-[10px] uppercase tracking-wider text-[#6A6F78] block">Estimated Net</span>
+                      <span className="font-mono font-semibold text-[#1F563D] tabular-nums">
                         {formatMoney(sampleBreakdown.estimatedGross - sampleBreakdown.totalStatutoryDeductions)}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between pt-4 border-t border-[#E6DFD1]">
                   <button
                     type="button"
                     onClick={handleResetStatutoryRates}
-                    className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-lg cursor-pointer"
+                    className="px-3.5 py-2 bg-[#FCFBF8] hover:bg-[#F4EFE4] border border-[#D8CEBA] text-[#2A303A] font-medium rounded-md cursor-pointer transition-colors"
                   >
                     Reset Defaults
                   </button>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => setIsStatutoryModalOpen(false)}
-                      className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg cursor-pointer"
+                      className="px-4 py-2 bg-[#F4EFE4] hover:bg-[#EAE2D2] text-[#2A303A] border border-[#DDD4C2] font-medium rounded-md cursor-pointer transition-colors"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
-                      className="px-5 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg cursor-pointer"
+                      className="px-5 py-2 bg-[#B49254] hover:bg-[#9E7E43] text-[#141920] border border-[#C6A76C] font-semibold rounded-md cursor-pointer transition-colors"
                     >
                       Save Statutory Rates
                     </button>
