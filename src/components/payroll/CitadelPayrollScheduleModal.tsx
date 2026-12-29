@@ -740,130 +740,122 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#071426]/75 animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-slate-900/50 animate-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={`Payroll Schedule ${run.run_number || run.id}`}
     >
-      <div className="payroll-ledger-surface rounded-xl w-full max-w-[96vw] h-[93vh] border border-[#CBD8EC] shadow-[0_24px_64px_rgba(7,20,38,0.4)] flex flex-col overflow-hidden text-[#162235]">
-        {/* Deep Heritage Navy Masthead (No Monogram Crest) */}
-        <div className="px-6 py-4 bg-[#0B1F3A] text-[#F4F7FC] flex flex-wrap items-center justify-between gap-4 shrink-0">
+      <div className="bg-white rounded-2xl w-full max-w-[96vw] h-[93vh] border border-slate-200 shadow-2xl flex flex-col overflow-hidden text-slate-900">
+        {/* Clean White Trellis-Style Schedule Header (No Monogram Icon) */}
+        <div className="px-6 py-4 bg-white border-b border-slate-100 flex flex-wrap items-center justify-between gap-4 shrink-0">
           <div className="min-w-0">
-            <div className="flex items-center gap-3 flex-wrap">
-              <h2 className="font-editorial text-xl sm:text-[22px] font-medium tracking-[-0.01em] text-white leading-tight">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 leading-tight">
                 {run.title || run.period_label || `Payroll Schedule — ${run.run_number || `PR-${run.id}`}`}
               </h2>
-              <span className="text-[11px] font-mono tracking-wider text-[#BFDBFE] border border-[#2B4E80] bg-[#132C50] px-2 py-0.5 rounded">
+              <span className="text-[11px] font-mono font-semibold text-[#174EA6] border border-blue-200 bg-[#EFF6FF] px-2.5 py-0.5 rounded-full">
                 {run.run_number || `PR-${run.id}`}
               </span>
-              <span className="text-[11px] text-[#9BB4D6] font-mono tabular-nums">
+              <span className="text-xs text-slate-500 font-mono tabular-nums">
                 {run.period_start} → {run.period_end} ({runDaysInMonth} days)
               </span>
             </div>
-            <p className="text-xs text-[#A8BEDC] mt-0.5 truncate">
+            <p className="text-xs text-slate-500 font-medium mt-0.5 truncate">
               Approved Citadel 18-Column Schedule + Separate Employer Benefits
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={handleExportScheduleXlsx}
               disabled={computedRows.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#132B4D] hover:bg-[#1B3A66] disabled:opacity-40 text-[#E5EFFC] border border-[#2E5285] hover:border-[#60A5FA]/70 rounded-md text-xs font-medium tracking-wide cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold cursor-pointer transition"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#93C5FD]" strokeWidth={1.6} />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#174EA6]" />
               <span>Export Excel (.xlsx)</span>
             </button>
             <button
               type="button"
               onClick={() => void onExportBankCsv(run, items)}
               disabled={items.length === 0}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#174EA6] hover:bg-[#1D5BC0] disabled:opacity-40 text-white border border-[#4D86E3] rounded-md text-xs font-semibold tracking-wide cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer transition"
             >
-              <Download className="w-3.5 h-3.5 text-white" strokeWidth={1.8} />
+              <Download className="w-3.5 h-3.5 text-white" />
               <span>Export Bank CSV</span>
             </button>
             <button
               type="button"
               aria-label="Close pay run breakdown"
               onClick={onClose}
-              className="p-2 text-[#9BB4D6] hover:text-white hover:bg-white/10 rounded-md cursor-pointer transition"
+              className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer transition"
             >
-              <X className="w-4 h-4" strokeWidth={1.7} />
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
-        {/* Signature Fine Sapphire Blue Rule */}
-        <div className="payroll-blue-rule shrink-0" />
 
-        {/* Document Ledger Approval Stepper */}
-        <div className="px-6 py-2.5 bg-[#EDF3FB] border-b border-[#D5E1F2] flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+        {/* Clean Approval Stepper Strip */}
+        <div className="px-6 py-2.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
           <div className="flex items-center gap-2.5 flex-wrap">
             {/* Step 1 */}
             <span
-              className={`inline-flex items-center gap-1.5 tracking-tight ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${
                 isDraft
-                  ? 'font-semibold text-[#0B1F3A]'
-                  : 'font-medium text-[#4A5E7A]'
+                  ? 'bg-[#EFF6FF] border-blue-200 font-bold text-[#174EA6]'
+                  : 'bg-white border-slate-200 font-semibold text-slate-600'
               }`}
             >
               {!isDraft ? (
-                <Check className="w-3.5 h-3.5 text-[#174EA6]" strokeWidth={2.2} />
+                <Check className="w-3.5 h-3.5 text-[#174EA6]" strokeWidth={2.5} />
               ) : (
                 <span className="w-2 h-2 rounded-full bg-[#174EA6]" />
               )}
               <span>1. Prepare &amp; Edit Draft</span>
             </span>
 
-            <span aria-hidden="true" className="w-7 h-px bg-[#B7C9E2]" />
+            <span aria-hidden="true" className="w-5 h-px bg-slate-300" />
 
             {/* Step 2 */}
             <span
-              className={`inline-flex items-center gap-1.5 tracking-tight ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${
                 isPendingApproval
-                  ? 'font-semibold text-[#0B1F3A]'
+                  ? 'bg-[#EFF6FF] border-blue-200 font-bold text-[#174EA6]'
                   : isApproved || (!isDraft && !isPendingApproval)
-                    ? 'font-medium text-[#4A5E7A]'
-                    : 'font-normal text-[#7B8FA8]'
+                    ? 'bg-white border-slate-200 font-semibold text-slate-600'
+                    : 'bg-white/60 border-slate-200/70 font-medium text-slate-400'
               }`}
             >
               {isApproved || (!isDraft && !isPendingApproval) ? (
-                <Check className="w-3.5 h-3.5 text-[#174EA6]" strokeWidth={2.2} />
+                <Check className="w-3.5 h-3.5 text-[#174EA6]" strokeWidth={2.5} />
               ) : isPendingApproval ? (
                 <span className="w-2 h-2 rounded-full bg-[#174EA6]" />
               ) : (
-                <span className="w-1.5 h-1.5 rounded-full bg-[#B7C9E2]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
               )}
               <span>2. Approver Review</span>
             </span>
 
-            <span aria-hidden="true" className="w-7 h-px bg-[#B7C9E2]" />
+            <span aria-hidden="true" className="w-5 h-px bg-slate-300" />
 
-            {/* Step 3 — Embossed Sapphire Seal Mark when Approved & Locked */}
+            {/* Step 3 */}
             <span
-              className={`inline-flex items-center gap-2 tracking-tight ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${
                 !isDraft && !isPendingApproval
-                  ? 'font-semibold text-[#0B1F3A]'
-                  : 'font-normal text-[#7B8FA8]'
+                  ? 'bg-[#174EA6] border-[#174EA6] font-bold text-white shadow-2xs'
+                  : 'bg-white/60 border-slate-200/70 font-medium text-slate-400'
               }`}
             >
               {!isDraft && !isPendingApproval ? (
-                <span
-                  aria-hidden="true"
-                  className="payroll-ledger-seal w-5 h-5 rounded-full inline-flex items-center justify-center border border-[#0B1F3A]/40 shrink-0"
-                  title="Sealed & Locked Record"
-                >
-                  <Lock className="w-2.5 h-2.5 text-[#EFF6FF]" strokeWidth={2.2} />
-                </span>
+                <Lock className="w-3 h-3 text-white" strokeWidth={2.2} />
               ) : (
-                <span className="w-1.5 h-1.5 rounded-full bg-[#B7C9E2]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-300" />
               )}
               <span>3. Approved &amp; Locked</span>
             </span>
           </div>
 
-          <span className="text-[11px] text-[#526580]">
+          <span className="text-[11px] text-slate-500 font-medium">
             {isDraft
               ? 'Type in any highlighted field and press Enter (or click out) — totals recalculate and save automatically.'
               : isPendingApproval
@@ -872,56 +864,56 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
           </span>
         </div>
 
-        {/* Engraved 7-Metric Summary Band — 100% reconciled to table footer */}
-        <div className="px-6 py-3.5 border-b border-[#D9E2EF] grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 shrink-0">
-          <div className="payroll-ledger-card rounded-md border px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#64748B]">Employees</div>
-            <div className="text-[15px] font-semibold text-[#0B1F3A] tabular-nums mt-1">{totals.headcount}</div>
+        {/* Clean 7-Metric Summary Cards — 100% reconciled to table footer */}
+        <div className="px-6 py-3.5 border-b border-slate-100 bg-white grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 shrink-0">
+          <div className="bg-slate-50/80 rounded-xl border border-slate-200/70 px-3.5 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Employees</div>
+            <div className="text-[15px] font-extrabold text-slate-900 tabular-nums mt-0.5">{totals.headcount}</div>
           </div>
-          <div className="payroll-ledger-card rounded-md border px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#64748B]">Monthly Gross</div>
-            <div className="text-[15px] font-semibold text-[#0B1F3A] tabular-nums mt-1">{formatNaira(totals.monthlyGross)}</div>
+          <div className="bg-slate-50/80 rounded-xl border border-slate-200/70 px-3.5 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Monthly Gross</div>
+            <div className="text-[15px] font-extrabold text-slate-900 tabular-nums mt-0.5">{formatNaira(totals.monthlyGross)}</div>
           </div>
-          <div className="payroll-ledger-card rounded-md border px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#64748B]">Gross Incl. Leave</div>
-            <div className="text-[15px] font-semibold text-[#0B1F3A] tabular-nums mt-1">{formatNaira(totals.totalGrossWithLeave)}</div>
+          <div className="bg-slate-50/80 rounded-xl border border-slate-200/70 px-3.5 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Gross Incl. Leave</div>
+            <div className="text-[15px] font-extrabold text-slate-900 tabular-nums mt-0.5">{formatNaira(totals.totalGrossWithLeave)}</div>
           </div>
-          <div className="payroll-ledger-card rounded-md border px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#64748B]">Employee Deductions</div>
-            <div className="text-[15px] font-semibold text-[#8B2635] tabular-nums mt-1">{formatNaira(totals.totalDeductions)}</div>
+          <div className="bg-slate-50/80 rounded-xl border border-slate-200/70 px-3.5 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Employee Deductions</div>
+            <div className="text-[15px] font-extrabold text-rose-700 tabular-nums mt-0.5">{formatNaira(totals.totalDeductions)}</div>
           </div>
-          <div className="bg-[#EAF2FE] rounded-md border border-[#84AFE9] px-3.5 py-2.5">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#174EA6]">Monthly Net Pay</div>
-            <div className="font-editorial text-[19px] font-semibold text-[#0B1F3A] tabular-nums leading-snug mt-0.5">
+          <div className="bg-[#EFF6FF] rounded-xl border border-blue-200 px-3.5 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-[#174EA6]">Monthly Net Pay</div>
+            <div className="text-base font-black text-[#0B1F3A] tabular-nums leading-snug mt-0.5">
               {formatNaira(totals.monthlyNetPay)}
             </div>
           </div>
-          <div className="payroll-ledger-card rounded-md border px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#64748B]">Employer Pension</div>
-            <div className="text-[15px] font-semibold text-[#1E3A5F] tabular-nums mt-1">{formatNaira(totals.employerPension)}</div>
+          <div className="bg-slate-50/80 rounded-xl border border-slate-200/70 px-3.5 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Employer Pension</div>
+            <div className="text-[15px] font-extrabold text-slate-800 tabular-nums mt-0.5">{formatNaira(totals.employerPension)}</div>
           </div>
-          <div className="payroll-ledger-card rounded-md border px-3.5 py-2.5">
-            <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#64748B]">NSITF (1%)</div>
-            <div className="text-[15px] font-semibold text-[#1E3A5F] tabular-nums mt-1">{formatNaira(totals.nsitf)}</div>
+          <div className="bg-slate-50/80 rounded-xl border border-slate-200/70 px-3.5 py-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">NSITF (1%)</div>
+            <div className="text-[15px] font-extrabold text-slate-800 tabular-nums mt-0.5">{formatNaira(totals.nsitf)}</div>
           </div>
         </div>
 
         {/* Status / Immutability Strip & Draft Employee Add Toolbar */}
-        <div className="px-6 pt-3 pb-1 flex flex-wrap items-center justify-between gap-3 shrink-0 text-xs">
-          <div className="flex-1 min-w-[260px] flex items-center gap-2.5 flex-wrap px-3.5 py-2 bg-[#EDF3FB] border border-[#CFDDF0] rounded-md">
+        <div className="px-6 pt-3 pb-1 bg-slate-50/40 flex flex-wrap items-center justify-between gap-3 shrink-0 text-xs">
+          <div className="flex-1 min-w-[260px] flex items-center gap-2.5 flex-wrap px-3.5 py-2 bg-[#EFF6FF]/60 border border-blue-200/70 rounded-xl">
             {isDraft ? (
-              <span className="inline-flex items-center gap-2 flex-wrap text-[#334155]">
-                <span className="inline-flex items-center gap-1 text-[#174EA6] font-semibold text-[11px]">
-                  <Pencil className="w-3.5 h-3.5" strokeWidth={1.7} />
-                  Editable Ledger Inputs:
+              <span className="inline-flex items-center gap-2 flex-wrap text-slate-700">
+                <span className="inline-flex items-center gap-1 text-[#174EA6] font-bold text-[11px]">
+                  <Pencil className="w-3.5 h-3.5" />
+                  Editable Inputs:
                 </span>
-                <span className="text-[11px] text-[#475569]">
+                <span className="text-[11px] text-slate-600">
                   Days Worked, Leave Allowance (unlocks automatically for staff with Approved Leave), ETR %, Voluntary Pension, and Development Levy.
                 </span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-2 text-[#2A3F5F] font-normal">
-                <Lock className="w-3.5 h-3.5 text-[#174EA6] shrink-0" strokeWidth={1.7} />
+              <span className="inline-flex items-center gap-2 text-slate-700 font-medium">
+                <Lock className="w-3.5 h-3.5 text-[#174EA6] shrink-0" />
                 <span>
                   {isPendingApproval
                     ? 'Submitted for higher-level approval. Editing is locked unless returned to draft.'
@@ -930,7 +922,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
               </span>
             )}
             {run.rejection_reason && isDraft && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FBF2F3] border border-[#DFB6BC] text-[#8B2635] text-[11px] font-medium">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
                 <AlertCircle className="w-3.5 h-3.5" />
                 Returned: {run.rejection_reason}
               </span>
@@ -939,12 +931,12 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
 
           {isDraft && onAddEmployee && addableEmployees.length > 0 && (
             <div className="flex items-center gap-2">
-              <UserPlus className="w-3.5 h-3.5 text-[#526580] shrink-0" strokeWidth={1.6} />
+              <UserPlus className="w-3.5 h-3.5 text-slate-500 shrink-0" />
               <select
                 aria-label="Add employee to draft payroll run"
                 value={addingEmployeeId}
                 onChange={(e) => setAddingEmployeeId(e.target.value)}
-                className="px-2.5 py-1.5 bg-white border border-[#C6D5EA] rounded-md text-xs text-[#0B1F3A] max-w-[210px]"
+                className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 max-w-[210px]"
               >
                 <option value="">Add eligible employee...</option>
                 {addableEmployees.map((emp) => (
@@ -960,14 +952,14 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                 max={runDaysInMonth}
                 value={addingDaysWorked}
                 onChange={(e) => setAddingDaysWorked(e.target.value)}
-                className="w-16 px-2 py-1.5 bg-white border border-[#8EB3E6] rounded-md text-xs text-right font-mono text-[#0B1F3A]"
+                className="w-16 px-2 py-1.5 bg-white border border-blue-200 rounded-xl text-xs text-right font-mono text-slate-900"
                 title="Days worked"
               />
               <button
                 type="button"
                 disabled={!addingEmployeeId || isAddingEmployee}
                 onClick={() => void handleAddEmployeeSubmit()}
-                className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white rounded-md text-xs font-medium cursor-pointer transition"
+                className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white rounded-xl text-xs font-semibold cursor-pointer transition"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add</span>
@@ -978,30 +970,30 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
 
         {/* Global Alerts */}
         {(globalError || globalNotice || invalidRowCount > 0) && (
-          <div className="px-6 pt-2 space-y-1.5 shrink-0">
+          <div className="px-6 pt-2 bg-slate-50/40 space-y-1.5 shrink-0">
             {globalError && (
               <div
                 role="alert"
-                className="flex items-center justify-between gap-2 px-3.5 py-2 bg-[#FBF2F3] border border-[#DFB6BC] text-[#7D2230] rounded-md text-xs font-medium"
+                className="flex items-center justify-between gap-2 px-3.5 py-2 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold"
               >
                 <span className="flex items-center gap-1.5">
                   <AlertCircle className="w-4 h-4 shrink-0" />
                   {globalError}
                 </span>
-                <button type="button" onClick={() => setGlobalError(null)} className="text-[#9E4552] hover:text-[#6B1A26] cursor-pointer">
+                <button type="button" onClick={() => setGlobalError(null)} className="text-rose-500 hover:text-rose-800 cursor-pointer">
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
             {globalNotice && (
-              <div className="flex items-center gap-1.5 px-3.5 py-2 bg-[#EAF2FE] border border-[#9EC0F5] text-[#0F3573] rounded-md text-xs font-medium">
+              <div className="flex items-center gap-1.5 px-3.5 py-2 bg-[#EFF6FF] border border-blue-200 text-[#174EA6] rounded-xl text-xs font-semibold">
                 <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
                 {globalNotice}
               </div>
             )}
             {invalidRowCount > 0 && isDraft && (
-              <div className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#FBF2F3] border border-[#DFB6BC] text-[#7D2230] rounded-md text-xs font-medium">
-                <AlertCircle className="w-4 h-4 shrink-0 text-[#8B2635]" />
+              <div className="flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs font-semibold">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
                 {invalidRowCount} employee row(s) have validation errors. Resolve highlighted inputs before submitting payroll.
               </div>
             )}
@@ -1009,30 +1001,30 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
         )}
 
         {/* Main 18-Column Schedule Table + Separate Employer Benefits */}
-        <div className="flex-1 overflow-auto px-6 py-3 flex flex-col gap-3">
-          {/* Minimal Utility Rail: Hairline Search, Underlined Quick Filters & Column-Group Tabs */}
+        <div className="flex-1 overflow-auto px-6 py-3 bg-slate-50/40 flex flex-col gap-3">
+          {/* Clean Trellis-Style Search, Pill Filters & Jump Tabs */}
           {!loading && computedRows.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#D5E0F0] pb-2.5 shrink-0">
-              <div className="flex flex-wrap items-center gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" strokeWidth={1.6} />
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={rowSearch}
                     onChange={(e) => setRowSearch(e.target.value)}
                     placeholder="Find employee..."
                     aria-label="Find employee in payroll schedule"
-                    className="pl-8 pr-3 py-1.5 w-48 bg-white border border-[#CBD7E8] rounded-md text-xs text-[#0B1F3A] placeholder-[#94A3B8] focus:bg-white focus:outline-none focus:border-[#174EA6]"
+                    className="pl-8 pr-3 py-1.5 w-48 bg-white border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-[#174EA6]"
                   />
                 </div>
-                <div className="inline-flex items-center gap-4 text-xs">
+                <div className="flex items-center bg-slate-100 p-0.5 rounded-xl text-xs font-semibold">
                   <button
                     type="button"
                     onClick={() => setRowFilter('all')}
-                    className={`pb-1.5 -mb-[11px] border-b-2 font-medium cursor-pointer transition ${
+                    className={`px-3 py-1 rounded-lg cursor-pointer transition ${
                       rowFilter === 'all'
-                        ? 'border-[#0B1F3A] text-[#0B1F3A] font-semibold'
-                        : 'border-transparent text-[#5A6C86] hover:text-[#0B1F3A]'
+                        ? 'bg-white text-slate-900 shadow-2xs font-bold'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     All ({computedRows.length})
@@ -1040,10 +1032,10 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                   <button
                     type="button"
                     onClick={() => setRowFilter('partial')}
-                    className={`pb-1.5 -mb-[11px] border-b-2 font-medium cursor-pointer transition ${
+                    className={`px-3 py-1 rounded-lg cursor-pointer transition ${
                       rowFilter === 'partial'
-                        ? 'border-[#174EA6] text-[#174EA6] font-semibold'
-                        : 'border-transparent text-[#5A6C86] hover:text-[#0B1F3A]'
+                        ? 'bg-white text-[#174EA6] shadow-2xs font-bold'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     Partial Month ({partialMonthCount})
@@ -1051,10 +1043,10 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                   <button
                     type="button"
                     onClick={() => setRowFilter('leave')}
-                    className={`pb-1.5 -mb-[11px] border-b-2 font-medium cursor-pointer transition ${
+                    className={`px-3 py-1 rounded-lg cursor-pointer transition ${
                       rowFilter === 'leave'
-                        ? 'border-[#174EA6] text-[#174EA6] font-semibold'
-                        : 'border-transparent text-[#5A6C86] hover:text-[#0B1F3A]'
+                        ? 'bg-white text-[#174EA6] shadow-2xs font-bold'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     On Leave ({onLeaveCount})
@@ -1062,8 +1054,8 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                 </div>
               </div>
 
-              <div className="flex items-center gap-4 flex-wrap text-xs">
-                <span className="text-[11px] text-[#64748B] font-medium">Jump to:</span>
+              <div className="flex items-center gap-1.5 flex-wrap text-xs">
+                <span className="text-[11px] text-slate-400 font-semibold mr-1">Jump to:</span>
                 {(
                   [
                     { id: 'salary', label: '1–5 Salary' },
@@ -1077,10 +1069,10 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                     key={sec.id}
                     type="button"
                     onClick={() => scrollTableToSection(sec.id)}
-                    className={`pb-1.5 -mb-[11px] border-b-2 font-medium cursor-pointer transition ${
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition ${
                       activeJumpSection === sec.id
-                        ? 'border-[#174EA6] text-[#0B1F3A] font-semibold'
-                        : 'border-transparent text-[#5A6C86] hover:text-[#0B1F3A]'
+                        ? 'bg-[#174EA6] text-white shadow-2xs'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                     }`}
                   >
                     {sec.label}
@@ -1091,100 +1083,100 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
           )}
 
           {loading ? (
-            <div className="py-16 text-center text-xs text-[#5A6C86]">
+            <div className="py-16 text-center text-xs text-slate-500">
               Loading approved Citadel payroll schedule...
             </div>
           ) : computedRows.length === 0 ? (
-            <div className="py-16 text-center text-xs text-[#5A6C86]">
+            <div className="py-16 text-center text-xs text-slate-500">
               No employees are currently included in this payroll run. Use the &ldquo;Add eligible employee&rdquo; bar above to add staff.
             </div>
           ) : (
-            <div ref={tableScrollRef} className="border border-[#CFDCEB] rounded-lg overflow-x-auto bg-white flex-1">
+            <div ref={tableScrollRef} className="border border-slate-200 rounded-2xl overflow-x-auto bg-white shadow-[0_1px_3px_rgba(15,23,42,0.03)] flex-1">
               <table className="min-w-[2150px] w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-20">
                   {/* Super-Header Grouping Row */}
-                  <tr className="text-[10px] font-medium uppercase tracking-[0.12em]">
+                  <tr className="text-[10px] font-bold uppercase tracking-wider border-b border-slate-200">
                     <th
                       colSpan={11}
-                      className="py-2.5 px-4 bg-[#0B1F3A] text-[#EFF6FF] border-r border-[#1F3A60]"
+                      className="py-2.5 px-4 bg-[#EFF6FF] text-[#0B1F3A] border-r border-blue-200/80"
                     >
                       Emoluments, Proration &amp; Leave Allowance (Columns 1–11)
                     </th>
                     <th
                       colSpan={7}
-                      className="py-2.5 px-4 bg-[#143058] text-[#E6F0FD] border-r border-[#274B7D]"
+                      className="py-2.5 px-4 bg-slate-100 text-slate-800 border-r border-slate-200"
                     >
                       Employee Deductions &amp; Net Pay (Columns 12–18)
                     </th>
                     <th
                       colSpan={2}
-                      className="py-2.5 px-4 bg-[#E4EEFC] text-[#0B1F3A] border-r border-[#C4D7F2] border-b border-[#C4D7F2]"
+                      className="py-2.5 px-4 bg-blue-50/70 text-[#174EA6] border-r border-blue-200/70"
                     >
                       Employer Benefits (Separate — Not Deducted)
                     </th>
-                    <th className="py-2.5 px-3 bg-[#F1F5FB] text-[#4A5E7A] border-b border-[#D5E1F2] text-center">
+                    <th className="py-2.5 px-3 bg-slate-50 text-slate-500 text-center">
                       Actions
                     </th>
                   </tr>
 
                   {/* Exact 18 Approved Column Headers + Separate Employer Benefits */}
-                  <tr className="bg-[#F6F9FD] border-b border-[#D5E1F2] text-[10px] font-semibold text-[#475B78] uppercase tracking-[0.06em]">
-                    <th className="py-3 px-4 sticky left-0 z-30 bg-[#F6F9FD] border-r border-[#DCE6F4] min-w-[210px]">
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4 sticky left-0 z-30 bg-slate-50 border-r border-slate-200 min-w-[210px]">
                       1. Employee Name (Surname, Name)
                     </th>
                     <th className="py-3 px-2.5 text-right whitespace-nowrap">2. Basic</th>
                     <th className="py-3 px-2.5 text-right whitespace-nowrap">3. Housing</th>
                     <th className="py-3 px-2.5 text-right whitespace-nowrap">4. Transport</th>
-                    <th className="py-3 px-3 text-right whitespace-nowrap bg-[#EDF3FC] text-[#0B1F3A]">
+                    <th className="py-3 px-3 text-right whitespace-nowrap bg-slate-100/70 text-slate-800">
                       5. Total Monthly Gross Emolument
                     </th>
                     <th className="py-3 px-2.5 text-center whitespace-nowrap">
                       6. Number of Days in the Month
                     </th>
-                    <th className="py-3 px-2.5 text-center whitespace-nowrap bg-[#EBF3FF] text-[#174EA6]">
+                    <th className="py-3 px-2.5 text-center whitespace-nowrap bg-[#EFF6FF]/80 text-[#174EA6]">
                       7. Number of Days Worked
                     </th>
                     <th className="py-3 px-2.5 text-right whitespace-nowrap">8. Earning per Day</th>
                     <th className="py-3 px-2.5 text-right whitespace-nowrap">9. Month Gross</th>
-                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EBF3FF] text-[#174EA6]">
+                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EFF6FF]/80 text-[#174EA6]">
                       10. Leave Allowance
                     </th>
-                    <th className="py-3 px-3 text-right whitespace-nowrap bg-[#EDF3FC] text-[#0B1F3A] border-r border-[#D5E1F2]">
+                    <th className="py-3 px-3 text-right whitespace-nowrap bg-slate-100/70 text-slate-800 border-r border-slate-200">
                       11. Total Gross Emolument with Leave
                     </th>
                     <th className="py-3 px-2.5 text-right whitespace-nowrap">
                       12. Pension Contribution
                     </th>
-                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EBF3FF] text-[#174EA6]">
+                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EFF6FF]/80 text-[#174EA6]">
                       13. Voluntary Pension Contribution
                     </th>
-                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EBF3FF] text-[#174EA6] min-w-[165px]">
+                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EFF6FF]/80 text-[#174EA6] min-w-[165px]">
                       14. PAYE at Effective Tax Rate (ETR)
                     </th>
                     <th className="py-3 px-2.5 text-right whitespace-nowrap">15. Loan Deduction</th>
-                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EBF3FF] text-[#174EA6]">
+                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EFF6FF]/80 text-[#174EA6]">
                       16. Development Levy
                     </th>
-                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#FDF2F4] text-[#8B2635]">
+                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-rose-50/70 text-rose-700">
                       17. Total Deductions
                     </th>
-                    <th className="py-3 px-3 text-right whitespace-nowrap bg-[#E5EFFD] text-[#0B1F3A] border-r border-[#C4D7F2]">
+                    <th className="py-3 px-3 text-right whitespace-nowrap bg-[#EFF6FF] text-[#174EA6] border-r border-blue-200/80">
                       18. Monthly Net Pay
                     </th>
-                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EDF3FB] text-[#284060]">
+                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-slate-50 text-slate-600">
                       Employer Pension
                     </th>
-                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-[#EDF3FB] text-[#284060] border-r border-[#D5E1F2]">
+                    <th className="py-3 px-2.5 text-right whitespace-nowrap bg-slate-50 text-slate-600 border-r border-slate-200">
                       NSITF
                     </th>
                     <th className="py-3 px-3 text-center whitespace-nowrap">Controls</th>
                   </tr>
                 </thead>
 
-                <tbody className="divide-y divide-[#E6EDF7] bg-white">
+                <tbody className="divide-y divide-slate-100 bg-white">
                   {filteredComputedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={21} className="py-10 px-4 text-center text-xs text-[#5A6C86]">
+                      <td colSpan={21} className="py-10 px-4 text-center text-xs text-slate-500">
                         No employees match this filter. Click &ldquo;All&rdquo; or clear the search box to see everyone in this run.
                       </td>
                     </tr>
@@ -1198,24 +1190,24 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                         key={row.item.id}
                         className={`transition-colors ${
                           rowError
-                            ? 'bg-[#FDF4F5]'
+                            ? 'bg-rose-50/60'
                             : row.isDirty
-                              ? 'bg-[#EFF5FF]/80'
-                              : 'hover:bg-[#F5F9FF]'
+                              ? 'bg-[#EFF6FF]/50'
+                              : 'hover:bg-slate-50/80'
                         }`}
                       >
                         {/* 1. Employee Name (Surname, Name) */}
-                        <td className="py-3 px-4 sticky left-0 z-10 bg-white border-r border-[#DCE6F4] align-top">
-                          <div className="font-semibold text-[#0B1F3A] whitespace-nowrap">{row.employeeName}</div>
+                        <td className="py-3 px-4 sticky left-0 z-10 bg-white border-r border-slate-200/80 align-top">
+                          <div className="font-bold text-slate-900 whitespace-nowrap">{row.employeeName}</div>
                           <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                             {row.item.employee?.staff_id && (
-                              <span className="text-[10px] font-mono text-[#64748B]">
+                              <span className="text-[10px] font-mono text-slate-400">
                                 {row.item.employee.staff_id}
                               </span>
                             )}
                             {row.item.has_qualifying_leave && (
                               <span
-                                className="inline-flex items-center px-1.5 py-0.5 rounded-xs bg-[#EAF2FE] border border-[#B5CFF7] text-[#123D84] text-[9px] font-semibold tracking-wide"
+                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-blue-200 text-[#174EA6] text-[9px] font-bold"
                                 title={
                                   row.item.qualifying_leave_dates
                                     ? `${row.item.qualifying_leave_type || 'Approved Leave'}: ${row.item.qualifying_leave_dates}`
@@ -1226,46 +1218,46 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                               </span>
                             )}
                             {justSaved && !row.isDirty && (
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-xs bg-[#EAF2FE] border border-[#B5CFF7] text-[#174EA6] text-[9px] font-semibold">
+                              <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#EFF6FF] border border-blue-200 text-[#174EA6] text-[9px] font-bold">
                                 <Check className="w-2.5 h-2.5" />
                                 Saved
                               </span>
                             )}
                           </div>
                           {rowError && (
-                            <div role="alert" className="mt-1 text-[10px] font-medium text-[#8B2635] leading-snug max-w-[190px]">
+                            <div role="alert" className="mt-1 text-[10px] font-semibold text-rose-700 leading-snug max-w-[190px]">
                               {rowError}
                             </div>
                           )}
                         </td>
 
                         {/* 2. Basic */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {formatNaira(row.basic)}
                         </td>
 
                         {/* 3. Housing */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {formatNaira(row.housing)}
                         </td>
 
                         {/* 4. Transport */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {formatNaira(row.transport)}
                         </td>
 
                         {/* 5. Total Monthly Gross Emolument */}
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#0B1F3A] bg-[#F4F8FE]/80 whitespace-nowrap">
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900 bg-slate-50/60 whitespace-nowrap">
                           {formatNaira(row.monthlyGross)}
                         </td>
 
                         {/* 6. Number of Days in the Month */}
-                        <td className="py-3 px-2.5 text-center font-mono tabular-nums text-[#526580]">
+                        <td className="py-3 px-2.5 text-center font-mono tabular-nums text-slate-500">
                           {row.daysInMonth}
                         </td>
 
                         {/* 7. Number of Days Worked (HR Editable) */}
-                        <td className="py-3 px-2 text-center bg-[#F2F7FF]/70">
+                        <td className="py-3 px-2 text-center bg-[#EFF6FF]/40">
                           {isDraft ? (
                             <input
                               type="number"
@@ -1281,25 +1273,25 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') void persistRow(row.item.id);
                               }}
-                              className="w-16 px-2 py-1 text-right font-mono text-xs bg-white border border-[#96B8EA] rounded focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-[#0B1F3A] font-semibold"
+                              className="w-16 px-2 py-1 text-right font-mono text-xs bg-white border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-slate-900 font-bold"
                             />
                           ) : (
-                            <span className="font-mono tabular-nums font-semibold text-[#174EA6]">{row.daysWorked}</span>
+                            <span className="font-mono tabular-nums font-bold text-[#174EA6]">{row.daysWorked}</span>
                           )}
                         </td>
 
                         {/* 8. Earning per Day */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {formatNaira(row.earningPerDay)}
                         </td>
 
                         {/* 9. Month Gross */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums font-semibold text-[#0B1F3A] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                           {formatNaira(row.monthGross)}
                         </td>
 
                         {/* 10. Leave Allowance (HR Editable ONLY for Qualifying Leave) */}
-                        <td className="py-3 px-2 text-right bg-[#F2F7FF]/55">
+                        <td className="py-3 px-2 text-right bg-[#EFF6FF]/35">
                           {isDraft && row.item.has_qualifying_leave ? (
                             <div className="flex flex-col items-end">
                               <input
@@ -1315,7 +1307,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') void persistRow(row.item.id);
                                 }}
-                                className="w-24 px-2 py-1 text-right font-mono text-xs bg-white border border-[#96B8EA] rounded focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-[#0B1F3A] font-semibold"
+                                className="w-24 px-2 py-1 text-right font-mono text-xs bg-white border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-slate-900 font-bold"
                               />
                               {row.item.qualifying_leave_dates && (
                                 <span className="text-[9px] text-[#174EA6] mt-0.5 whitespace-nowrap">
@@ -1333,31 +1325,31 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                                 aria-label={`Leave allowance for ${row.employeeName}`}
                                 value="0"
                                 disabled
-                                className="w-24 px-2 py-1 text-right font-mono text-xs bg-[#F1F5FA] border border-[#DCE5F2] rounded text-[#94A3B8] cursor-not-allowed"
+                                className="w-24 px-2 py-1 text-right font-mono text-xs bg-slate-100 border border-slate-200 rounded-lg text-slate-400 cursor-not-allowed"
                               />
-                              <span className="text-[9px] text-[#8394AB] mt-0.5 whitespace-nowrap">
+                              <span className="text-[9px] text-slate-400 mt-0.5 whitespace-nowrap">
                                 Needs approved leave
                               </span>
                             </div>
                           ) : (
-                            <span className="font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                            <span className="font-mono tabular-nums text-slate-700 whitespace-nowrap">
                               {formatNaira(row.leaveAllowance)}
                             </span>
                           )}
                         </td>
 
                         {/* 11. Total Gross Emolument with Leave */}
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[#0B1F3A] bg-[#F4F8FE]/80 border-r border-[#DCE6F4] whitespace-nowrap">
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-slate-900 bg-slate-50/60 border-r border-slate-200/80 whitespace-nowrap">
                           {formatNaira(row.totalGrossWithLeave)}
                         </td>
 
                         {/* 12. Pension Contribution (8% BHT) */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {formatNaira(row.pensionContribution)}
                         </td>
 
                         {/* 13. Voluntary Pension Contribution (HR Editable) */}
-                        <td className="py-3 px-2 text-right bg-[#F2F7FF]/55">
+                        <td className="py-3 px-2 text-right bg-[#EFF6FF]/35">
                           {isDraft ? (
                             <input
                               type="number"
@@ -1372,21 +1364,21 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') void persistRow(row.item.id);
                               }}
-                              className="w-24 px-2 py-1 text-right font-mono text-xs bg-white border border-[#96B8EA] rounded focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-[#0B1F3A]"
+                              className="w-24 px-2 py-1 text-right font-mono text-xs bg-white border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-slate-900"
                             />
                           ) : (
-                            <span className="font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                            <span className="font-mono tabular-nums text-slate-700 whitespace-nowrap">
                               {formatNaira(row.voluntaryPension)}
                             </span>
                           )}
                         </td>
 
                         {/* 14. PAYE at Effective Tax Rate (ETR Editable + Computed Amount) */}
-                        <td className="py-3 px-2 text-right bg-[#F2F7FF]/55">
+                        <td className="py-3 px-2 text-right bg-[#EFF6FF]/35">
                           <div className="flex flex-col items-end gap-1">
                             {isDraft ? (
                               <div className="inline-flex items-center gap-1">
-                                <span className="text-[10px] font-medium text-[#64748B]">ETR</span>
+                                <span className="text-[10px] font-semibold text-slate-500">ETR</span>
                                 <input
                                   type="number"
                                   aria-label={`ETR percentage for ${row.employeeName}`}
@@ -1401,28 +1393,28 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') void persistRow(row.item.id);
                                   }}
-                                  className="w-20 px-1.5 py-1 text-right font-mono text-xs bg-white border border-[#96B8EA] rounded focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-[#0B1F3A] font-semibold"
+                                  className="w-20 px-1.5 py-1 text-right font-mono text-xs bg-white border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-slate-900 font-bold"
                                 />
-                                <span className="text-[10px] font-semibold text-[#64748B]">%</span>
+                                <span className="text-[10px] font-semibold text-slate-500">%</span>
                               </div>
                             ) : (
-                              <span className="text-[10px] font-mono text-[#64748B]">
+                              <span className="text-[10px] font-mono text-slate-500">
                                 ETR: {row.payeEtr.toFixed(4)}%
                               </span>
                             )}
-                            <span className="font-mono tabular-nums font-semibold text-[#0B1F3A] whitespace-nowrap">
+                            <span className="font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                               {formatNaira(row.payeTax)}
                             </span>
                           </div>
                         </td>
 
                         {/* 15. Loan Deduction */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           {formatNaira(row.loanDeduction)}
                         </td>
 
                         {/* 16. Development Levy (HR Editable) */}
-                        <td className="py-3 px-2 text-right bg-[#F2F7FF]/55">
+                        <td className="py-3 px-2 text-right bg-[#EFF6FF]/35">
                           {isDraft ? (
                             <input
                               type="number"
@@ -1437,32 +1429,32 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') void persistRow(row.item.id);
                               }}
-                              className="w-22 px-2 py-1 text-right font-mono text-xs bg-white border border-[#96B8EA] rounded focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-[#0B1F3A]"
+                              className="w-22 px-2 py-1 text-right font-mono text-xs bg-white border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#174EA6]/20 focus:border-[#174EA6] text-slate-900"
                             />
                           ) : (
-                            <span className="font-mono tabular-nums text-[#334155] whitespace-nowrap">
+                            <span className="font-mono tabular-nums text-slate-700 whitespace-nowrap">
                               {formatNaira(row.developmentLevy)}
                             </span>
                           )}
                         </td>
 
                         {/* 17. Total Deductions */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums font-semibold text-[#8B2635] bg-[#FDF6F7]/70 whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums font-bold text-rose-700 bg-rose-50/40 whitespace-nowrap">
                           {formatNaira(row.totalDeductions)}
                         </td>
 
                         {/* 18. Monthly Net Pay */}
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-[#174EA6] bg-[#EFF5FF]/85 border-r border-[#C4D7F2] whitespace-nowrap">
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-extrabold text-[#174EA6] bg-[#EFF6FF]/60 border-r border-blue-200/80 whitespace-nowrap">
                           {formatNaira(row.monthlyNetPay)}
                         </td>
 
                         {/* Separate Benefit 1: Employer Pension (10% BHT) */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#2A3F5F] bg-[#F5F8FD] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 bg-slate-50/50 whitespace-nowrap">
                           {formatNaira(row.employerPension)}
                         </td>
 
                         {/* Separate Benefit 2: NSITF (1% Month Gross) */}
-                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#2A3F5F] bg-[#F5F8FD] border-r border-[#D5E1F2] whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 bg-slate-50/50 border-r border-slate-200/80 whitespace-nowrap">
                           {formatNaira(row.nsitf)}
                         </td>
 
@@ -1474,7 +1466,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                                 type="button"
                                 disabled={isSaving || row.validationErrors.length > 0}
                                 onClick={() => void persistRow(row.item.id)}
-                                className="inline-flex items-center gap-1 px-2 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white rounded text-[10px] font-semibold cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white rounded-lg text-[10px] font-semibold cursor-pointer"
                               >
                                 <Save className="w-3 h-3" />
                                 <span>{isSaving ? '...' : 'Save'}</span>
@@ -1497,7 +1489,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                                   },
                                 })
                               }
-                              className="px-2.5 py-1 bg-[#EDF3FB] hover:bg-[#DCE8F8] border border-[#C5D6EE] text-[#0B1F3A] rounded text-[10px] font-semibold cursor-pointer"
+                              className="px-2.5 py-1 bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 rounded-lg text-[10px] font-semibold cursor-pointer"
                             >
                               Payslip
                             </button>
@@ -1506,20 +1498,20 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                                 type="button"
                                 aria-label={`Remove ${row.employeeName} from payroll run`}
                                 onClick={() => void handleRemoveRow(row.item.id, row.employeeName)}
-                                className="p-1 text-[#64748B] hover:text-[#8B2635] hover:bg-[#FBF2F3] rounded cursor-pointer"
+                                className="p-1 text-slate-400 hover:text-rose-700 hover:bg-rose-50 rounded-lg cursor-pointer"
                                 title="Remove employee from draft run"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             ) : row.item.payment_status === 'paid' ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-xs text-[10px] font-semibold bg-[#EAF2FE] border border-[#B5CFF7] text-[#123D84]">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EFF6FF] border border-blue-200 text-[#174EA6]">
                                 Paid
                               </span>
                             ) : !isDraft ? (
                               <button
                                 type="button"
                                 onClick={() => void onMarkPaid(row.item.id)}
-                                className="px-2.5 py-1 bg-[#0B1F3A] hover:bg-[#174EA6] text-white rounded text-[10px] font-semibold cursor-pointer"
+                                className="px-2.5 py-1 bg-[#174EA6] hover:bg-[#0B1F3A] text-white rounded-lg text-[10px] font-semibold cursor-pointer"
                               >
                                 Mark Paid
                               </button>
@@ -1531,22 +1523,22 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                   })}
                 </tbody>
 
-                {/* Double-Ruled Accounting Totals Footer Row */}
-                <tfoot className="bg-[#EAF1FB] border-t-2 border-double border-[#0B1F3A] font-semibold text-[#0B1F3A]">
+                {/* Clean Totals Footer Row */}
+                <tfoot className="bg-slate-50 border-t-2 border-slate-200 font-bold text-slate-900">
                   <tr>
-                    <td className="py-3 px-4 sticky left-0 z-10 bg-[#EAF1FB] border-r border-[#C4D7F2] uppercase text-[11px] tracking-[0.06em]">
+                    <td className="py-3 px-4 sticky left-0 z-10 bg-slate-50 border-r border-slate-200 uppercase text-[11px] tracking-wider">
                       TOTAL ({totals.headcount} Staff)
                     </td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.basic)}</td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.housing)}</td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.transport)}</td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums font-bold">{formatNaira(totals.monthlyGross)}</td>
-                    <td className="py-3 px-2.5 text-center font-mono text-[#64748B]">—</td>
-                    <td className="py-3 px-2.5 text-center font-mono text-[#64748B]">—</td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums font-extrabold">{formatNaira(totals.monthlyGross)}</td>
+                    <td className="py-3 px-2.5 text-center font-mono text-slate-400">—</td>
+                    <td className="py-3 px-2.5 text-center font-mono text-slate-400">—</td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.earningPerDay)}</td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.monthGross)}</td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.leaveAllowance)}</td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums font-bold border-r border-[#C4D7F2]">
+                    <td className="py-3 px-3 text-right font-mono tabular-nums font-extrabold border-r border-slate-200">
                       {formatNaira(totals.totalGrossWithLeave)}
                     </td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.pensionContribution)}</td>
@@ -1554,12 +1546,12 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.payeTax)}</td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.loanDeduction)}</td>
                     <td className="py-3 px-2.5 text-right font-mono tabular-nums">{formatNaira(totals.developmentLevy)}</td>
-                    <td className="py-3 px-2.5 text-right font-mono tabular-nums font-bold text-[#8B2635]">{formatNaira(totals.totalDeductions)}</td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums font-bold text-[#174EA6] border-r border-[#C4D7F2]">
+                    <td className="py-3 px-2.5 text-right font-mono tabular-nums font-extrabold text-rose-700">{formatNaira(totals.totalDeductions)}</td>
+                    <td className="py-3 px-3 text-right font-mono tabular-nums font-extrabold text-[#174EA6] border-r border-blue-200">
                       {formatNaira(totals.monthlyNetPay)}
                     </td>
-                    <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#1E3A5F]">{formatNaira(totals.employerPension)}</td>
-                    <td className="py-3 px-2.5 text-right font-mono tabular-nums text-[#1E3A5F] border-r border-[#C4D7F2]">
+                    <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700">{formatNaira(totals.employerPension)}</td>
+                    <td className="py-3 px-2.5 text-right font-mono tabular-nums text-slate-700 border-r border-slate-200">
                       {formatNaira(totals.nsitf)}
                     </td>
                     <td className="py-3 px-2.5" />
@@ -1572,35 +1564,35 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
 
         {/* Rejection Reason Bar (when returning pending/approved run to draft) */}
         {showRejectBox && (
-          <div className="px-6 py-3 bg-[#EDF3FB] border-t border-[#C4D7F2] flex flex-wrap items-center gap-2 shrink-0 text-xs">
+          <div className="px-6 py-3 bg-[#EFF6FF] border-t border-blue-200 flex flex-wrap items-center gap-2 shrink-0 text-xs">
             <input
               type="text"
               value={rejectReason}
               onChange={(e) => setRejectReason(e.target.value)}
               placeholder="Enter reason for returning payroll run to HR draft..."
-              className="flex-1 min-w-[240px] px-3 py-1.5 bg-white border border-[#96B8EA] rounded-md text-xs text-[#0B1F3A]"
+              className="flex-1 min-w-[240px] px-3 py-1.5 bg-white border border-blue-200 rounded-xl text-xs text-slate-900"
             />
             <button
               type="button"
               disabled={isTransitioning}
               onClick={() => void handleRejectAction()}
-              className="px-3.5 py-1.5 bg-[#0B1F3A] hover:bg-[#174EA6] text-white font-semibold rounded-md cursor-pointer"
+              className="px-3.5 py-1.5 bg-[#0B1F3A] hover:bg-[#174EA6] text-white font-semibold rounded-xl cursor-pointer"
             >
               Confirm Return to Draft
             </button>
             <button
               type="button"
               onClick={() => setShowRejectBox(false)}
-              className="px-3 py-1.5 bg-white border border-[#CBD8EC] text-[#334155] font-medium rounded-md cursor-pointer"
+              className="px-3 py-1.5 bg-white border border-slate-200 text-slate-700 font-semibold rounded-xl cursor-pointer"
             >
               Cancel
             </button>
           </div>
         )}
 
-        {/* Restrained Ledger Footer — Preserved Maker-Checker Approval Controls */}
-        <div className="px-6 py-3 bg-[#F6F9FD] border-t border-[#D5E1F2] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="text-[11px] text-[#526580]">
+        {/* Clean White Footer — Preserved Maker-Checker Approval Controls */}
+        <div className="px-6 py-3 bg-white border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="text-[11px] text-slate-500 font-medium">
             Employer Pension ({formatNaira(totals.employerPension)}) and NSITF ({formatNaira(totals.nsitf)}) are employer benefits and are excluded from employee deductions.
           </div>
 
@@ -1610,7 +1602,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                 type="button"
                 disabled={invalidRowCount > 0}
                 onClick={() => void persistAllDirtyRows()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-[#EDF3FB] disabled:opacity-40 text-[#0B1F3A] border border-[#8EB3E6] font-semibold rounded-md text-xs cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 disabled:opacity-40 text-[#174EA6] border border-blue-200 font-semibold rounded-xl text-xs cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5 text-[#174EA6]" />
                 <span>Save All Changes ({dirtyRowIds.length})</span>
@@ -1622,9 +1614,9 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                 type="button"
                 disabled={isTransitioning || invalidRowCount > 0 || computedRows.length === 0}
                 onClick={() => void handleSubmitAction()}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white border border-[#174EA6] font-semibold rounded-md text-xs cursor-pointer transition"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white font-semibold rounded-xl shadow-xs text-xs cursor-pointer transition"
               >
-                <Send className="w-3.5 h-3.5 text-[#BFDBFE]" />
+                <Send className="w-3.5 h-3.5 text-white" />
                 <span>Submit for Approval</span>
               </button>
             )}
@@ -1632,7 +1624,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
             {isPendingApproval && onApproveRun && (
               <>
                 {isPreparerOrSubmitter && (
-                  <span className="text-[11px] font-medium text-[#8B2635] bg-[#FBF2F3] border border-[#DFB6BC] px-2.5 py-1 rounded-md">
+                  <span className="text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-xl">
                     Self-approval blocked (preparer cannot approve own payroll)
                   </span>
                 )}
@@ -1641,7 +1633,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                     type="button"
                     disabled={isTransitioning}
                     onClick={() => setShowRejectBox(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-[#EDF3FB] text-[#174EA6] border border-[#96B8EA] font-semibold rounded-md text-xs cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 text-[#174EA6] border border-blue-200 font-semibold rounded-xl text-xs cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Return to Draft</span>
@@ -1651,7 +1643,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                   type="button"
                   disabled={isTransitioning || isPreparerOrSubmitter}
                   onClick={() => void handleApproveAction()}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white font-semibold rounded-md text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 text-white font-semibold rounded-xl shadow-xs text-xs cursor-pointer"
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>Approve Payroll</span>
@@ -1666,7 +1658,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                     type="button"
                     disabled={isTransitioning}
                     onClick={() => setShowRejectBox(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-[#EDF3FB] text-[#174EA6] border border-[#96B8EA] font-semibold rounded-md text-xs cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 text-[#174EA6] border border-blue-200 font-semibold rounded-xl text-xs cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Return to Draft</span>
@@ -1676,9 +1668,9 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                   type="button"
                   disabled={isTransitioning}
                   onClick={() => void handleFinalizeAction()}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#0B1F3A] hover:bg-[#174EA6] text-white font-semibold rounded-md text-xs cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-[#0B1F3A] hover:bg-[#174EA6] text-white font-semibold rounded-xl shadow-xs text-xs cursor-pointer"
                 >
-                  <Check className="w-3.5 h-3.5 text-[#93C5FD]" />
+                  <Check className="w-3.5 h-3.5 text-white" />
                   <span>Finalize &amp; Lock</span>
                 </button>
               </>
@@ -1687,7 +1679,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-1.5 bg-white hover:bg-[#EDF3FB] text-[#1E3A5F] border border-[#CBD8EC] font-medium rounded-md text-xs cursor-pointer transition"
+              className="px-4 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold rounded-xl text-xs cursor-pointer transition"
             >
               Close
             </button>
