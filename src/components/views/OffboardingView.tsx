@@ -47,9 +47,9 @@ function exitStatusMeta(status: string): { label: string; dot: string; text: str
     case 'OFFBOARDED':
       return {
         label: 'Offboarded',
-        dot: 'bg-emerald-500',
-        text: 'text-emerald-700',
-        bg: 'bg-emerald-50 border-emerald-200/80',
+        dot: 'bg-[#174EA6]',
+        text: 'text-[#174EA6]',
+        bg: 'bg-[#EFF6FF] border-blue-200/80',
       };
     case 'INTERVIEW_SCHEDULED':
       return {
@@ -400,17 +400,17 @@ export const OffboardingView: React.FC = () => {
       {notification && (
         <div
           role="status"
-          className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between gap-2"
+          className="px-4 py-3 rounded-xl bg-[#EFF6FF] border border-blue-200 text-[#0B1F3A] text-xs font-medium flex items-center justify-between gap-2"
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
             <span>{notification}</span>
           </div>
           <button
             type="button"
             onClick={() => setNotification(null)}
             aria-label="Dismiss notification"
-            className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+            className="text-[#174EA6] hover:text-[#0B1F3A] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -594,12 +594,12 @@ export const OffboardingView: React.FC = () => {
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 font-medium tabular-nums ${
-                            req.noticeCompliant ? 'text-emerald-700' : 'text-amber-700'
+                            req.noticeCompliant ? 'text-[#174EA6]' : 'text-amber-700'
                           }`}
                         >
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
-                              req.noticeCompliant ? 'bg-emerald-500' : 'bg-amber-500'
+                              req.noticeCompliant ? 'bg-[#174EA6]' : 'bg-amber-500'
                             }`}
                           />
                           Notice: {req.noticePeriodDays}d ({req.noticeCompliant ? 'Compliant' : 'Short Notice'})
@@ -772,7 +772,7 @@ export const OffboardingView: React.FC = () => {
                             type="button"
                             disabled={submitting}
                             onClick={() => void handleFinalizeExit(req)}
-                            className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
+                            className="h-8 px-3.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Finalize Offboarding</span>
@@ -844,13 +844,13 @@ export const OffboardingView: React.FC = () => {
                       <span
                         className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border self-start sm:self-auto ${
                           r.status === 'OFFBOARDED'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            ? 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                             : 'bg-amber-50 text-amber-700 border-amber-200'
                         }`}
                       >
                         <span
                           className={`w-1.5 h-1.5 rounded-full ${
-                            r.status === 'OFFBOARDED' ? 'bg-emerald-500' : 'bg-amber-500'
+                            r.status === 'OFFBOARDED' ? 'bg-[#174EA6]' : 'bg-amber-500'
                           }`}
                         />
                         {r.status === 'OFFBOARDED' ? 'Fully Cleared' : 'In Progress'}
@@ -1042,7 +1042,7 @@ export const OffboardingView: React.FC = () => {
                 <span
                   className={`font-semibold tabular-nums ${
                     calculatedNoticeDays >= 30
-                      ? 'text-emerald-700'
+                      ? 'text-[#174EA6]'
                       : calculatedNoticeDays >= 0
                         ? 'text-amber-700'
                         : 'text-rose-700'

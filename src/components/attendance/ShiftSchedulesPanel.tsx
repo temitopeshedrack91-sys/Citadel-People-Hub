@@ -193,9 +193,9 @@ export const ShiftSchedulesPanel: React.FC<ShiftSchedulesPanelProps> = ({
   const verdictTone =
     shiftEvaluation.status === 'Present'
       ? {
-          dot: 'bg-emerald-500',
-          text: 'text-emerald-700',
-          surface: 'bg-emerald-50/70 border-emerald-200/80',
+          dot: 'bg-[#174EA6]',
+          text: 'text-[#174EA6]',
+          surface: 'bg-blue-50/70 border-blue-200/80',
         }
       : shiftEvaluation.status === 'Late'
         ? {
@@ -626,7 +626,7 @@ export const ShiftSchedulesPanel: React.FC<ShiftSchedulesPanelProps> = ({
               <div
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
                   shiftEvaluation.biometricCompliant
-                    ? 'bg-white text-emerald-700 border-emerald-200'
+                    ? 'bg-white text-[#174EA6] border-blue-200'
                     : 'bg-white text-rose-700 border-rose-200'
                 }`}
               >
@@ -694,12 +694,12 @@ export const ShiftSchedulesPanel: React.FC<ShiftSchedulesPanelProps> = ({
                     style={{ left: `${evalGeometry.inPct}%` }}
                     title={`Clock-In: ${evalClockIn}`}
                     className={`absolute top-1.5 bottom-1.5 w-0.5 -ml-px transition-all duration-150 ${
-                      evalGeometry.isLate ? 'bg-rose-600' : 'bg-emerald-600'
+                      evalGeometry.isLate ? 'bg-rose-600' : 'bg-[#174EA6]'
                     }`}
                   >
                     <span
                       className={`absolute -top-0.5 -left-1 w-2.5 h-2.5 rounded-full border-2 border-white shadow-xs ${
-                        evalGeometry.isLate ? 'bg-rose-600' : 'bg-emerald-600'
+                        evalGeometry.isLate ? 'bg-rose-600' : 'bg-[#174EA6]'
                       }`}
                     />
                   </div>

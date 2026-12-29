@@ -281,7 +281,7 @@ export const TrellisTimeline: React.FC = () => {
                 strokeWidth="2"
                 strokeDasharray="4 4"
               />
-              {/* Actual burndown curve (deep forest green) */}
+              {/* Actual burndown curve (Citadel royal blue) */}
               <path
                 d="M 0 20 Q 80 25, 140 45 T 240 70 T 300 90"
                 fill="none"

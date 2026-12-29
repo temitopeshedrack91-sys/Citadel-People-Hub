@@ -510,7 +510,7 @@ export const CalendarView: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void handleApproveHoliday(evt.holidayId!)}
-                      className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-xl bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold cursor-pointer"
                     >
                       Approve
                     </button>

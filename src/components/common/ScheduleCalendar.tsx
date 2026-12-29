@@ -660,7 +660,7 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
           </span>
           <h2
             id="heading-schedule-calendar"
-            className="font-editorial text-[18px] font-medium text-slate-900 tracking-[-0.01em]"
+            className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]"
           >
             Schedule
           </h2>
@@ -736,7 +736,7 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
             </button>
             <span
               data-testid="schedule-month-label"
-              className="font-editorial text-[15px] font-medium text-slate-900 tracking-[-0.01em] px-1"
+              className="text-[14px] font-semibold text-slate-900 tracking-[-0.01em] px-1"
             >
               {monthLabel}
             </span>

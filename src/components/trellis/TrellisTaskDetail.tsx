@@ -768,7 +768,7 @@ export const TrellisTaskDetail: React.FC = () => {
                 className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${
                   blocked
                     ? 'bg-rose-50 text-rose-700 border-rose-200'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                 }`}
               >
                 {blocked ? 'Blocked' : 'Ready to start'}
@@ -791,7 +791,7 @@ export const TrellisTaskDetail: React.FC = () => {
                     data-testid={`trellis-prereq-item-${prereq.id}`}
                     className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs ${
                       isDone
-                        ? 'bg-emerald-50/40 border-emerald-200/70'
+                        ? 'bg-blue-50/40 border-blue-200/70'
                         : 'bg-rose-50/40 border-rose-200/70'
                     }`}
                   >
@@ -801,7 +801,7 @@ export const TrellisTaskDetail: React.FC = () => {
                       className="flex items-center gap-2 min-w-0 text-left hover:underline cursor-pointer"
                     >
                       {isDone ? (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#174EA6] shrink-0" />
                       ) : (
                         <Lock className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                       )}
@@ -820,7 +820,7 @@ export const TrellisTaskDetail: React.FC = () => {
                       <span
                         className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md border ${
                           isDone
-                            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            ? 'bg-blue-100 text-[#0B1F3A] border-blue-200'
                             : 'bg-white text-slate-700 border-slate-200'
                         }`}
                       >

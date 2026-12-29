@@ -273,7 +273,7 @@ export const AdminAccessObservatory: React.FC<AdminAccessObservatoryProps> = ({
               <div className="flex items-center gap-2 flex-wrap">
                 <h2
                   id="heading-access-observatory"
-                  className="font-editorial text-[20px] font-normal text-white leading-tight"
+                  className="text-[18px] font-semibold text-white leading-tight tracking-[-0.015em]"
                 >
                   Role &amp; Permission Observatory
                 </h2>
@@ -393,7 +393,7 @@ export const AdminAccessObservatory: React.FC<AdminAccessObservatoryProps> = ({
                         >
                           {stage.level}
                         </span>
-                        <span className="font-editorial text-[24px] leading-none text-slate-900 tabular-nums">
+                        <span className="text-[22px] font-bold leading-none text-slate-900 tabular-nums">
                           {count}
                         </span>
                       </div>

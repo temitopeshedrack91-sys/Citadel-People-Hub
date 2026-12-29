@@ -357,16 +357,16 @@ export const ReportsView: React.FC = () => {
       {exportNotice && (
         <div
           role="status"
-          className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between gap-2"
+          className="px-4 py-3 rounded-xl bg-[#EFF6FF] border border-blue-200 text-[#0B1F3A] text-xs font-medium flex items-center justify-between gap-2"
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
             <span>{exportNotice}</span>
           </div>
           <button
             type="button"
             onClick={() => setExportNotice(null)}
-            className="text-emerald-700 hover:text-emerald-900 p-1 cursor-pointer"
+            className="text-[#174EA6] hover:text-[#0B1F3A] p-1 cursor-pointer"
             aria-label="Dismiss notice"
           >
             <X className="w-3.5 h-3.5" />
@@ -459,7 +459,7 @@ export const ReportsView: React.FC = () => {
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   Leave Requests
                 </span>
-                <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
+                <CalendarClock className="w-4 h-4 text-[#174EA6] shrink-0" />
               </div>
               <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1.5">
                 {totalLeaveRequestsCount}
@@ -611,7 +611,7 @@ export const ReportsView: React.FC = () => {
                           </div>
                           <div className="flex items-center justify-between text-slate-600">
                             <span>Active Personnel</span>
-                            <span className="font-semibold text-emerald-700">{m.activeCount}</span>
+                            <span className="font-semibold text-[#174EA6]">{m.activeCount}</span>
                           </div>
                           <div className="flex items-center justify-between text-slate-600">
                             <span>Leave Requests</span>
@@ -683,7 +683,7 @@ export const ReportsView: React.FC = () => {
                         cy="40"
                         r={ringR}
                         fill="none"
-                        stroke="#059669"
+                        stroke="#174EA6"
                         strokeWidth="6"
                         strokeLinecap="round"
                         strokeDasharray={ringC}
@@ -868,7 +868,7 @@ export const ReportsView: React.FC = () => {
                 </div>
                 <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
                   <span className="text-[10px] uppercase font-semibold text-slate-500 block">Approved Leave</span>
-                  <span className="text-xl font-bold text-emerald-700 tabular-nums mt-0.5 block">
+                  <span className="text-xl font-bold text-[#174EA6] tabular-nums mt-0.5 block">
                     {approvedLeaves.length} Request{approvedLeaves.length === 1 ? '' : 's'}
                   </span>
                 </div>

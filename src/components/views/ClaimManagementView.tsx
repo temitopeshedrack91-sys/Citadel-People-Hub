@@ -60,9 +60,9 @@ function statusMeta(status: string): { label: string; dot: string; text: string;
     case 'PAID':
       return {
         label: 'Paid',
-        dot: 'bg-emerald-500',
-        text: 'text-emerald-700',
-        bg: 'bg-emerald-50 border-emerald-200/80',
+        dot: 'bg-[#174EA6]',
+        text: 'text-[#174EA6]',
+        bg: 'bg-[#EFF6FF] border-blue-200/80',
       };
     case 'APPROVED':
       return {
@@ -557,7 +557,7 @@ export const ClaimManagementView: React.FC = () => {
           role="status"
           className="fixed top-5 right-4 sm:right-6 z-[60] flex items-center gap-2.5 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg border border-slate-700 max-w-[calc(100vw-2rem)]"
         >
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <CheckCircle2 className="w-4 h-4 text-blue-300 shrink-0" />
           <span className="text-xs font-medium">{successToast}</span>
           <button
             type="button"
@@ -669,7 +669,7 @@ export const ClaimManagementView: React.FC = () => {
 
           <div className="p-4 sm:p-5 min-w-0 sm:border-t xl:border-t-0 border-slate-200/80">
             <div className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              <span className="w-1.5 h-1.5 rounded-full bg-[#174EA6]" />
               <span className="text-[11px] font-medium text-slate-500">Settled / Paid</span>
             </div>
             <div className="mt-1.5 text-xl sm:text-2xl font-bold text-slate-900 tabular-nums tracking-tight truncate">
@@ -691,7 +691,7 @@ export const ClaimManagementView: React.FC = () => {
             {metrics.paidPct > 0 && (
               <div
                 style={{ width: `${metrics.paidPct}%` }}
-                className="h-full bg-emerald-500 transition-all duration-200"
+                className="h-full bg-[#174EA6] transition-all duration-200"
                 title={`Settled / Paid: ${formatMoney(metrics.paidTotal)}`}
               />
             )}
@@ -712,7 +712,7 @@ export const ClaimManagementView: React.FC = () => {
           </div>
           <div className="hidden md:flex items-center gap-3 text-[11px] text-slate-500 shrink-0">
             <span className="inline-flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span className="w-2 h-2 rounded-full bg-[#174EA6]" />
               Paid
             </span>
             <span className="inline-flex items-center gap-1">
@@ -990,7 +990,7 @@ export const ClaimManagementView: React.FC = () => {
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 whitespace-nowrap">
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
-                              isActive ? 'bg-emerald-500' : 'bg-slate-300'
+                              isActive ? 'bg-[#174EA6]' : 'bg-slate-300'
                             }`}
                           />
                           <span>{isActive ? 'Active' : ev.status}</span>
@@ -1058,7 +1058,7 @@ export const ClaimManagementView: React.FC = () => {
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 whitespace-nowrap">
                           <span
                             className={`w-1.5 h-1.5 rounded-full ${
-                              isActive ? 'bg-emerald-500' : 'bg-slate-300'
+                              isActive ? 'bg-[#174EA6]' : 'bg-slate-300'
                             }`}
                           />
                           <span>{isActive ? 'Active' : t.status}</span>

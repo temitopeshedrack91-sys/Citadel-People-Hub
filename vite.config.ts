@@ -27,7 +27,7 @@ export default defineConfig(({ mode, command }) => {
           name: 'Citadel People Hub',
           short_name: 'Citadel Hub',
           description: 'People • Culture • Performance • Growth - Official People, Culture & Change Management Platform for Citadel',
-          theme_color: '#083E34',
+          theme_color: '#0B1F3A',
           background_color: '#F4F6F9',
           display: 'standalone',
           start_url: '/',

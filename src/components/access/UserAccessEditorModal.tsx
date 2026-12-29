@@ -459,7 +459,7 @@ export const UserAccessEditorModal: React.FC<UserAccessEditorModalProps> = ({
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-editorial text-[20px] font-normal text-white leading-tight truncate">
+                <h2 className="text-[18px] font-semibold text-white leading-tight tracking-[-0.015em] truncate">
                   {mode === 'create' ? 'Provision New User & Clearance' : `Edit Access · ${initialUser?.name}`}
                 </h2>
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/12 border border-white/20 text-blue-100">
@@ -856,7 +856,7 @@ export const UserAccessEditorModal: React.FC<UserAccessEditorModalProps> = ({
                             className="p-1.5 rounded text-slate-400 hover:text-[#174EA6] cursor-pointer"
                           >
                             {copiedPassword ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                              <Check className="w-3.5 h-3.5 text-[#174EA6]" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}
@@ -881,7 +881,7 @@ export const UserAccessEditorModal: React.FC<UserAccessEditorModalProps> = ({
                   <label
                     className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition ${
                       isActive
-                        ? 'bg-emerald-50/60 border-emerald-200/80'
+                        ? 'bg-[#EFF6FF]/70 border-blue-200/80'
                         : 'bg-rose-50/60 border-rose-200/80'
                     } ${mode === 'edit' && isLastActiveAdmin ? 'opacity-65 cursor-not-allowed' : ''}`}
                   >

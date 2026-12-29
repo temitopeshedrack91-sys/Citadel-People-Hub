@@ -478,7 +478,7 @@ export const AuthPage: React.FC = () => {
             <p className="text-xs font-semibold uppercase tracking-[0.12em] text-blue-200/90">
               People, Culture &amp; Change Management
             </p>
-            <h2 className="font-editorial text-3xl xl:text-[40px] font-normal tracking-[-0.02em] text-white leading-[1.12]">
+            <h2 className="text-3xl xl:text-[36px] font-bold tracking-[-0.02em] text-white leading-[1.15]">
               Workforce stewardship, built for every Citadel entity.
             </h2>
             <p className="text-sm text-slate-300 leading-relaxed">
@@ -580,7 +580,7 @@ export const AuthPage: React.FC = () => {
                   <span>Back to Sign In</span>
                 </button>
               )}
-              <h1 className="font-editorial text-[28px] sm:text-[32px] font-normal tracking-[-0.02em] text-slate-900 leading-tight">
+              <h1 className="text-[26px] sm:text-[30px] font-bold tracking-[-0.02em] text-slate-900 leading-tight">
                 {headingCopy[activeMode].title}
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">

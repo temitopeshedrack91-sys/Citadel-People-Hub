@@ -101,7 +101,7 @@ export const TrellisList: React.FC = () => {
                           className={`inline-flex items-center gap-1 text-[9px] font-bold px-2 py-0.5 rounded-md border shrink-0 ${
                             blocked
                               ? 'bg-rose-50 text-rose-700 border-rose-200'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                           }`}
                         >
                           {blocked ? (

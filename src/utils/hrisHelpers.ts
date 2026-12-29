@@ -297,7 +297,7 @@ export function calculatePayrollDraftSummary(params: {
 export interface DailyAttendanceStatusResult {
   label: 'Single Punch' | 'On Time' | 'Late Arrival' | 'Half-Day' | 'Missing Punch' | 'Absent' | 'On Leave';
   dashboardStatus: AttendanceEvaluationResult['status'] | 'On Leave';
-  badgeTone: 'slate' | 'emerald' | 'amber' | 'rose' | 'blue';
+  badgeTone: 'slate' | 'primary' | 'amber' | 'rose' | 'blue';
   evaluation: AttendanceEvaluationResult;
 }
 
@@ -345,7 +345,7 @@ export function classifyDailySummaryStatus(
 
   switch (evaluation.status) {
     case 'Present':
-      return { label: 'On Time', dashboardStatus: 'Present', badgeTone: 'emerald', evaluation };
+      return { label: 'On Time', dashboardStatus: 'Present', badgeTone: 'primary', evaluation };
     case 'Late':
       return { label: 'Late Arrival', dashboardStatus: 'Late', badgeTone: 'amber', evaluation };
     case 'Half-Day':

@@ -69,7 +69,7 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-          <span className="text-xl font-editorial font-medium text-slate-900 tracking-tight tabular-nums">
+          <span className="text-xl font-bold text-slate-900 tracking-tight tabular-nums">
             {displayLabel}
           </span>
           {subtext && (
@@ -177,13 +177,13 @@ export const ProgressRing: React.FC<ProgressRingProps> = ({
             />
           )}
 
-          {/* Editorial Serif Centered Percentage Value */}
+          {/* Centered Percentage Value */}
           <text
             x={cx}
             y="84"
             textAnchor="middle"
-            className="fill-slate-900 font-editorial tabular-nums"
-            style={{ fontWeight: 500, fontSize: '34px', letterSpacing: '-0.02em' }}
+            className="fill-slate-900 font-sans tabular-nums"
+            style={{ fontWeight: 700, fontSize: '30px', letterSpacing: '-0.02em' }}
           >
             {displayLabel}
           </text>

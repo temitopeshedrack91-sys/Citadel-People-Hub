@@ -50,7 +50,7 @@ const columnConfigs: {
   { status: 'To do', label: 'To do', dotColor: 'bg-slate-400' },
   { status: 'In progress', label: 'In progress', dotColor: 'bg-[#174EA6]' },
   { status: 'In review', label: 'In review', dotColor: 'bg-[#0B1F3A]' },
-  { status: 'Done', label: 'Done', dotColor: 'bg-emerald-600' },
+  { status: 'Done', label: 'Done', dotColor: 'bg-[#174EA6]' },
 ];
 
 export const TrellisBoard: React.FC = () => {
@@ -292,7 +292,7 @@ export const TrellisBoard: React.FC = () => {
                                 className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md border ${
                                   blocked
                                     ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                                 }`}
                               >
                                 {blocked ? (

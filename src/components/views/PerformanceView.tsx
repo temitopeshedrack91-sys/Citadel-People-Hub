@@ -57,9 +57,9 @@ function reviewStatusMeta(status: string): { label: string; dot: string; text: s
     case 'APPROVED':
       return {
         label: 'Approved',
-        dot: 'bg-emerald-500',
-        text: 'text-emerald-700',
-        bg: 'bg-emerald-50 border-emerald-200/80',
+        dot: 'bg-[#174EA6]',
+        text: 'text-[#174EA6]',
+        bg: 'bg-[#EFF6FF] border-blue-200/80',
       };
     case 'EVALUATED':
       return {
@@ -885,17 +885,17 @@ export const PerformanceView: React.FC = () => {
       {checkinFeedback && (
         <div
           role="status"
-          className="px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center justify-between gap-2"
+          className="px-4 py-3 rounded-xl bg-[#EFF6FF] border border-blue-200 text-[#0B1F3A] text-xs font-medium flex items-center justify-between gap-2"
         >
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
             <span>{checkinFeedback}</span>
           </div>
           <button
             type="button"
             onClick={() => setCheckinFeedback(null)}
             aria-label="Dismiss notification"
-            className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+            className="text-[#174EA6] hover:text-[#0B1F3A] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1260,7 +1260,7 @@ export const PerformanceView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => void handleApproveReview(rev)}
-                            className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            className="h-8 px-3.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>HR Final Sign-Off</span>
@@ -1344,7 +1344,7 @@ export const PerformanceView: React.FC = () => {
                       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
                         <span
                           className={`w-1.5 h-1.5 rounded-full ${
-                            kpi.isActive !== false ? 'bg-emerald-500' : 'bg-slate-300'
+                            kpi.isActive !== false ? 'bg-[#174EA6]' : 'bg-slate-300'
                           }`}
                         />
                         {kpi.isActive !== false ? 'Active' : 'Inactive'}
@@ -1804,7 +1804,7 @@ export const PerformanceView: React.FC = () => {
                                   setTrainingSaving(false);
                                 }
                               }}
-                              className="h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                              className="h-8 px-2.5 rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                             >
                               Complete
                             </button>
@@ -1864,7 +1864,7 @@ export const PerformanceView: React.FC = () => {
                                     showError(err?.message || 'Unable to update training status.');
                                   }
                                 }}
-                                className="h-7 px-2.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                                className="h-7 px-2.5 rounded-md bg-[#174EA6] hover:bg-[#0B1F3A] text-white text-[11px] font-semibold cursor-pointer"
                               >
                                 Mark Completed
                               </button>
@@ -2291,7 +2291,7 @@ export const PerformanceView: React.FC = () => {
                     <span
                       className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-semibold border tabular-nums ${
                         Math.abs(totalAssignedWeight - 100) < 0.01
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          ? 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                           : 'bg-amber-50 text-amber-800 border-amber-200'
                       }`}
                     >

@@ -332,8 +332,8 @@ export const AIAssistantView: React.FC = () => {
           </p>
         </div>
 
-        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-700 self-start sm:self-auto shrink-0">
-          <span className="w-2 h-2 rounded-full bg-emerald-500" />
+        <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#EFF6FF] border border-blue-200 text-xs font-semibold text-[#174EA6] self-start sm:self-auto shrink-0">
+          <span className="w-2 h-2 rounded-full bg-[#174EA6]" />
           <span>Active · Policy Guardrails Enforced</span>
         </div>
       </div>
@@ -360,7 +360,7 @@ export const AIAssistantView: React.FC = () => {
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Policy Guardrails
             </span>
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+            <ShieldCheck className="w-4 h-4 text-[#174EA6] shrink-0" />
           </div>
           <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1.5">100%</div>
           <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
@@ -490,7 +490,7 @@ export const AIAssistantView: React.FC = () => {
                         ? 'bg-rose-100 text-rose-800 border-rose-200'
                         : latestReply.status === 'human_approval'
                           ? 'bg-amber-50 text-amber-800 border-amber-200'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                     }`}
                   >
                     <span
@@ -499,7 +499,7 @@ export const AIAssistantView: React.FC = () => {
                           ? 'bg-rose-600'
                           : latestReply.status === 'human_approval'
                             ? 'bg-amber-500'
-                            : 'bg-emerald-500'
+                            : 'bg-[#174EA6]'
                       }`}
                     />
                     {latestReply.status === 'restricted'
@@ -516,7 +516,7 @@ export const AIAssistantView: React.FC = () => {
                   >
                     {copiedId === latestReply.id ? (
                       <>
-                        <Check className="w-3 h-3 text-emerald-600" />
+                        <Check className="w-3 h-3 text-[#174EA6]" />
                         <span>Copied</span>
                       </>
                     ) : (
@@ -638,13 +638,13 @@ export const AIAssistantView: React.FC = () => {
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border whitespace-nowrap ${
                     useCase.humanApprovalRequired
                       ? 'bg-amber-50 text-amber-800 border-amber-200'
-                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                   }`}
                 >
                   {useCase.humanApprovalRequired ? (
                     <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
                   ) : (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#174EA6]" />
                   )}
                   <span>
                     {useCase.humanApprovalRequired ? 'Human approval required' : 'Auto-approved draft'}

@@ -86,8 +86,8 @@ const formatChangeStatus = (status: string): { label: string; badgeClass: string
     case 'APPROVED':
       return {
         label: 'Approved',
-        badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        dotClass: 'bg-emerald-500',
+        badgeClass: 'bg-[#EFF6FF] text-[#174EA6] border-blue-200',
+        dotClass: 'bg-[#174EA6]',
       };
     case 'REJECTED':
       return {
@@ -515,7 +515,7 @@ export const WorkbookHubView: React.FC = () => {
         </div>
 
         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs self-start sm:self-auto shrink-0">
-          <span className="w-2 h-2 rounded-full bg-emerald-500" />
+          <span className="w-2 h-2 rounded-full bg-[#174EA6]" />
           <span className="font-semibold text-slate-900">{WORKBOOK_ROLE_SPECS[actorWorkbookRole].label}</span>
           <span className="text-slate-300">·</span>
           <span className="text-slate-500">
@@ -561,7 +561,7 @@ export const WorkbookHubView: React.FC = () => {
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               Master Data Guard
             </span>
-            <Lock className="w-4 h-4 text-emerald-600 shrink-0" />
+            <Lock className="w-4 h-4 text-[#174EA6] shrink-0" />
           </div>
           <div className="text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-1.5">
             {EMPLOYEE_MASTER_FIELDS.length} Fields
@@ -594,13 +594,13 @@ export const WorkbookHubView: React.FC = () => {
           data-testid="workbook-hub-banner"
           className={`px-4 py-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
             banner.type === 'success'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              ? 'bg-[#EFF6FF] border-blue-200 text-[#0B1F3A]'
               : 'bg-rose-50 border-rose-200 text-rose-800'
           }`}
         >
           <div className="flex items-center gap-2">
             {banner.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#174EA6]" />
             ) : (
               <XCircle className="w-4 h-4 shrink-0 text-rose-600" />
             )}
@@ -1263,7 +1263,7 @@ export const WorkbookHubView: React.FC = () => {
                 roleSimResult.allowed
                   ? roleSimResult.requiresApproval
                     ? 'bg-amber-50/70 border-amber-200 text-amber-900'
-                    : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                    : 'bg-blue-50/70 border-blue-200 text-[#0B1F3A]'
                   : 'bg-rose-50/70 border-rose-200 text-rose-900'
               }`}
             >
@@ -1491,7 +1491,7 @@ export const WorkbookHubView: React.FC = () => {
                 <span
                   className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
                     interviewEval.readyForFinalSelection
-                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      ? 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                       : 'bg-rose-50 text-rose-700 border-rose-200'
                   }`}
                 >
@@ -1524,7 +1524,7 @@ export const WorkbookHubView: React.FC = () => {
                         key={step.id}
                         className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
                           done
-                            ? 'bg-emerald-50/50 border-emerald-200'
+                            ? 'bg-blue-50/50 border-blue-200'
                             : 'bg-slate-50/60 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
@@ -1558,7 +1558,7 @@ export const WorkbookHubView: React.FC = () => {
               <div
                 className={`p-3 rounded-lg font-semibold border ${
                   preOnboardingGate.ready
-                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    ? 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                     : 'bg-amber-50 text-amber-800 border-amber-200'
                 }`}
               >
@@ -1624,11 +1624,11 @@ export const WorkbookHubView: React.FC = () => {
                   {migrationReport.totalRows}
                 </span>
               </div>
-              <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 block">
+              <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#174EA6] block">
                   Valid Rows
                 </span>
-                <span className="font-mono text-lg font-bold text-emerald-700 tabular-nums mt-0.5 block">
+                <span className="font-mono text-lg font-bold text-[#174EA6] tabular-nums mt-0.5 block">
                   {migrationReport.validRows}
                 </span>
               </div>
@@ -1655,14 +1655,14 @@ export const WorkbookHubView: React.FC = () => {
                 <div
                   key={r.rowNumber}
                   className={`p-3 rounded-xl border ${
-                    r.valid ? 'bg-emerald-50/40 border-emerald-200' : 'bg-rose-50/40 border-rose-200'
+                    r.valid ? 'bg-blue-50/40 border-blue-200' : 'bg-rose-50/40 border-rose-200'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 font-semibold">
                     <span className="text-slate-900">
                       Row {r.rowNumber}: {r.staffId} — {r.fullName}
                     </span>
-                    <span className={r.valid ? 'text-emerald-700' : 'text-rose-700'}>
+                    <span className={r.valid ? 'text-[#174EA6]' : 'text-rose-700'}>
                       {r.valid ? 'Ready to Import' : `${r.errors.length} Error(s)`}
                     </span>
                   </div>

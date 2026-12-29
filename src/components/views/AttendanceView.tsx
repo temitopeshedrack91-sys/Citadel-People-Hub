@@ -985,14 +985,14 @@ export const AttendanceView: React.FC = () => {
                         {importResult.totalRecords}
                       </p>
                     </div>
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3">
                       <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-[#174EA6]">
                           Matched
                         </span>
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#174EA6]" />
                       </div>
-                      <p className="text-lg font-black text-emerald-800 mt-1">
+                      <p className="text-lg font-black text-[#0B1F3A] mt-1">
                         {importResult.matchedRecords}
                       </p>
                     </div>
@@ -1173,7 +1173,7 @@ export const AttendanceView: React.FC = () => {
                           <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
                             {formatDateLabel(summary.date)}
                           </td>
-                          <td className="py-3 px-4 font-mono font-semibold text-emerald-700 whitespace-nowrap">
+                          <td className="py-3 px-4 font-mono font-semibold text-[#174EA6] whitespace-nowrap">
                             {summary.clockInTime}
                           </td>
                           <td className="py-3 px-4 font-mono font-semibold text-slate-800 whitespace-nowrap">
@@ -1188,8 +1188,8 @@ export const AttendanceView: React.FC = () => {
                             {(() => {
                               const statusMeta = classifyDailySummaryStatus(summary);
                               const badgeClasses =
-                                statusMeta.badgeTone === 'emerald'
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                statusMeta.badgeTone === 'primary'
+                                  ? 'bg-[#EFF6FF] text-[#0B1F3A] border-blue-200'
                                   : statusMeta.badgeTone === 'amber'
                                   ? 'bg-amber-50 text-amber-800 border-amber-200'
                                   : statusMeta.badgeTone === 'rose'
@@ -1514,7 +1514,7 @@ export const AttendanceView: React.FC = () => {
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                                 ot.status === 'approved'
-                                  ? 'bg-emerald-100 text-emerald-800'
+                                  ? 'bg-blue-100 text-[#0B1F3A]'
                                   : ot.status === 'rejected'
                                   ? 'bg-rose-100 text-rose-800'
                                   : 'bg-amber-100 text-amber-800'
@@ -1537,7 +1537,7 @@ export const AttendanceView: React.FC = () => {
                                       showToast(err?.message || 'Unable to approve overtime.');
                                     }
                                   }}
-                                  className="text-emerald-700 font-semibold hover:underline cursor-pointer"
+                                  className="text-[#174EA6] font-semibold hover:underline cursor-pointer"
                                 >
                                   Approve
                                 </button>
@@ -1700,7 +1700,7 @@ export const AttendanceView: React.FC = () => {
                                 showToast(e.message || 'Approval failed');
                               }
                             }}
-                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                            className="px-2.5 py-1 text-xs font-bold rounded-lg bg-[#174EA6] hover:bg-[#0B1F3A] text-white transition cursor-pointer"
                           >
                             Approve
                           </button>

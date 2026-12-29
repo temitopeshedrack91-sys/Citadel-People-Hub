@@ -752,7 +752,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
             <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#475569]">
               Citadel Treasury Schedule · {run.run_number || `PR-${run.id}`}
             </div>
-            <h2 className="font-editorial text-2xl sm:text-[26px] font-semibold tracking-[-0.015em] text-[#0F172A] leading-tight mt-0.5">
+            <h2 className="text-[22px] sm:text-[24px] font-bold tracking-[-0.02em] text-[#0F172A] leading-tight mt-0.5">
               {run.title || run.period_label || `Payroll Schedule — ${run.run_number || `PR-${run.id}`}`}
             </h2>
             <div className="flex items-center gap-2.5 flex-wrap text-xs text-[#475569] mt-1">
@@ -815,7 +815,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
               <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#475569]">
                 Monthly Net Pay
               </div>
-              <div className="text-2xl sm:text-[26px] font-extrabold text-[#174EA6] tabular-nums tracking-tight leading-snug mt-1">
+              <div className="text-[22px] sm:text-[24px] font-bold text-[#174EA6] tabular-nums tracking-[-0.02em] leading-snug mt-1">
                 {formatNaira(totals.monthlyNetPay)}
               </div>
               <div className="text-[11px] font-medium text-[#475569] mt-0.5 tabular-nums">

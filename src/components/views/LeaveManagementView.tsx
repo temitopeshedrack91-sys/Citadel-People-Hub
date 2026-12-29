@@ -1055,9 +1055,9 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
 
         {/* Payroll Leave Allowance Eligibility Banner (when Approved) */}
         {req.status === 'Approved' && (
-          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-2">
+          <div className="p-3 rounded-lg bg-[#EFF6FF] border border-blue-200 text-[#0B1F3A] text-xs flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 font-medium">
-              <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
               <span>
                 Approved leave — <strong>Leave Allowance</strong> is now unlocked for this employee in Payroll for{' '}
                 <strong>{req.startDate?.slice(0, 7) || 'this month'}</strong>.

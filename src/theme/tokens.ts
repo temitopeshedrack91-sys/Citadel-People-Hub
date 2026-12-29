@@ -1,7 +1,7 @@
 /**
  * Citadel People Hub — Centralized Design Tokens & Theme System
  * Faithful implementation of the visual language from the reference designs:
- * - Hrivio HR Dashboard & Component Detail (Dark Forest Green primary action,
+ * - Hrivio HR Dashboard & Component Detail (Royal Blue / Deep Navy primary action,
  *   pure white surfaces, bold key metrics with colored supporting text,
  *   restrained semantic status palette, rounded depth & soft separation)
  * - Pillio Medical Platform (List-and-detail split view with sticky search,
@@ -99,12 +99,12 @@ export const themeTokens = {
     },
   },
 
-  // Typography Tokens
+  // Typography Tokens (Unified single app font: Plus Jakarta Sans)
   typography: {
     fonts: {
-      heading: '"Plus Jakarta Sans", "DM Sans", system-ui, -apple-system, sans-serif',
-      body: '"DM Sans", system-ui, -apple-system, sans-serif',
-      mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      heading: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
+      body: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
+      mono: '"Plus Jakarta Sans", system-ui, -apple-system, sans-serif',
     },
     sizes: {
       metric: 'clamp(1.75rem, 2.2vw, 2.125rem)',
@@ -133,7 +133,7 @@ export const themeTokens = {
     cardHover: '0 4px 12px rgba(15, 23, 42, 0.06)',
     dropdown: '0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.04)',
     modal: '0 25px 50px -12px rgba(15, 23, 42, 0.18)',
-    buttonPrimary: '0 1px 3px rgba(8, 62, 52, 0.2)',
+    buttonPrimary: '0 1px 3px rgba(11, 31, 58, 0.2)',
   },
 } as const;
 

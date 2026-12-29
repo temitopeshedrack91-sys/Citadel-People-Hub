@@ -637,7 +637,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                 {formattedBriefDate}
               </span>
             </div>
-            <h1 className="font-editorial text-[32px] sm:text-[38px] font-normal text-[#0F172A] tracking-[-0.02em] leading-[1.08]">
+            <h1 className="text-[26px] sm:text-[30px] font-bold text-[#0F172A] tracking-[-0.02em] leading-[1.15]">
               {greeting}, {greetingName}
             </h1>
             <p className="text-[13px] font-semibold text-[#1E293B] mt-2 tracking-[0.005em]">
@@ -710,7 +710,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="relative mt-4 flex items-baseline gap-2.5">
-              <span className="text-[40px] font-editorial font-normal text-white tracking-[-0.02em] leading-none tabular-nums">
+              <span className="text-[30px] sm:text-[32px] font-bold text-white tracking-[-0.02em] leading-none tabular-nums">
                 {totalEmployeesDisplay}
               </span>
               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-400/20 text-blue-100 border border-blue-300/30 tabular-nums">
@@ -752,7 +752,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
 
             <div className="mt-3.5 flex items-end justify-between gap-2">
               <div>
-                <span className="text-[38px] font-editorial font-normal text-slate-900 tracking-[-0.02em] leading-none tabular-nums block">
+                <span className="text-[30px] sm:text-[32px] font-bold text-slate-900 tracking-[-0.02em] leading-none tabular-nums block">
                   {attendanceRateDisplay}
                 </span>
                 <span
@@ -827,7 +827,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
 
             <div className="mt-4 flex items-end justify-between gap-2">
               <div className="flex items-baseline gap-2">
-                <span className="text-[40px] font-editorial font-normal text-slate-900 tracking-[-0.02em] leading-none tabular-nums">
+                <span className="text-[30px] sm:text-[32px] font-bold text-slate-900 tracking-[-0.02em] leading-none tabular-nums">
                   {onLeavePresence.length}
                 </span>
                 <span className="text-xs font-medium text-slate-400">
@@ -887,7 +887,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
 
             <div className="mt-4 flex items-end justify-between gap-3">
               <div className="flex items-baseline gap-2">
-                <span className="text-[40px] font-editorial font-normal text-slate-900 tracking-[-0.02em] leading-none tabular-nums">
+                <span className="text-[30px] sm:text-[32px] font-bold text-slate-900 tracking-[-0.02em] leading-none tabular-nums">
                   {activeProjects.length}
                 </span>
                 <span className="text-xs font-medium text-slate-400">in delivery</span>
@@ -936,7 +936,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                 <div className="flex items-center gap-2">
                   <h2
                     id="heading-active-projects"
-                    className="font-editorial text-[19px] font-medium text-slate-900 tracking-[-0.01em]"
+                    className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]"
                   >
                     Active Projects
                   </h2>
@@ -1075,7 +1075,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                 <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                   <h2
                     id="heading-team-presence"
-                    className="font-editorial text-[18px] font-medium text-slate-900 tracking-[-0.01em]"
+                    className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]"
                   >
                     Team Presence Tracker
                   </h2>
@@ -1185,7 +1185,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                   <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                     <h2
                       id="heading-team-notes"
-                      className="font-editorial text-[18px] font-medium text-slate-900 tracking-[-0.01em]"
+                      className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]"
                     >
                       Team Notes
                     </h2>
@@ -1206,7 +1206,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                         <StickyNote className="w-4 h-4 text-[#174EA6]" />
                       </div>
                       <div className="space-y-1 max-w-[230px]">
-                        <p className="font-editorial text-[15px] font-medium text-slate-900">
+                        <p className="text-[14px] font-semibold text-slate-900">
                           No operational notes yet
                         </p>
                         <p className="text-[11px] text-slate-500 leading-relaxed">
@@ -1274,7 +1274,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                 <div>
                   <h2
                     id="heading-weekly-attendance"
-                    className="font-editorial text-[18px] font-medium text-slate-900 flex items-center gap-2"
+                    className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em] flex items-center gap-2"
                   >
                     <span className="w-6 h-6 rounded-md bg-[#EFF6FF] border border-[#BFDBFE]/80 text-[#174EA6] flex items-center justify-center shrink-0">
                       <Activity className="w-3.5 h-3.5" />
@@ -1429,7 +1429,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                 <div>
                   <h2
                     id="heading-workforce-distribution"
-                    className="font-editorial text-[18px] font-medium text-slate-900 flex items-center gap-2"
+                    className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em] flex items-center gap-2"
                   >
                     <span className="w-6 h-6 rounded-md bg-[#EFF6FF] border border-[#BFDBFE]/80 text-[#174EA6] flex items-center justify-center shrink-0">
                       <Building2 className="w-3.5 h-3.5" />
@@ -1540,7 +1540,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                   <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                     <h2
                       id="heading-hr-approvals"
-                      className="font-editorial text-[18px] font-medium text-slate-900 flex items-center gap-2"
+                      className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em] flex items-center gap-2"
                     >
                       <span className="w-6 h-6 rounded-md bg-[#EFF6FF] border border-[#BFDBFE]/80 text-[#174EA6] flex items-center justify-center shrink-0">
                         <ShieldCheck className="w-3.5 h-3.5" />
@@ -1676,7 +1676,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
                   <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                     <h2
                       id="heading-hr-approvals"
-                      className="font-editorial text-[18px] font-medium text-slate-900 flex items-center gap-2"
+                      className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em] flex items-center gap-2"
                     >
                       <span className="w-6 h-6 rounded-md bg-[#EFF6FF] border border-[#BFDBFE]/80 text-[#174EA6] flex items-center justify-center shrink-0">
                         <ShieldCheck className="w-3.5 h-3.5" />
@@ -1735,7 +1735,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <h2
                   id="heading-leave-balance"
-                  className="font-editorial text-[18px] font-medium text-slate-900 flex items-center gap-2"
+                  className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em] flex items-center gap-2"
                 >
                   <span className="w-6 h-6 rounded-md bg-[#EFF6FF] border border-[#BFDBFE]/80 text-[#174EA6] flex items-center justify-center shrink-0">
                     <FileText className="w-3.5 h-3.5" />
@@ -1868,7 +1868,7 @@ const HrAdminDashboardContent: React.FC<DashboardViewProps> = ({
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <h2
                   id="heading-birthdays"
-                  className="font-editorial text-[18px] font-medium text-slate-900 flex items-center gap-2"
+                  className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em] flex items-center gap-2"
                 >
                   <span className="w-6 h-6 rounded-md bg-[#EFF6FF] border border-[#BFDBFE]/80 text-[#174EA6] flex items-center justify-center shrink-0">
                     <Cake className="w-3.5 h-3.5" />

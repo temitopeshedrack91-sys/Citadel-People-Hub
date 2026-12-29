@@ -457,7 +457,7 @@ export const AccessControlView: React.FC = () => {
               System Administration · Role-Based Access Control
             </span>
           </div>
-          <h1 className="font-editorial text-[30px] sm:text-[36px] font-normal text-slate-900 tracking-[-0.02em] leading-[1.1]">
+          <h1 className="text-[26px] sm:text-[30px] font-bold text-slate-900 tracking-[-0.02em] leading-[1.15]">
             Access Control &amp; Privilege Studio
           </h1>
           <p className="text-xs text-slate-500 mt-1.5 max-w-2xl">
@@ -497,7 +497,7 @@ export const AccessControlView: React.FC = () => {
       <section className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-editorial text-[18px] font-medium text-slate-900">
+            <h2 className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]">
               Organization Privilege Spectrum
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -564,7 +564,7 @@ export const AccessControlView: React.FC = () => {
                     {card.level}
                   </span>
                   <span
-                    className={`font-editorial text-[24px] leading-none tabular-nums ${
+                    className={`text-[22px] font-bold leading-none tabular-nums ${
                       isSelected ? 'text-white' : 'text-slate-900'
                     }`}
                   >
@@ -881,8 +881,8 @@ export const AccessControlView: React.FC = () => {
 
                         <td className="py-3.5 px-4">
                           {user.isActive ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#EFF6FF] text-[#174EA6] border border-blue-200">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#174EA6]" />
                               Active
                             </span>
                           ) : (
@@ -913,7 +913,7 @@ export const AccessControlView: React.FC = () => {
                               className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
                                 user.isActive
                                   ? 'bg-white border-slate-200 text-slate-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200'
-                                  : 'bg-white border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                                  : 'bg-white border-blue-200 text-[#174EA6] hover:bg-[#EFF6FF]'
                               }`}
                             >
                               {user.isActive ? (
@@ -971,7 +971,7 @@ export const AccessControlView: React.FC = () => {
                     </div>
 
                     <div>
-                      <h3 className="font-editorial text-[19px] font-medium text-slate-900">
+                      <h3 className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]">
                         {bp.title}
                       </h3>
                       <p className="text-xs text-slate-500 mt-1 leading-relaxed">{bp.summary}</p>
@@ -1008,7 +1008,7 @@ export const AccessControlView: React.FC = () => {
           <section className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden">
             <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-3">
               <div>
-                <h3 className="font-editorial text-[18px] font-medium text-slate-900">
+                <h3 className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]">
                   Cross-Tier Permission Matrix
                 </h3>
                 <p className="text-xs text-slate-500">
@@ -1074,7 +1074,7 @@ export const AccessControlView: React.FC = () => {
           <section className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden">
             <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
               <div>
-                <h3 className="font-editorial text-[18px] font-medium text-slate-900">
+                <h3 className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]">
                   Pending Workspace Registrations
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -1088,7 +1088,7 @@ export const AccessControlView: React.FC = () => {
 
             {pendingRegistrations.length === 0 ? (
               <div className="p-10 text-center space-y-2">
-                <div className="w-10 h-10 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center mx-auto">
+                <div className="w-10 h-10 rounded-full bg-[#EFF6FF] border border-blue-200 text-[#174EA6] flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
                 <p className="text-sm font-semibold text-slate-800">All registration requests reviewed</p>
@@ -1214,7 +1214,7 @@ export const AccessControlView: React.FC = () => {
           {/* Single-Use Workspace Invitation Issuer */}
           <section className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 space-y-4">
             <div className="pb-3 border-b border-slate-100">
-              <h3 className="font-editorial text-[18px] font-medium text-slate-900">
+              <h3 className="text-[17px] font-semibold text-slate-900 tracking-[-0.015em]">
                 Issue Single-Use Invitation
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1353,7 +1353,7 @@ export const AccessControlView: React.FC = () => {
                       <span
                         className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
                           inv.status === 'accepted'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            ? 'bg-[#EFF6FF] text-[#174EA6] border-blue-200'
                             : inv.status === 'expired'
                               ? 'bg-slate-100 text-slate-500 border-slate-200'
                               : 'bg-amber-50 text-amber-800 border-amber-200'

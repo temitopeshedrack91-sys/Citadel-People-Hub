@@ -976,12 +976,12 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                   data-testid="dossier-self-update-feedback"
                   className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
                     selfFeedback.type === 'success'
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      ? 'bg-[#EFF6FF] border-blue-200 text-[#0B1F3A]'
                       : 'bg-rose-50 border-rose-200 text-rose-800'
                   }`}
                 >
                   {selfFeedback.type === 'success' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-[#174EA6] shrink-0" />
                   ) : (
                     <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                   )}
@@ -1318,7 +1318,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
 
               <div>
                 <h3 className="font-bold text-slate-900 uppercase tracking-wider text-xs pb-1.5 border-b border-slate-200 flex items-center gap-2">
-                  <Award className="w-4 h-4 text-emerald-600" />
+                  <Award className="w-4 h-4 text-[#174EA6]" />
                   <span>Professional Certifications & Licenses</span>
                 </h3>
 
@@ -1337,7 +1337,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                           <p className="font-bold text-slate-900 text-xs sm:text-sm">{c.name}</p>
                           <p className="text-slate-600 mt-0.5">{c.issuingBody}</p>
                         </div>
-                        <span className="font-mono font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200">
+                        <span className="font-mono font-bold text-[#174EA6] bg-[#EFF6FF] px-2.5 py-1 rounded border border-blue-200">
                           {c.yearObtained}
                         </span>
                       </div>
@@ -1547,7 +1547,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                           </div>
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
                             status.variant === 'success'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-100'
+                              ? 'bg-[#EFF6FF] text-[#174EA6] border border-blue-100'
                               : status.variant === 'warning'
                               ? 'bg-amber-50 text-amber-700 border border-amber-100'
                               : 'bg-red-50 text-red-700 border border-red-100'
@@ -1723,11 +1723,11 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
               </div>
 
               {statusMessage && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between animate-fade-in">
+                <div className="p-3 rounded-xl bg-[#EFF6FF] border border-blue-200 text-[#0B1F3A] text-xs flex items-center justify-between animate-fade-in">
                   <span>{statusMessage}</span>
                   <button
                     onClick={() => setStatusMessage(null)}
-                    className="p-1 text-emerald-500 hover:text-emerald-700 rounded"
+                    className="p-1 text-[#174EA6] hover:text-[#0B1F3A] rounded"
                     title="Dismiss"
                   >
                     <X className="w-3 h-3" />
@@ -1792,7 +1792,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
                                 lv.status === 'Approved'
-                                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                                  ? 'text-[#174EA6] bg-[#EFF6FF] border-blue-200'
                                   : lv.status === 'Rejected'
                                   ? 'text-rose-700 bg-rose-50 border-rose-200'
                                   : 'text-amber-700 bg-amber-50 border-amber-200'
@@ -1856,12 +1856,12 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
             return (
               <div className="space-y-6 animate-fade-in">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-100 text-center">
-                    <span className="text-[10px] text-emerald-700 font-bold block">Punctuality Rate</span>
-                    <div className="text-xl font-bold text-emerald-900 mt-1">
+                  <div className="p-3.5 rounded-xl bg-[#EFF6FF] border border-blue-100 text-center">
+                    <span className="text-[10px] text-[#174EA6] font-bold block">Punctuality Rate</span>
+                    <div className="text-xl font-bold text-[#0B1F3A] mt-1">
                       {punctuality !== null ? `${punctuality}%` : '—'}
                     </div>
-                    <span className="text-[10px] text-emerald-600">
+                    <span className="text-[10px] text-[#174EA6]">
                       {totalLogs > 0 ? `${totalLogs} recorded day${totalLogs === 1 ? '' : 's'}` : 'No punches yet'}
                     </span>
                   </div>
@@ -1904,7 +1904,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                               className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                                 entry.status === 'Late'
                                   ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-[#EFF6FF] text-[#174EA6] border border-blue-200'
                               }`}
                             >
                               {entry.status}
