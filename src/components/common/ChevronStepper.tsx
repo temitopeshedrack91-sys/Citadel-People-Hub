@@ -12,7 +12,8 @@ export interface ChevronStepperProps {
   steps: StepItem[];
   currentStep: number; // 1-based index
   onStepClick?: (stepIndex: number) => void;
-  variant?: 'compact' | 'detailed' | 'numbered';
+  variant?: 'compact' | 'detailed' | 'numbered' | 'breadcrumb';
+  ariaLabel?: string;
   className?: string;
 }
 
@@ -21,11 +22,71 @@ export const ChevronStepper: React.FC<ChevronStepperProps> = ({
   currentStep,
   onStepClick,
   variant = 'numbered',
+  ariaLabel,
   className = '',
 }) => {
+  const isBreadcrumb = variant === 'breadcrumb';
+
+  if (isBreadcrumb) {
+    return (
+      <nav
+        aria-label={ariaLabel || 'Breadcrumb Stepper'}
+        className={`w-full overflow-x-auto no-scrollbar ${className}`}
+      >
+        <div className="inline-flex items-stretch gap-0.5 min-w-max">
+          {steps.map((step, index) => {
+            const stepNumber = index + 1;
+            const isActive = stepNumber === currentStep;
+            const isCompleted = stepNumber < currentStep || step.isCompleted;
+            const isFirst = index === 0;
+            const isLast = index === steps.length - 1;
+            const isClickable = !!onStepClick;
+
+            let clipStyle: React.CSSProperties = {};
+            if (isFirst && !isLast) {
+              clipStyle = {
+                clipPath: 'polygon(0% 0%, calc(100% - 10px) 0%, 100% 50%, calc(100% - 10px) 100%, 0% 100%)',
+              };
+            } else if (isLast && !isFirst) {
+              clipStyle = {
+                clipPath: 'polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%, 10px 50%)',
+              };
+            } else if (!isFirst && !isLast) {
+              clipStyle = {
+                clipPath: 'polygon(0% 0%, calc(100% - 10px) 0%, 100% 50%, calc(100% - 10px) 100%, 0% 100%, 10px 50%)',
+              };
+            }
+
+            const stepStyle = isActive
+              ? 'bg-[#0B1F3A] text-white font-semibold'
+              : isCompleted
+                ? 'bg-[#E8EEF6] hover:bg-[#DCE6F5] text-[#1E293B] font-semibold'
+                : 'bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#475569] font-medium';
+
+            return (
+              <button
+                key={step.id}
+                type="button"
+                disabled={!isClickable}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => onStepClick && onStepClick(stepNumber)}
+                style={clipStyle}
+                className={`py-1.5 text-[11px] leading-tight tracking-tight transition-colors select-none whitespace-nowrap ${stepStyle} ${
+                  isFirst ? 'pl-3 pr-4 rounded-l-md' : isLast ? 'pl-4 pr-3.5 rounded-r-md' : 'pl-4 pr-4'
+                } ${isClickable ? 'cursor-pointer' : 'cursor-default'}`}
+              >
+                {step.title}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    );
+  }
+
   return (
     <nav
-      aria-label="Progress Stepper"
+      aria-label={ariaLabel || 'Progress Stepper'}
       className={`w-full overflow-x-auto no-scrollbar py-1 ${className}`}
     >
       <div className="flex items-stretch gap-1 min-w-[540px] sm:min-w-0">
