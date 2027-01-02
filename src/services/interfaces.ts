@@ -332,6 +332,7 @@ export interface IPayrollRepository {
     notes?: string;
   }): Promise<EmployeeLoan>;
   approveLoan(id: string, step?: 'supervisor' | 'final', remarks?: string): Promise<EmployeeLoan>;
+  settleLoan?(id: string, payload?: { settlement_reference?: string; remarks?: string }): Promise<EmployeeLoan>;
 
   // Deductions
   getDeductions(filter?: { employee_id?: string }): Promise<EmployeeDeduction[]>;

@@ -57,6 +57,9 @@ import {
   syncStatutoryRatesFromServer,
   resetStatutoryRates,
   lookupStaffBankDetails,
+  fetchTaxRuleVerificationStatus,
+  verifyTaxRuleOnServer,
+  type TaxRuleVerificationRecord,
 } from '../../services/payrollStorage';
 import { isLaravelApiConfigured } from '../../services/laravelClient';
 import { CitadelPayrollScheduleModal } from '../payroll/CitadelPayrollScheduleModal';
@@ -80,7 +83,7 @@ import {
 } from '../../types';
 import { ChevronStepper, StepItem } from '../common/ChevronStepper';
 import { StatusPill } from '../common/StatusPill';
-import { calculatePayrollDraftSummary } from '../../utils/hrisHelpers';
+import { calculatePayrollDraftSummary, resolveEmployeeBankDetails } from '../../utils/hrisHelpers';
 import { getPayrollUiPermissions, type PayrollTabKey } from '../../utils/hrisAuditHelpers';
 
 export const PayrollView: React.FC = () => {
@@ -204,6 +207,19 @@ export const PayrollView: React.FC = () => {
   };
 
   const [showStatutoryDetails, setShowStatutoryDetails] = useState(true);
+  const [taxRuleVerification, setTaxRuleVerification] = useState<TaxRuleVerificationRecord | null>(null);
+  const [verifyingTaxRule, setVerifyingTaxRule] = useState(false);
+
+  useEffect(() => {
+    if (!payrollPerms.canManagePayroll || !isLaravelApiConfigured()) return;
+    let active = true;
+    void fetchTaxRuleVerificationStatus('NG-PITA-2020').then((rec) => {
+      if (active) setTaxRuleVerification(rec);
+    });
+    return () => {
+      active = false;
+    };
+  }, [payrollPerms.canManagePayroll]);
 
   const buildDefaultWizardData = (monthIso?: string) => {
     const now = new Date();
@@ -557,8 +573,11 @@ export const PayrollView: React.FC = () => {
   const handleGeneratePayRun = async () => {
     try {
       const daysInMonth = Math.max(1, Math.min(31, Number(wizardData.days_in_month) || 30));
+      const hasUnassignedActiveStaff =
+        wizardEligibleEmployees.length > 0 && wizardEligibleEmployees.length < employees.length;
       const hasCustomSelection =
-        (wizardScopeMode === 'single' || wizardExcludedIds.length > 0) && wizardEligibleEmployees.length > 0;
+        (wizardScopeMode === 'single' || wizardExcludedIds.length > 0 || hasUnassignedActiveStaff) &&
+        wizardEligibleEmployees.length > 0;
       const selectedEmployeeIds = hasCustomSelection
         ? wizardSelectedEmployees.map((e) => e.id)
         : undefined;
@@ -585,6 +604,7 @@ export const PayrollView: React.FC = () => {
         title: wizardData.title,
         period_label: wizardData.title,
         pay_frequency: 'monthly',
+        run_type: wizardScopeMode === 'single' ? 'off_cycle' : 'regular',
         calculation_mode: 'citadel_template',
         days_in_month: daysInMonth,
         period_start: wizardData.period_start,
@@ -593,7 +613,7 @@ export const PayrollView: React.FC = () => {
         notes: wizardData.notes,
         ...(selectedEmployeeIds && selectedEmployeeIds.length > 0 ? { employee_ids: selectedEmployeeIds } : {}),
         ...(employeeOverrides.length > 0 ? { employee_overrides: employeeOverrides } : {}),
-      });
+      } as any);
 
       await auditRepository.logAction({
         userId: currentUser?.id || 'sys-admin',
@@ -643,6 +663,7 @@ export const PayrollView: React.FC = () => {
       loadData();
     } catch (err: any) {
       showError(`Could not submit run: ${err?.message || 'Unknown error'}`);
+      throw err;
     }
   };
 
@@ -668,6 +689,7 @@ export const PayrollView: React.FC = () => {
       loadData();
     } catch (err: any) {
       showError(`Could not approve run: ${err?.message || 'Unknown error'}`);
+      throw err;
     }
   };
 
@@ -699,6 +721,7 @@ export const PayrollView: React.FC = () => {
       loadData();
     } catch (err: any) {
       showError(`Could not return run to draft: ${err?.message || 'Unknown error'}`);
+      throw err;
     }
   };
 
@@ -720,6 +743,7 @@ export const PayrollView: React.FC = () => {
       loadData();
     } catch (err: any) {
       showError(`Could not finalize run: ${err?.message || 'Unknown error'}`);
+      throw err;
     }
   };
 
@@ -830,12 +854,17 @@ export const PayrollView: React.FC = () => {
     }
   };
 
-  const handleResetStatutoryRates = () => {
+  const handleResetStatutoryRates = async () => {
     const defaults = resetStatutoryRates();
-    setStatutoryRates(defaults);
-    setStatutoryDraft(defaults);
-    setStatutoryErrors([]);
-    showNotification('Statutory rates restored to standard Nigerian defaults.');
+    try {
+      await persistStatutoryRatesToServer(defaults);
+      setStatutoryRates(defaults);
+      setStatutoryDraft(defaults);
+      setStatutoryErrors([]);
+      showNotification('Statutory rates restored to standard Nigerian defaults.');
+    } catch (err: any) {
+      setStatutoryErrors([err?.message || 'Unable to reset statutory rates on server.']);
+    }
   };
 
   // Export Bank Disbursement CSV for a Pay Run
@@ -858,10 +887,19 @@ export const PayrollView: React.FC = () => {
           `${item.employee?.first_name || ''} ${item.employee?.last_name || ''}`.trim() ||
           String(item.employee_id);
         const staffId = item.employee?.staff_id || String(item.employee_id);
-        const bank = lookupStaffBankDetails(staffId);
-        const bankName = (item.employee as any)?.bank_name || bank.bankName;
-        const accountNumber = (item.employee as any)?.account_number || bank.accountNumber;
-        const gross = Number(item.gross_salary || Number(item.basic_salary || 0) + Number(item.allowance_total || 0));
+        const resolved = resolveEmployeeBankDetails(item.employee, employees, String(item.employee_id));
+        const fallbackDemo = !isLaravelApiConfigured() ? lookupStaffBankDetails(staffId) : null;
+        const bankName = resolved.hasBankDetails
+          ? resolved.bankName
+          : fallbackDemo?.bankName || resolved.bankName;
+        const accountNumber = resolved.hasBankDetails
+          ? resolved.accountNumber
+          : fallbackDemo?.accountNumber || resolved.accountNumber;
+        const gross = Number(
+          item.total_gross_with_leave ||
+            item.gross_salary ||
+            Number(item.basic_salary || 0) + Number(item.allowance_total || 0) + Number(item.bonus_total || 0) + Number(item.overtime_amount || 0)
+        );
         const totalDed = Number(item.total_deduction ?? item.deduction_total ?? 0);
         const net = Number(item.net_salary ?? item.net_payable ?? Math.max(0, gross - totalDed));
         return {
@@ -1010,13 +1048,48 @@ export const PayrollView: React.FC = () => {
     try {
       await payrollRepository.markPayslipPaid(itemId, 'bank_transfer');
       if (selectedRun) {
-        const items = await payrollRepository.getPayslips({ payroll_run_id: selectedRun.id });
+        const [refreshedRun, items] = await Promise.all([
+          typeof payrollRepository.getPayrollRun === 'function'
+            ? payrollRepository.getPayrollRun(selectedRun.id).catch(() => null)
+            : Promise.resolve(null),
+          payrollRepository.getPayslips({ payroll_run_id: selectedRun.id }),
+        ]);
+        if (refreshedRun) {
+          setSelectedRun(refreshedRun);
+        }
         setRunPayslips(Array.isArray(items) ? items : []);
       }
       showNotification('Payslip marked as paid.');
       loadData();
     } catch (err: any) {
       showError(`Could not mark payslip paid: ${err?.message || 'Unknown error'}`);
+    }
+  };
+
+  // Early settlement of an active staff loan (e.g. direct payoff or offboarding clearance)
+  const handleSettleLoan = async (loan: EmployeeLoan) => {
+    if (!payrollRepository.settleLoan) {
+      showError('Early loan settlement is unavailable in this adapter.');
+      return;
+    }
+    try {
+      const settled = await payrollRepository.settleLoan(loan.id, {
+        remarks: `Settled by ${currentUser?.name || 'HR/Finance'}`,
+      });
+      await auditRepository.logAction({
+        userId: currentUser?.id || 'sys-admin',
+        userName: currentUser?.name || 'Administrator',
+        userRole: (currentUser?.role as any) || 'ADMIN',
+        module: 'Payroll',
+        action: 'SETTLE_LOAN',
+        recordAffectedId: settled.id,
+        recordAffectedTitle: `Settled Loan ${settled.loan_number || settled.id}`,
+        severity: 'Info',
+      });
+      showNotification(`Loan ${settled.loan_number || settled.id} marked as paid off and closed.`);
+      loadData();
+    } catch (err: any) {
+      showError(`Could not settle loan: ${err?.message || 'Unknown error'}`);
     }
   };
 
@@ -1064,21 +1137,39 @@ export const PayrollView: React.FC = () => {
       item.employee?.name ||
       `${item.employee?.first_name || ''} ${item.employee?.last_name || ''}`.trim() ||
       item.employee_id;
+    const rawBasicM = Number(item.basic_monthly ?? 0);
+    const rawHouseM = Number(item.housing_monthly ?? 0);
+    const rawTransM = Number(item.transport_monthly ?? 0);
+    const legacyBasic = Number(item.basic_salary || 0);
+    const legacyAllow = Number(item.allowance_total || 0);
+    const isLegacyZeroed = rawBasicM === 0 && rawHouseM === 0 && rawTransM === 0 && (legacyBasic > 0 || legacyAllow > 0);
+    const effBasic = isLegacyZeroed ? legacyBasic : Number(item.basic_monthly ?? legacyBasic);
+    const effMonthGross = isLegacyZeroed
+      ? legacyBasic + legacyAllow
+      : Number(item.month_gross ?? item.gross_salary ?? legacyBasic + legacyAllow);
+    const effTotalGross = isLegacyZeroed
+      ? legacyBasic + legacyAllow + Number(item.bonus_total || 0) + Number(item.overtime_amount || 0)
+      : Number(item.total_gross_with_leave ?? item.gross_salary ?? effMonthGross);
     const rows = [
       ['Field', 'Amount (NGN)'],
       ['Employee', empName],
       ['Staff ID', item.employee?.staff_id || '—'],
       ['Pay Run', item.payroll_run?.run_number || item.payroll_run?.period_label || item.payroll_run_id],
       ...(item.days_in_month ? [['Days Worked', `${item.days_worked ?? item.days_in_month} of ${item.days_in_month} days`]] : []),
-      ...(item.earning_per_day !== undefined ? [['Earning per Day', String(Number(item.earning_per_day || 0))]] : []),
-      ['Basic Salary', String(Number(item.basic_monthly ?? item.basic_salary ?? 0))],
-      ...(item.housing_monthly !== undefined ? [['Housing (30%)', String(Number(item.housing_monthly || 0))]] : []),
-      ...(item.transport_monthly !== undefined ? [['Transport (30%)', String(Number(item.transport_monthly || 0))]] : []),
-      ['Month Gross', String(Number(item.month_gross ?? item.gross_salary ?? 0))],
+      ...(item.earning_per_day !== undefined && !isLegacyZeroed ? [['Earning per Day', String(Number(item.earning_per_day || 0))]] : []),
+      ['Basic Salary', String(effBasic)],
+      ...(!isLegacyZeroed && item.housing_monthly !== undefined ? [['Housing (30%)', String(rawHouseM)]] : []),
+      ...(!isLegacyZeroed && item.transport_monthly !== undefined ? [['Transport (30%)', String(rawTransM)]] : []),
+      ...(isLegacyZeroed && legacyAllow > 0 ? [['Allowances', String(legacyAllow)]] : []),
+      ...(Number(item.other_monthly_allowance || 0) > 0 ? [['Other Allowances', String(Number(item.other_monthly_allowance || 0))]] : []),
+      ...(Number(item.bonus_total || 0) > 0 ? [['Bonuses', String(Number(item.bonus_total || 0))]] : []),
+      ...(Number(item.overtime_amount || 0) > 0 ? [['Overtime', String(Number(item.overtime_amount || 0))]] : []),
+      ['Month Gross', String(effMonthGross)],
       ['Leave Allowance', String(Number(item.leave_allowance ?? 0))],
-      ['Total Gross (with Leave)', String(Number(item.total_gross_with_leave ?? item.gross_salary ?? 0))],
+      ['Total Gross (with Leave)', String(effTotalGross)],
       ['Pension Contribution (8%)', String(Number(item.provident_fund_amount ?? item.provident_fund_deduction ?? 0))],
       ['Voluntary Pension', String(Number(item.voluntary_pension_deduction ?? 0))],
+      ...(Number(item.nhf_deduction || 0) > 0 ? [['NHF Deduction', String(Number(item.nhf_deduction || 0))]] : []),
       ['PAYE Effective Tax Rate (%)', String(Number(item.paye_etr ?? 0))],
       ['PAYE Tax', String(Number(item.tax_amount ?? item.tax_deduction ?? 0))],
       ['Loan Deduction', String(Number(item.loan_repayment_amount ?? item.loan_deduction ?? 0))],
@@ -1251,7 +1342,10 @@ export const PayrollView: React.FC = () => {
       await payrollRepository.createDeduction({
         employee_id: deductionForm.employee_id,
         title: deductionForm.title.trim(),
-        deduction_type: deductionForm.deduction_type,
+        deduction_type:
+          deductionForm.deduction_type && deductionForm.deduction_type !== 'other'
+            ? deductionForm.deduction_type
+            : deductionForm.title.trim(),
         amount: Number(deductionForm.amount),
         is_percentage: deductionForm.is_percentage,
         start_date: deductionForm.start_date,
@@ -1764,6 +1858,7 @@ export const PayrollView: React.FC = () => {
             </p>
           </div>
 
+          {payrollPerms.canManagePayroll && (
           <div className="flex items-center gap-5 text-center text-xs self-start md:self-center bg-slate-50 border border-slate-100 px-4 py-2.5 rounded-xl shrink-0">
             <div>
               <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
@@ -1788,6 +1883,7 @@ export const PayrollView: React.FC = () => {
               <span className="text-base font-black text-slate-900 leading-none tabular-nums">{metrics.activeLoansCount}</span>
             </div>
           </div>
+          )}
         </div>
 
         {/* Navigation Pill Tabs (Matches Project/Task View Switcher) */}
@@ -1838,7 +1934,8 @@ export const PayrollView: React.FC = () => {
         </div>
       </div>
 
-      {/* Overview Metrics, Statutory Rates Schedule & Quick Workflow — Clean White Card */}
+      {/* Overview Metrics, Statutory Rates Schedule & Quick Workflow — Clean White Card (HR/Finance only) */}
+      {payrollPerms.canManagePayroll && (
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_2px_10px_rgba(15,23,42,0.03)] p-5 space-y-5">
         {/* 4 Clean KPI Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -2132,6 +2229,7 @@ export const PayrollView: React.FC = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* TAB CONTENT 1: PAY RUNS & CYCLES */}
       {activeTab === 'runs' && (() => {
@@ -2332,28 +2430,36 @@ export const PayrollView: React.FC = () => {
                                     )}
                                   </>
                                 )}
-                                {useMakerCheckerFlow && isPendingApproval && (
+                                {useMakerCheckerFlow && isPendingApproval && (() => {
+                                  const isRunPreparer =
+                                    Boolean(currentUser?.id) &&
+                                    ((run.created_by != null && String(run.created_by) === String(currentUser?.id)) ||
+                                      (run.submitted_by != null && String(run.submitted_by) === String(currentUser?.id)));
+                                  return (
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => void handleApproveRun(run.id)}
-                                      className="px-2.5 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
+                                      disabled={isRunPreparer}
+                                      title={isRunPreparer ? 'Maker-checker policy: the preparer cannot approve their own payroll run' : 'Approve this payroll run'}
+                                      onClick={() => void handleApproveRun(run.id).catch(() => {})}
+                                      className="px-2.5 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
                                     >
-                                      Approve Run
+                                      {isRunPreparer ? 'Awaiting Checker' : 'Approve Run'}
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => void handleRejectRun(run.id)}
+                                      onClick={() => void handleRejectRun(run.id).catch(() => {})}
                                       className="px-2.5 py-1.5 bg-white hover:bg-slate-50 text-[#174EA6] border border-blue-200 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
                                     >
                                       Return to Draft
                                     </button>
                                   </>
-                                )}
+                                  );
+                                })()}
                                 {useMakerCheckerFlow && isApproved && (
                                   <button
                                     type="button"
-                                    onClick={() => void handleFinalizeRun(run.id)}
+                                    onClick={() => void handleFinalizeRun(run.id).catch(() => {})}
                                     className="px-2.5 py-1.5 bg-[#0B1F3A] hover:bg-[#174EA6] text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer"
                                   >
                                     Finalize &amp; Lock
@@ -2667,7 +2773,7 @@ export const PayrollView: React.FC = () => {
                               </button>
                               {payrollPerms.canMarkPayslipPaid &&
                                 item.payment_status !== 'paid' &&
-                                runStatus !== 'draft' && (
+                                ['processed', 'paid'].includes(String(runStatus || '').toLowerCase()) && (
                                   <button
                                     type="button"
                                     onClick={() => handleMarkPayslipPaid(item.id)}
@@ -3474,6 +3580,18 @@ export const PayrollView: React.FC = () => {
                               </button>
                             </div>
                           )}
+                        {payrollPerms.canManagePayroll &&
+                          loan.status === 'active' &&
+                          payrollRepository.settleLoan && (
+                            <button
+                              type="button"
+                              onClick={() => void handleSettleLoan(loan)}
+                              className="px-2.5 py-1 bg-white hover:bg-slate-50 text-[#174EA6] border border-blue-200 rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+                              title="Record full early/offboarding payoff and close remaining installments"
+                            >
+                              Settle Early
+                            </button>
+                          )}
                       </td>
                     </tr>
                   ))
@@ -3529,7 +3647,7 @@ export const PayrollView: React.FC = () => {
                           <td className="p-2.5 font-bold text-slate-900">
                             {(d.employee as any)?.full_name || d.employee?.name || d.employee_id}
                           </td>
-                          <td className="p-2.5">{d.title || d.deduction_type || d.reason || 'Custom Deduction'}</td>
+                          <td className="p-2.5">{d.reason || d.title || d.deduction_type || 'Custom Deduction'}</td>
                           <td className="p-2.5 text-right font-bold text-rose-600 tabular-nums">
                             {d.is_percentage || d.calculation_type === 'percent'
                               ? `-${Number(d.amount || 0)}%`
@@ -4654,6 +4772,18 @@ export const PayrollView: React.FC = () => {
               if (Array.isArray(refreshed.items)) setRunPayslips(refreshed.items);
             }
           }}
+          onCreateAdjustmentRun={
+            payrollRepository.createAdjustmentRun
+              ? async (parentRunId, payload) => {
+                  const adjRun = await payrollRepository.createAdjustmentRun!(parentRunId, payload);
+                  showNotification(`Adjustment payroll run ${adjRun.run_number || adjRun.id} created as draft.`);
+                  await loadData();
+                  await handleOpenRunBreakdown(adjRun);
+                }
+              : undefined
+          }
+          employeePensionRatePercent={statutoryRates.pensionEmployeePercent}
+          employerPensionRatePercent={statutoryRates.pensionEmployerPercent}
           onMarkPaid={handleMarkPayslipPaid}
           onViewPayslip={(item) => setViewingPayslip(item)}
           onExportBankCsv={handleExportBankDisbursementCsv}
@@ -5250,10 +5380,82 @@ export const PayrollView: React.FC = () => {
                   </div>
                 </div>
 
+                {/* PAY-02 Tax Rule Verification Controls (Legal & Finance Sign-Off) */}
+                {isLaravelApiConfigured() && taxRuleVerification && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                        Rule Verification Sign-Off ({taxRuleVerification.code})
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          taxRuleVerification.is_fully_verified
+                            ? 'bg-[#EAF2FE] text-[#174EA6] border border-blue-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {taxRuleVerification.is_fully_verified ? 'Verified (Legal + Finance)' : 'Pending Dual Sign-Off'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-4">
+                        <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(taxRuleVerification.verified_by_legal)}
+                            onChange={(e) =>
+                              setTaxRuleVerification((prev) =>
+                                prev ? { ...prev, verified_by_legal: e.target.checked } : prev
+                              )
+                            }
+                            className="accent-[#174EA6]"
+                          />
+                          <span>Legal Verified</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(taxRuleVerification.verified_by_finance)}
+                            onChange={(e) =>
+                              setTaxRuleVerification((prev) =>
+                                prev ? { ...prev, verified_by_finance: e.target.checked } : prev
+                              )
+                            }
+                            className="accent-[#174EA6]"
+                          />
+                          <span>Finance Verified</span>
+                        </label>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={verifyingTaxRule}
+                        onClick={async () => {
+                          setVerifyingTaxRule(true);
+                          try {
+                            const updated = await verifyTaxRuleOnServer(taxRuleVerification.code, {
+                              verified_by_legal: Boolean(taxRuleVerification.verified_by_legal),
+                              verified_by_finance: Boolean(taxRuleVerification.verified_by_finance),
+                            });
+                            setTaxRuleVerification(updated);
+                            showNotification(`Tax rule verification updated for ${updated.code}.`);
+                          } catch (err: any) {
+                            setStatutoryErrors([err?.message || 'Unable to verify tax rule.']);
+                          } finally {
+                            setVerifyingTaxRule(false);
+                          }
+                        }}
+                        className="px-3 py-1 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-semibold rounded-lg text-[11px] cursor-pointer disabled:opacity-50"
+                      >
+                        {verifyingTaxRule ? 'Updating...' : 'Record Verification'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between pt-4 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={handleResetStatutoryRates}
+                    onClick={() => void handleResetStatutoryRates()}
                     className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-xl cursor-pointer transition-colors"
                   >
                     Reset Defaults
@@ -5290,28 +5492,58 @@ export const PayrollView: React.FC = () => {
           `${viewingPayslip.employee?.first_name || ''} ${viewingPayslip.employee?.last_name || ''}`.trim() ||
           String(viewingPayslip.employee_id);
         const staffCode = viewingPayslip.employee?.staff_id || String(viewingPayslip.employee_id);
-        const bankFallback = lookupStaffBankDetails(staffCode);
-        const bankName = (viewingPayslip.employee as any)?.bank_name || bankFallback.bankName;
-        const accountNumber = (viewingPayslip.employee as any)?.account_number || bankFallback.accountNumber;
+        const resolvedBank = resolveEmployeeBankDetails(
+          viewingPayslip.employee,
+          employees,
+          String(viewingPayslip.employee_id)
+        );
+        const bankFallback = !isLaravelApiConfigured() ? lookupStaffBankDetails(staffCode) : null;
+        const bankName = resolvedBank.hasBankDetails
+          ? resolvedBank.bankName
+          : bankFallback?.bankName || resolvedBank.bankName;
+        const accountNumber = resolvedBank.hasBankDetails
+          ? resolvedBank.accountNumber
+          : bankFallback?.accountNumber || resolvedBank.accountNumber;
         const basic = Number(viewingPayslip.basic_salary || 0);
         const allowances = Number(viewingPayslip.allowance_total || 0);
         const overtime = Number(viewingPayslip.overtime_amount || 0);
+        const bonusTotal = Number(viewingPayslip.bonus_total || 0);
+        const otherMonthlyAllow = Number(viewingPayslip.other_monthly_allowance || 0);
         const daysInMonth = viewingPayslip.days_in_month ? Number(viewingPayslip.days_in_month) : null;
         const daysWorked = viewingPayslip.days_worked !== undefined && viewingPayslip.days_worked !== null ? Number(viewingPayslip.days_worked) : daysInMonth;
         const earningPerDay = viewingPayslip.earning_per_day !== undefined && viewingPayslip.earning_per_day !== null ? Number(viewingPayslip.earning_per_day) : null;
-        const housingMonthly = viewingPayslip.housing_monthly !== undefined && viewingPayslip.housing_monthly !== null ? Number(viewingPayslip.housing_monthly) : null;
-        const transportMonthly = viewingPayslip.transport_monthly !== undefined && viewingPayslip.transport_monthly !== null ? Number(viewingPayslip.transport_monthly) : null;
-        const monthGross = Number(viewingPayslip.month_gross ?? (basic + allowances));
+        const rawBasicMonthly = Number(viewingPayslip.basic_monthly ?? 0);
+        const rawHousingMonthly = Number(viewingPayslip.housing_monthly ?? 0);
+        const rawTransportMonthly = Number(viewingPayslip.transport_monthly ?? 0);
+        const isLegacyZeroed =
+          rawBasicMonthly === 0 &&
+          rawHousingMonthly === 0 &&
+          rawTransportMonthly === 0 &&
+          (basic > 0 || allowances > 0);
+        const hasSplitColumns =
+          !isLegacyZeroed &&
+          viewingPayslip.housing_monthly !== undefined &&
+          viewingPayslip.housing_monthly !== null &&
+          viewingPayslip.transport_monthly !== undefined &&
+          viewingPayslip.transport_monthly !== null;
+        const housingMonthly = hasSplitColumns ? rawHousingMonthly : null;
+        const transportMonthly = hasSplitColumns ? rawTransportMonthly : null;
+        const monthGross = isLegacyZeroed
+          ? Math.round((basic + allowances) * 100) / 100
+          : Number(viewingPayslip.month_gross ?? (basic + allowances));
         const leaveAllowance = Number(viewingPayslip.leave_allowance ?? 0);
-        const gross = Number(viewingPayslip.total_gross_with_leave ?? viewingPayslip.gross_salary ?? (monthGross + leaveAllowance + overtime));
+        const gross = isLegacyZeroed
+          ? Math.round((basic + allowances + bonusTotal + overtime) * 100) / 100
+          : Number(viewingPayslip.total_gross_with_leave ?? viewingPayslip.gross_salary ?? (monthGross + leaveAllowance + bonusTotal + overtime));
         const paye = Number(viewingPayslip.tax_amount ?? viewingPayslip.tax_deduction ?? 0);
         const payeEtr = viewingPayslip.paye_etr !== undefined && viewingPayslip.paye_etr !== null ? Number(viewingPayslip.paye_etr) : null;
         const pension = Number(viewingPayslip.provident_fund_amount ?? viewingPayslip.provident_fund_deduction ?? 0);
         const voluntaryPension = Number(viewingPayslip.voluntary_pension_deduction ?? 0);
+        const nhfDed = Number(viewingPayslip.nhf_deduction ?? 0);
         const loanDed = Number(viewingPayslip.loan_repayment_amount ?? viewingPayslip.loan_deduction ?? 0);
         const devLevy = Number(viewingPayslip.development_levy_deduction ?? 0);
         const otherDed = Number(viewingPayslip.other_deduction || 0);
-        const totalDed = Number(viewingPayslip.total_deduction ?? viewingPayslip.deduction_total ?? (paye + pension + voluntaryPension + loanDed + devLevy + otherDed));
+        const totalDed = Number(viewingPayslip.total_deduction ?? viewingPayslip.deduction_total ?? (paye + pension + voluntaryPension + nhfDed + loanDed + devLevy + otherDed));
         const netPay = Number(viewingPayslip.net_salary ?? viewingPayslip.net_payable ?? Math.max(0, gross - totalDed));
         const statutoryRef = calculateNigerianStatutoryDeductions(
           { basicSalary: basic, allowances, overtimeAmount: overtime },
@@ -5386,6 +5618,12 @@ export const PayrollView: React.FC = () => {
                         <span className="text-slate-600">Monthly Transport (30%)</span>
                         <span className="font-mono font-semibold text-slate-900 tabular-nums">{formatMoney(transportMonthly)}</span>
                       </div>
+                      {otherMonthlyAllow > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-slate-600">Other Monthly Allowances</span>
+                          <span className="font-mono font-semibold text-slate-900 tabular-nums">{formatMoney(otherMonthlyAllow)}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between pt-1.5 border-t border-slate-100">
                         <span className="text-slate-700 font-semibold">Month Gross ({daysWorked ?? 30}/{daysInMonth ?? 30}d)</span>
                         <span className="font-mono font-semibold text-slate-900 tabular-nums">{formatMoney(monthGross)}</span>
@@ -5407,6 +5645,12 @@ export const PayrollView: React.FC = () => {
                     <div className="flex justify-between text-[#174EA6]">
                       <span>Leave Allowance</span>
                       <span className="font-mono font-semibold tabular-nums">+{formatMoney(leaveAllowance)}</span>
+                    </div>
+                  )}
+                  {bonusTotal > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">Discretionary / Performance Bonus</span>
+                      <span className="font-mono font-semibold text-slate-900 tabular-nums">+{formatMoney(bonusTotal)}</span>
                     </div>
                   )}
                   {overtime > 0 && (
@@ -5434,6 +5678,12 @@ export const PayrollView: React.FC = () => {
                     <div className="flex justify-between">
                       <span className="text-slate-600">Voluntary Pension</span>
                       <span className="font-mono font-semibold text-rose-700 tabular-nums">-{formatMoney(voluntaryPension)}</span>
+                    </div>
+                  )}
+                  {nhfDed > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600">National Housing Fund (NHF)</span>
+                      <span className="font-mono font-semibold text-rose-700 tabular-nums">-{formatMoney(nhfDed)}</span>
                     </div>
                   )}
                   <div className="flex justify-between">

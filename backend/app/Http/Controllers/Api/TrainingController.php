@@ -9,6 +9,7 @@ use App\Models\TrainingCourse;
 use App\Models\TrainingSession;
 use App\Services\EmployeeHierarchyService;
 use App\Services\EmployeeProvisioningService;
+use App\Services\RealtimeEventService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
@@ -62,6 +63,7 @@ class TrainingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Training', 'Created Course', (string) $course->id, $course->title, null, 'Active');
+            RealtimeEventService::publish('training_courses', 'INSERT', $course->id, ['title' => $course->title], (int) $request->user()->id);
 
             return $course;
         });
@@ -93,6 +95,7 @@ class TrainingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Training', 'Updated Course', (string) $trainingCourse->id, $trainingCourse->title, null, 'Updated');
+            RealtimeEventService::publish('training_courses', 'UPDATE', $trainingCourse->id, ['title' => $trainingCourse->title], (int) $request->user()->id);
 
             return $trainingCourse;
         });
@@ -135,35 +138,9 @@ class TrainingController extends Controller
         }
 
         return response()->json([
-            'data' => $query->latest('start_date')->get()->map(function (TrainingSession $s) use ($isHrOrAdmin, $visibleEmployeeIds) {
-                $visibleEnrollments = $isHrOrAdmin
-                    ? $s->enrollments
-                    : $s->enrollments->filter(fn (EmployeeTraining $e) => in_array((int) $e->employee_id, $visibleEmployeeIds ?? [], true))->values();
-
-                return [
-                    'id' => $s->id,
-                    'courseId' => $s->course_id,
-                    'courseTitle' => $s->course?->title,
-                    'sessionName' => $s->session_name,
-                    'startDate' => $s->start_date->format('Y-m-d'),
-                    'endDate' => $s->end_date->format('Y-m-d'),
-                    'deliveryMethod' => $s->delivery_method,
-                    'locationOrUrl' => $s->location_or_url,
-                    'maxCapacity' => $s->max_capacity,
-                    'enrolledCount' => $s->enrollments->count(),
-                    'status' => $s->status,
-                    'enrollments' => $visibleEnrollments->map(fn (EmployeeTraining $e) => [
-                        'id' => $e->id,
-                        'employeeId' => $e->employee_id,
-                        'employeeName' => $e->employee?->full_name,
-                        'employeeStaffId' => $e->employee?->staff_id,
-                        'status' => $e->status,
-                        'completionDate' => $e->completion_date?->format('Y-m-d'),
-                        'score' => $e->score !== null ? (float) $e->score : null,
-                        'feedback' => $e->feedback,
-                    ]),
-                ];
-            }),
+            'data' => $query->latest('start_date')->get()->map(
+                fn (TrainingSession $s) => $this->presentSession($s, $isHrOrAdmin, $visibleEmployeeIds)
+            ),
         ]);
     }
 
@@ -195,11 +172,12 @@ class TrainingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Training', 'Scheduled Session', (string) $session->id, $session->session_name, null, 'Scheduled');
+            RealtimeEventService::publish('training_sessions', 'INSERT', $session->id, ['status' => $session->status], (int) $request->user()->id);
 
             return $session;
         });
 
-        return response()->json(['data' => $session->load('course')], 201);
+        return response()->json(['data' => $this->presentSession($session->load(['course', 'enrollments.employee:id,staff_id,full_name']), true, null)], 201);
     }
 
     public function updateSession(Request $request, TrainingSession $trainingSession): JsonResponse
@@ -233,11 +211,12 @@ class TrainingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Training', 'Updated Session', (string) $locked->id, $locked->session_name, null, $locked->status);
+            RealtimeEventService::publish('training_sessions', 'UPDATE', $locked->id, ['status' => $locked->status], (int) $request->user()->id);
 
             return $locked;
         });
 
-        return response()->json(['data' => $updated->load('course')]);
+        return response()->json(['data' => $this->presentSession($updated->load(['course', 'enrollments.employee:id,staff_id,full_name']), true, null)]);
     }
 
     public function destroySession(Request $request, TrainingSession $trainingSession): JsonResponse
@@ -248,6 +227,7 @@ class TrainingController extends Controller
             $locked = TrainingSession::query()->lockForUpdate()->findOrFail($trainingSession->id);
             $locked->update(['status' => 'Cancelled']);
             AuditLogger::record($request, 'Training', 'Cancelled Session', (string) $locked->id, $locked->session_name, null, 'Cancelled');
+            RealtimeEventService::publish('training_sessions', 'UPDATE', $locked->id, ['status' => 'Cancelled'], (int) $request->user()->id);
         });
 
         return response()->json(['message' => 'Training session cancelled successfully.']);
@@ -318,21 +298,32 @@ class TrainingController extends Controller
                 abort(422, 'This training session has reached maximum attendee capacity.');
             }
 
-            $alreadyEnrolled = EmployeeTraining::query()
+            $existingEnrollment = EmployeeTraining::query()
                 ->where('session_id', $lockedSession->id)
                 ->where('employee_id', $targetEmployeeId)
-                ->where('status', '!=', 'Rejected')
-                ->exists();
+                ->lockForUpdate()
+                ->first();
 
-            if ($alreadyEnrolled) {
+            if ($existingEnrollment !== null && $existingEnrollment->status !== 'Rejected') {
                 abort(409, 'Employee is already enrolled or has a pending enrollment request in this training session.');
             }
 
-            $enrollment = EmployeeTraining::create([
-                'session_id' => $lockedSession->id,
-                'employee_id' => $targetEmployeeId,
-                'status' => $initialStatus,
-            ]);
+            if ($existingEnrollment !== null && $existingEnrollment->status === 'Rejected') {
+                // Reactivate previously rejected row instead of colliding with (session_id, employee_id) unique constraint
+                $existingEnrollment->update([
+                    'status' => $initialStatus,
+                    'completion_date' => null,
+                    'score' => null,
+                    'feedback' => null,
+                ]);
+                $enrollment = $existingEnrollment->fresh();
+            } else {
+                $enrollment = EmployeeTraining::create([
+                    'session_id' => $lockedSession->id,
+                    'employee_id' => $targetEmployeeId,
+                    'status' => $initialStatus,
+                ]);
+            }
 
             AuditLogger::record(
                 $request,
@@ -343,6 +334,7 @@ class TrainingController extends Controller
                 null,
                 $initialStatus
             );
+            RealtimeEventService::publish('training_sessions', 'UPDATE', $lockedSession->id, ['employeeId' => $targetEmployeeId, 'status' => $initialStatus], (int) $request->user()->id);
 
             return $enrollment;
         });
@@ -379,11 +371,47 @@ class TrainingController extends Controller
             ]);
 
             AuditLogger::record($request, 'Training', "Training {$data['status']}", (string) $locked->id, "Record #{$locked->id}", $previousStatus, $data['status']);
+            RealtimeEventService::publish('training_sessions', 'UPDATE', $locked->session_id, ['employeeId' => $locked->employee_id, 'status' => $data['status']], (int) $request->user()->id);
 
             return $locked;
         });
 
         return response()->json(['data' => $updated->load(['session.course', 'employee'])]);
+    }
+
+    /**
+     * @param  array<int, int>|null  $visibleEmployeeIds
+     */
+    private function presentSession(TrainingSession $s, bool $isHrOrAdmin, ?array $visibleEmployeeIds): array
+    {
+        $allEnrollments = $s->relationLoaded('enrollments') ? $s->enrollments : collect();
+        $visibleEnrollments = $isHrOrAdmin
+            ? $allEnrollments
+            : $allEnrollments->filter(fn (EmployeeTraining $e) => in_array((int) $e->employee_id, $visibleEmployeeIds ?? [], true))->values();
+
+        return [
+            'id' => $s->id,
+            'courseId' => $s->course_id,
+            'courseTitle' => $s->course?->title,
+            'sessionName' => $s->session_name,
+            'startDate' => $s->start_date->format('Y-m-d'),
+            'endDate' => $s->end_date->format('Y-m-d'),
+            'deliveryMethod' => $s->delivery_method,
+            'locationOrUrl' => $s->location_or_url,
+            'maxCapacity' => $s->max_capacity,
+            'enrolledCount' => $allEnrollments->where('status', '!=', 'Rejected')->count(),
+            'status' => $s->status,
+            'enrollments' => $visibleEnrollments->map(fn (EmployeeTraining $e) => [
+                'id' => $e->id,
+                'employeeId' => $e->employee_id,
+                'employeeName' => $e->employee?->full_name,
+                'employeeStaffId' => $e->employee?->staff_id,
+                'status' => $e->status,
+                'completionDate' => $e->completion_date?->format('Y-m-d'),
+                'score' => $e->score !== null ? (float) $e->score : null,
+                'feedback' => $e->feedback,
+            ]),
+        ];
     }
 
     private function authorizeAdminOrHr(Request $request): void

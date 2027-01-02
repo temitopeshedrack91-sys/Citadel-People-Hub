@@ -246,9 +246,13 @@ export async function syncStatutoryRatesFromServer(
         }))
       : DEFAULT_NIGERIAN_STATUTORY_RATES.payeBrackets;
 
+    const local = loadStatutoryRates();
     const hydrated: StatutoryRateSettings = {
       ...DEFAULT_NIGERIAN_STATUTORY_RATES,
-      payeMode: 'progressive',
+      payeMode: local.payeMode || 'progressive',
+      payeFlatRatePercent: local.payeFlatRatePercent ?? DEFAULT_NIGERIAN_STATUTORY_RATES.payeFlatRatePercent,
+      standardWorkingDaysPerMonth:
+        local.standardWorkingDaysPerMonth ?? DEFAULT_NIGERIAN_STATUTORY_RATES.standardWorkingDaysPerMonth,
       payeMinimumTaxPercent: Number((Number(payload.minimum_tax_rate ?? 0.01) * 100).toFixed(4)),
       payeBrackets: brackets.length > 0 ? brackets : DEFAULT_NIGERIAN_STATUTORY_RATES.payeBrackets,
       pensionEmployeePercent: empPension ? Number((Number(empPension.rate) * 100).toFixed(4)) : 8,
@@ -261,6 +265,45 @@ export async function syncStatutoryRatesFromServer(
   } catch {
     return loadStatutoryRates();
   }
+}
+
+export interface TaxRuleVerificationRecord {
+  code: string;
+  jurisdiction: string;
+  verified_by_legal: boolean;
+  verified_by_finance: boolean;
+  is_fully_verified: boolean;
+  verified_at?: string | null;
+  version?: number;
+  notes?: string | null;
+}
+
+export async function fetchTaxRuleVerificationStatus(
+  ruleCode = 'NG-PITA-2020'
+): Promise<TaxRuleVerificationRecord | null> {
+  if (!isLaravelApiConfigured()) return null;
+  try {
+    const res = await requestLaravel<{ data: Array<TaxRuleVerificationRecord> }>('/payroll/tax-rules');
+    const matched =
+      (res.data || []).find((r) => r.code.toUpperCase() === ruleCode.toUpperCase()) || res.data?.[0];
+    return matched || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function verifyTaxRuleOnServer(
+  ruleCode: string,
+  payload: { verified_by_legal: boolean; verified_by_finance: boolean; notes?: string }
+): Promise<TaxRuleVerificationRecord> {
+  const res = await requestLaravel<{ data: TaxRuleVerificationRecord }>(
+    `/payroll/tax-rules/${encodeURIComponent(ruleCode)}/verify`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+  return res.data;
 }
 
 /**

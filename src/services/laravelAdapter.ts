@@ -1380,6 +1380,17 @@ export class LaravelPayrollRepository implements IPayrollRepository {
     return mapEmployeeLoan(res);
   }
 
+  async settleLoan(
+    id: string,
+    payload?: { settlement_reference?: string; remarks?: string }
+  ): Promise<EmployeeLoan> {
+    const res = await requestLaravelData(`/payroll/loans/${encodeURIComponent(id)}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+    return mapEmployeeLoan(res);
+  }
+
   async getDeductions(filter?: { employee_id?: string }): Promise<EmployeeDeduction[]> {
     const params = new URLSearchParams();
     if (filter?.employee_id) params.set('employee_id', filter.employee_id);
@@ -1399,7 +1410,10 @@ export class LaravelPayrollRepository implements IPayrollRepository {
   }): Promise<EmployeeDeduction> {
     const payload = {
       employee_id: /^\d+$/.test(String(deduction.employee_id)) ? Number(deduction.employee_id) : deduction.employee_id,
-      deduction_type: deduction.deduction_type || deduction.title,
+      deduction_type:
+        deduction.deduction_type && deduction.deduction_type.toLowerCase() !== 'other'
+          ? deduction.deduction_type
+          : deduction.title,
       calculation_type: deduction.is_percentage ? 'percent' : 'fixed',
       amount: Number(deduction.amount),
       effective_from: deduction.start_date,
@@ -1494,10 +1508,9 @@ export class LaravelPayrollRepository implements IPayrollRepository {
   }
 
   async createExcelTemplate(template: any): Promise<PayrollExcelTemplate> {
-    const { mappings, ...templateData } = template;
     return requestLaravelData('/payroll/excel-templates', {
       method: 'POST',
-      body: JSON.stringify(templateData),
+      body: JSON.stringify(template),
     });
   }
 

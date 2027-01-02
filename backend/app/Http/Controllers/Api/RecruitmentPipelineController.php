@@ -14,6 +14,7 @@ use App\Models\RecruitmentRequisition;
 use App\Models\User;
 use App\Services\EmployeeProvisioningService;
 use App\Services\RealtimeEventService;
+use App\Services\SendByteEmailService;
 use App\Support\AuditLogger;
 use App\Support\RoleAuthorization;
 use Illuminate\Database\Eloquent\Builder;
@@ -21,6 +22,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -353,6 +355,27 @@ class RecruitmentPipelineController extends Controller
         }
         if ($provisioned['journeyId'] !== null) {
             $payload['provisionedJourneyId'] = $provisioned['journeyId'];
+        }
+        if ($provisioned['invitationToken'] !== null) {
+            $payload['invitationToken'] = $provisioned['invitationToken'];
+            // Non-blocking welcome invitation dispatch after transaction commit
+            if (! empty($candidate->email)) {
+                try {
+                    $frontendUrl = rtrim((string) config('app.frontend_url', env('APP_FRONTEND_URL', 'https://citadelhr.vercel.app')), '/');
+                    $inviteLink = "{$frontendUrl}/?invite={$provisioned['invitationToken']}";
+                    app(SendByteEmailService::class)->sendCustomEmail(
+                        toEmail: $candidate->email,
+                        subject: 'Welcome to Citadel People Hub — Activate Your Staff Account',
+                        body: "Congratulations {$candidate->full_name}! You have been hired and onboarded into Citadel People Hub.\n\nUse your invitation token ({$provisioned['invitationToken']}) or open the link below to activate your workspace account:\n{$inviteLink}",
+                        toName: $candidate->full_name,
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('Hired candidate welcome invite email dispatch failed.', [
+                        'candidate_id' => $candidate->id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
         }
 
         return response()->json(['data' => $payload]);

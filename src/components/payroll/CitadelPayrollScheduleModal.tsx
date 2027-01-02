@@ -61,9 +61,28 @@ interface CitadelPayrollScheduleModalProps {
   onApproveRun?: (runId: string) => Promise<void>;
   onRejectRun?: (runId: string, reason: string) => Promise<void>;
   onFinalizeRun?: (runId: string) => Promise<void>;
+  onCreateAdjustmentRun?: (
+    parentRunId: string,
+    payload: {
+      reason: string;
+      pay_date?: string;
+      adjustments: Array<{
+        employee_id: string;
+        basic_salary?: number;
+        allowance_total?: number;
+        bonus_total?: number;
+        overtime_amount?: number;
+        tax_deduction?: number;
+        provident_fund_deduction?: number;
+        other_deduction?: number;
+      }>;
+    }
+  ) => Promise<void>;
   onMarkPaid: (itemId: string) => Promise<void>;
   onViewPayslip: (item: PayrollItem) => void;
   onExportBankCsv: (run: PayrollRun, items: PayrollItem[]) => Promise<void>;
+  employeePensionRatePercent?: number;
+  employerPensionRatePercent?: number;
 }
 
 function formatNaira(amount: number): string {
@@ -146,14 +165,18 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
   onApproveRun,
   onRejectRun,
   onFinalizeRun,
+  onCreateAdjustmentRun,
   onMarkPaid,
   onViewPayslip,
   onExportBankCsv,
+  employeePensionRatePercent = 8,
+  employerPensionRatePercent = 10,
 }) => {
   const normalizedStatus = String(run.status || 'draft').toLowerCase();
   const isDraft = normalizedStatus === 'draft';
   const isPendingApproval = normalizedStatus === 'pending_approval';
   const isApproved = normalizedStatus === 'approved';
+  const isFinalizedOrPaid = normalizedStatus === 'processed' || normalizedStatus === 'paid';
   const isImmutable = !isDraft;
 
   const runDaysInMonth = useMemo(() => {
@@ -191,6 +214,20 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
   const [isTransitioning, setIsTransitioning] = useState(false);
+
+  // Adjustment run creation drawer state (for immutable processed/paid runs)
+  const [showAdjustmentBox, setShowAdjustmentBox] = useState(false);
+  const [adjEmployeeId, setAdjEmployeeId] = useState('');
+  const [adjReason, setAdjReason] = useState('');
+  const [adjAllowanceDelta, setAdjAllowanceDelta] = useState('0');
+  const [adjBonusDelta, setAdjBonusDelta] = useState('0');
+  const [adjTaxDelta, setAdjTaxDelta] = useState('0');
+  const [adjOtherDedDelta, setAdjOtherDedDelta] = useState('0');
+
+  const draftsRef = useRef<Record<string, RowDraftInputs>>(drafts);
+  useEffect(() => {
+    draftsRef.current = drafts;
+  }, [drafts]);
 
   useEffect(() => {
     setDrafts((prev) => {
@@ -483,25 +520,44 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
 
     setSavingRows((prev) => ({ ...prev, [itemId]: true }));
     setGlobalError(null);
+    const submittedDraft: RowDraftInputs = { ...row.draft };
     try {
       const payload: UpdatePayrollRunItemPayload = {
         days_in_month: row.daysInMonth,
-        days_worked: Math.round(Number(row.draft.daysWorked)),
-        leave_allowance: Math.round(Number(row.draft.leaveAllowance) * 100) / 100,
-        paye_etr: Number(Number(row.draft.payeEtr).toFixed(4)),
-        voluntary_pension_deduction: Math.round(Number(row.draft.voluntaryPension) * 100) / 100,
-        development_levy_deduction: Math.round(Number(row.draft.developmentLevy) * 100) / 100,
+        days_worked: Math.round(Number(submittedDraft.daysWorked)),
+        leave_allowance: Math.round(Number(submittedDraft.leaveAllowance) * 100) / 100,
+        paye_etr: Number(Number(submittedDraft.payeEtr).toFixed(4)),
+        voluntary_pension_deduction: Math.round(Number(submittedDraft.voluntaryPension) * 100) / 100,
+        development_levy_deduction: Math.round(Number(submittedDraft.developmentLevy) * 100) / 100,
       };
       const result = await onSaveItem(run.id, itemId, payload);
-      setDirtyRows((prev) => {
-        const copy = { ...prev };
-        delete copy[itemId];
-        return copy;
-      });
-      setDrafts((prev) => ({
-        ...prev,
-        [itemId]: makeDraftFromItem(result.item, row.daysInMonth),
-      }));
+      // Guard against Tab/Blur race: only clear dirty state & overwrite draft for fields unchanged during the in-flight PATCH
+      const latestDraft = draftsRef.current[itemId];
+      const serverDraft = makeDraftFromItem(result.item, row.daysInMonth);
+      const changedDuringFlight =
+        latestDraft &&
+        (Object.keys(submittedDraft) as Array<keyof RowDraftInputs>).some(
+          (k) => latestDraft[k] !== submittedDraft[k]
+        );
+      if (changedDuringFlight && latestDraft) {
+        const merged: RowDraftInputs = { ...serverDraft };
+        (Object.keys(submittedDraft) as Array<keyof RowDraftInputs>).forEach((k) => {
+          if (latestDraft[k] !== submittedDraft[k]) {
+            merged[k] = latestDraft[k];
+          }
+        });
+        setDrafts((prev) => ({ ...prev, [itemId]: merged }));
+      } else {
+        setDirtyRows((prev) => {
+          const copy = { ...prev };
+          delete copy[itemId];
+          return copy;
+        });
+        setDrafts((prev) => ({
+          ...prev,
+          [itemId]: serverDraft,
+        }));
+      }
       setServerRowErrors((prev) => {
         const copy = { ...prev };
         delete copy[itemId];
@@ -590,12 +646,14 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
         basic: r.basic,
         housing: r.housing,
         transport: r.transport,
+        otherAllowance: Number(r.item.other_monthly_allowance || 0),
         monthlyGross: r.monthlyGross,
         daysInMonth: r.daysInMonth,
         daysWorked: r.daysWorked,
         earningPerDay: r.earningPerDay,
         monthGross: r.monthGross,
         leaveAllowance: r.leaveAllowance,
+        bonusOvertime: Number(r.item.bonus_total || 0) + Number(r.item.overtime_amount || 0),
         totalGrossWithLeave: r.totalGrossWithLeave,
         pensionContribution: r.pensionContribution,
         voluntaryPension: r.voluntaryPension,
@@ -603,6 +661,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
         payeTax: r.payeTax,
         loanDeduction: r.loanDeduction,
         developmentLevy: r.developmentLevy,
+        otherDeduction: Number(r.item.other_deduction || 0),
         totalDeductions: r.totalDeductions,
         monthlyNetPay: r.monthlyNetPay,
         employerPension: r.employerPension,
@@ -611,6 +670,8 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
       {
         title: `CITADEL PEOPLE HUB — ${run.run_number || 'PAYROLL SCHEDULE'}`,
         periodLabel: `${run.title || run.period_label || ''} (${run.period_start} to ${run.period_end})`,
+        employeePensionRatePercent,
+        employerPensionRatePercent,
       }
     );
 
@@ -1507,7 +1568,7 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EFF6FF] border border-blue-200 text-[#174EA6]">
                                 Paid
                               </span>
-                            ) : !isDraft ? (
+                            ) : isFinalizedOrPaid ? (
                               <button
                                 type="button"
                                 onClick={() => void onMarkPaid(row.item.id)}
@@ -1561,6 +1622,130 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
             </div>
           )}
         </div>
+
+        {/* Adjustment Run Drawer (for post-approval corrections on immutable finalized/paid runs) */}
+        {showAdjustmentBox && isFinalizedOrPaid && onCreateAdjustmentRun && (
+          <div className="px-6 py-3.5 bg-[#EFF6FF] border-t border-blue-200 space-y-2.5 shrink-0 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-[#0B1F3A]">
+                Create Auditable Adjustment Run (Parent: {run.run_number || `PR-${run.id}`})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAdjustmentBox(false)}
+                className="text-slate-500 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
+              <select
+                value={adjEmployeeId}
+                onChange={(e) => setAdjEmployeeId(e.target.value)}
+                className="sm:col-span-2 px-2.5 py-1.5 bg-white border border-blue-200 rounded-lg text-xs text-slate-900"
+              >
+                <option value="">Select Employee...</option>
+                {computedRows.map((r) => (
+                  <option key={r.item.employee_id} value={String(r.item.employee_id)}>
+                    {r.employeeName} ({r.item.employee?.staff_id || r.item.employee_id})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                step="0.01"
+                value={adjAllowanceDelta}
+                onChange={(e) => setAdjAllowanceDelta(e.target.value)}
+                placeholder="Allowance (+/-)"
+                aria-label="Allowance adjustment"
+                className="px-2.5 py-1.5 bg-white border border-blue-200 rounded-lg font-mono text-xs"
+              />
+              <input
+                type="number"
+                step="0.01"
+                value={adjBonusDelta}
+                onChange={(e) => setAdjBonusDelta(e.target.value)}
+                placeholder="Bonus (+/-)"
+                aria-label="Bonus adjustment"
+                className="px-2.5 py-1.5 bg-white border border-blue-200 rounded-lg font-mono text-xs"
+              />
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={adjTaxDelta}
+                onChange={(e) => setAdjTaxDelta(e.target.value)}
+                placeholder="PAYE Tax"
+                aria-label="Tax adjustment"
+                className="px-2.5 py-1.5 bg-white border border-blue-200 rounded-lg font-mono text-xs"
+              />
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={adjOtherDedDelta}
+                onChange={(e) => setAdjOtherDedDelta(e.target.value)}
+                placeholder="Other Ded."
+                aria-label="Other deduction adjustment"
+                className="px-2.5 py-1.5 bg-white border border-blue-200 rounded-lg font-mono text-xs"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={adjReason}
+                onChange={(e) => setAdjReason(e.target.value)}
+                placeholder="Audit justification (min 5 chars, e.g. Retroactive leave allowance correction)..."
+                className="flex-1 min-w-[240px] px-3 py-1.5 bg-white border border-blue-200 rounded-lg text-xs"
+              />
+              <button
+                type="button"
+                disabled={isTransitioning}
+                onClick={async () => {
+                  if (!adjEmployeeId) {
+                    setGlobalError('Select an employee for the adjustment run.');
+                    return;
+                  }
+                  if (adjReason.trim().length < 5) {
+                    setGlobalError('Enter a justification of at least 5 characters for the adjustment run.');
+                    return;
+                  }
+                  setIsTransitioning(true);
+                  setGlobalError(null);
+                  try {
+                    await onCreateAdjustmentRun(run.id, {
+                      reason: adjReason.trim(),
+                      adjustments: [
+                        {
+                          employee_id: adjEmployeeId,
+                          allowance_total: Number(adjAllowanceDelta || 0),
+                          bonus_total: Number(adjBonusDelta || 0),
+                          tax_deduction: Number(adjTaxDelta || 0),
+                          other_deduction: Number(adjOtherDedDelta || 0),
+                        },
+                      ],
+                    });
+                    setShowAdjustmentBox(false);
+                    setAdjReason('');
+                    setAdjEmployeeId('');
+                    setAdjAllowanceDelta('0');
+                    setAdjBonusDelta('0');
+                    setAdjTaxDelta('0');
+                    setAdjOtherDedDelta('0');
+                    setGlobalNotice('Draft adjustment payroll run created.');
+                  } catch (err: any) {
+                    setGlobalError(err?.message || 'Unable to create adjustment run.');
+                  } finally {
+                    setIsTransitioning(false);
+                  }
+                }}
+                className="px-3.5 py-1.5 bg-[#174EA6] hover:bg-[#0B1F3A] text-white font-semibold rounded-lg cursor-pointer"
+              >
+                Create Draft Adjustment Run
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Rejection Reason Bar (when returning pending/approved run to draft) */}
         {showRejectBox && (
@@ -1674,6 +1859,20 @@ export const CitadelPayrollScheduleModal: React.FC<CitadelPayrollScheduleModalPr
                   <span>Finalize &amp; Lock</span>
                 </button>
               </>
+            )}
+
+            {isFinalizedOrPaid && onCreateAdjustmentRun && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdjEmployeeId(computedRows[0]?.item.employee_id ? String(computedRows[0].item.employee_id) : '');
+                  setShowAdjustmentBox((v) => !v);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 text-[#174EA6] border border-blue-200 font-semibold rounded-xl text-xs cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create Adjustment Run</span>
+              </button>
             )}
 
             <button

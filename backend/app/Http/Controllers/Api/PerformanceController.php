@@ -172,6 +172,11 @@ class PerformanceController extends Controller
                     });
                 } elseif (strtoupper(trim($user->role)) === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
                     $query->whereIn('employee_id', Employee::query()->select('id')->where('department_id', $user->department_id));
+                } elseif (strtoupper(trim($user->role)) === 'BUSINESS_HEAD' && $user->entity_id !== null) {
+                    $entityAliases = \App\Models\Entity::matchingEntityIds($user->entity_id);
+                    $entityAliases === []
+                        ? $query->whereRaw('1 = 0')
+                        : $query->whereIn('employee_id', Employee::query()->select('id')->whereIn('entity_id', $entityAliases));
                 } else {
                     return response()->json(['data' => []]);
                 }
@@ -251,6 +256,7 @@ class PerformanceController extends Controller
             $reviewerId = Employee::query()->where('staff_id', $request->user()->staff_id)->value('id');
         }
         abort_unless($reviewerId !== null && Employee::query()->whereKey($reviewerId)->exists(), 422, 'Select a valid reviewer/supervisor employee.');
+        abort_if((int) $reviewerId === (int) $employee->id, 422, 'An employee cannot be assigned as their own performance reviewer.');
 
         $preparedKpis = [];
         if (! empty($data['kpis'])) {
@@ -453,6 +459,7 @@ class PerformanceController extends Controller
             }
 
             $finalRating = round($totalWeightedScore / $totalWeight, 2);
+            $previousStatus = $locked->status;
 
             // PERF-01: Evaluators MUST NEVER overwrite employee_comments; preserve employee self-reflection verbatim
             $locked->update([
@@ -462,7 +469,7 @@ class PerformanceController extends Controller
                 'version' => ((int) $locked->version) + 1,
             ]);
 
-            AuditLogger::record($request, 'Performance', 'Evaluated Performance Review', (string) $locked->id, "Review #{$locked->id}", 'IN_PROGRESS', 'EVALUATED');
+            AuditLogger::record($request, 'Performance', 'Evaluated Performance Review', (string) $locked->id, "Review #{$locked->id}", $previousStatus, 'EVALUATED');
             RealtimeEventService::publish('performance_reviews', 'UPDATE', $locked->id, [
                 'employeeId' => $locked->employee_id,
                 'status' => 'EVALUATED',
@@ -707,13 +714,14 @@ class PerformanceController extends Controller
                 abort(422, "Cannot approve appraisal: KPI weights sum to {$totalWeight}% instead of 100%.");
             }
 
+            $previousStatus = $locked->status;
             $locked->update([
                 'status' => 'APPROVED',
                 'completed_at' => now(),
                 'version' => ((int) $locked->version) + 1,
             ]);
 
-            AuditLogger::record($request, 'Performance', 'Approved Performance Review', (string) $locked->id, "Review #{$locked->id}", 'EVALUATED', 'APPROVED');
+            AuditLogger::record($request, 'Performance', 'Approved Performance Review', (string) $locked->id, "Review #{$locked->id}", $previousStatus, 'APPROVED');
             RealtimeEventService::publish('performance_reviews', 'UPDATE', $locked->id, [
                 'employeeId' => $locked->employee_id,
                 'status' => 'APPROVED',

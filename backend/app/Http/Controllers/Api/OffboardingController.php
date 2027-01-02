@@ -106,7 +106,10 @@ class OffboardingController extends Controller
         $start = Carbon::parse($data['resignationDate']);
         $end = Carbon::parse($data['proposedLastDay']);
         $noticeDays = max(0, (int) $start->diffInDays($end));
-        $noticeCompliant = $noticeDays >= 30;
+        $isProbationStaff = strcasecmp((string) $targetEmployee->status, 'Probation') === 0
+            || strcasecmp((string) $targetEmployee->contract_status, 'Probation') === 0;
+        $requiredNoticeDays = $isProbationStaff ? 14 : 30;
+        $noticeCompliant = $noticeDays >= $requiredNoticeDays;
 
         $selectedManager = null;
         if (! empty($data['managerId'])) {

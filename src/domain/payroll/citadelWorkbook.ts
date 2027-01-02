@@ -1012,12 +1012,14 @@ export function exportApprovedCitadelScheduleXlsx(
     basic: number;
     housing: number;
     transport: number;
+    otherAllowance?: number;
     monthlyGross: number;
     daysInMonth: number;
     daysWorked: number;
     earningPerDay: number;
     monthGross: number;
     leaveAllowance: number;
+    bonusOvertime?: number;
     totalGrossWithLeave: number;
     pensionContribution: number;
     voluntaryPension: number;
@@ -1025,17 +1027,26 @@ export function exportApprovedCitadelScheduleXlsx(
     payeTax: number;
     loanDeduction: number;
     developmentLevy: number;
+    otherDeduction?: number;
     totalDeductions: number;
     monthlyNetPay: number;
     employerPension: number;
     nsitf: number;
   }>,
-  options: { title?: string; periodLabel?: string } = {}
+  options: {
+    title?: string;
+    periodLabel?: string;
+    employeePensionRatePercent?: number;
+    employerPensionRatePercent?: number;
+    nsitfRatePercent?: number;
+  } = {}
 ): Uint8Array {
   const wb = XLSX.utils.book_new();
+  const eeRate = Number(((options.employeePensionRatePercent ?? 8) / 100).toFixed(6));
+  const erRate = Number(((options.employerPensionRatePercent ?? 10) / 100).toFixed(6));
+  const nsitfRate = Number(((options.nsitfRatePercent ?? 1) / 100).toFixed(6));
   const firstDataRow = 5;
   const lastDataRow = firstDataRow + Math.max(1, items.length) - 1;
-  const totalRow = lastDataRow + 1;
 
   const sheetAoA: unknown[][] = [
     [options.title || 'CITADEL PEOPLE HUB — APPROVED PAYROLL SCHEDULE'],
@@ -1068,28 +1079,31 @@ export function exportApprovedCitadelScheduleXlsx(
 
   items.forEach((row, idx) => {
     const r = firstDataRow + idx;
+    const otherAllow = round2(Number(row.otherAllowance || 0));
+    const bonusOt = round2(Number(row.bonusOvertime || 0));
+    const otherDed = round2(Number(row.otherDeduction || 0));
     sheetAoA.push([
       row.employeeName,
       row.basic,
       row.housing,
       row.transport,
-      { f: `B${r}+C${r}+D${r}`, v: row.monthlyGross },
+      { f: otherAllow > 0 ? `B${r}+C${r}+D${r}+${otherAllow}` : `B${r}+C${r}+D${r}`, v: row.monthlyGross },
       row.daysInMonth,
       row.daysWorked,
       { f: `IF(F${r}>0,E${r}/F${r},0)`, v: row.earningPerDay },
       { f: `H${r}*G${r}`, v: row.monthGross },
       row.leaveAllowance,
-      { f: `I${r}+J${r}`, v: row.totalGrossWithLeave },
-      { f: `IF(F${r}>0,(B${r}+C${r}+D${r})*(G${r}/F${r})*0.08,0)`, v: row.pensionContribution },
+      { f: bonusOt > 0 ? `I${r}+J${r}+${bonusOt}` : `I${r}+J${r}`, v: row.totalGrossWithLeave },
+      { f: `IF(F${r}>0,(B${r}+C${r}+D${r})*(G${r}/F${r})*${eeRate},0)`, v: row.pensionContribution },
       row.voluntaryPension,
       row.payeEtr,
       { f: `K${r}*N${r}/100`, v: row.payeTax },
       row.loanDeduction,
       row.developmentLevy,
-      { f: `L${r}+M${r}+O${r}+P${r}+Q${r}`, v: row.totalDeductions },
-      { f: `K${r}-R${r}`, v: row.monthlyNetPay },
-      { f: `IF(F${r}>0,(B${r}+C${r}+D${r})*(G${r}/F${r})*0.1,0)`, v: row.employerPension },
-      { f: `I${r}*0.01`, v: row.nsitf },
+      { f: otherDed > 0 ? `L${r}+M${r}+O${r}+P${r}+Q${r}+${otherDed}` : `L${r}+M${r}+O${r}+P${r}+Q${r}`, v: row.totalDeductions },
+      { f: `MAX(0,K${r}-R${r})`, v: row.monthlyNetPay },
+      { f: `IF(F${r}>0,(B${r}+C${r}+D${r})*(G${r}/F${r})*${erRate},0)`, v: row.employerPension },
+      { f: `I${r}*${nsitfRate}`, v: row.nsitf },
     ]);
   });
 

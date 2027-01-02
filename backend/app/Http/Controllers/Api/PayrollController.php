@@ -1247,6 +1247,43 @@ class PayrollController extends Controller
     }
 
     /**
+     * Record manual/offboarding full payoff of an active employee loan, closing remaining installments.
+     *
+     * POST /api/v1/payroll/loans/{loan}/settle
+     */
+    public function settleLoan(Request $request, EmployeeLoan $loan): JsonResponse
+    {
+        $this->authorizePayrollApprover($request);
+
+        $validated = $request->validate([
+            'settlement_reference' => ['nullable', 'string', 'max:120'],
+            'remarks' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        try {
+            $settled = $this->payrollService->settleLoan(
+                $loan,
+                (int) $request->user()->id,
+                $validated['settlement_reference'] ?? null,
+                $validated['remarks'] ?? null
+            );
+            AuditLogger::record($request, 'Payroll', 'Settled staff loan early', $settled->id, $settled->loan_reference, 'active', 'closed');
+            RealtimeEventService::publish('employee_loans', 'UPDATE', $settled->id, [
+                'status' => $settled->status,
+                'employeeId' => $settled->employee_id,
+            ], (int) $request->user()->id);
+
+            return response()->json(['data' => $settled, 'message' => 'Staff loan marked as settled and closed.']);
+        } catch (RuntimeException|InvalidArgumentException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+                'error' => 'Validation Error',
+                'errors' => ['payroll' => [$e->getMessage()]],
+            ], 422);
+        }
+    }
+
+    /**
      * List employee recurring and one-time deductions.
      *
      * GET /api/v1/payroll/deductions

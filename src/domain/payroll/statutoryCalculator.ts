@@ -228,8 +228,10 @@ export function calculateNigerianStatutoryDeductions(
 
   const annualGross = roundNaira(estimatedGross * 12);
   const annualTaxExempt = roundNaira((pensionEmployee + nhfDeduction) * 12);
-  const craFixed = Math.max(200_000, annualGross * 0.01);
-  const consolidatedReliefAllowance = roundNaira(craFixed + annualGross * 0.2);
+  // Finance Act 2020 (PITA amendment): CRA applies to gross income AFTER deducting tax-exempt items (Pension & NHF)
+  const grossAfterExempt = Math.max(0, roundNaira(annualGross - annualTaxExempt));
+  const craFixed = Math.max(200_000, grossAfterExempt * 0.01);
+  const consolidatedReliefAllowance = roundNaira(craFixed + grossAfterExempt * 0.2);
   const annualTaxableIncome = Math.max(
     0,
     roundNaira(annualGross - annualTaxExempt - consolidatedReliefAllowance)

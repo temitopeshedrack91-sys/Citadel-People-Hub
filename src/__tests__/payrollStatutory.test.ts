@@ -82,20 +82,20 @@ describe('Nigerian Statutory Payroll Calculator', () => {
     expect(breakdown.pensionEmployer).toBe(80_000); // 10%
     expect(breakdown.nhfDeduction).toBe(10_000); // 2.5% of 400k basic
 
-    // Annual Gross = 12,000,000
-    // CRA = max(200,000, 1% of 12M = 120,000) + 20% of 12M (2,400,000) = 2,600,000
+    // Annual Gross = 12,000,000; Tax-exempt = (64,000 + 10,000) * 12 = 888,000
+    // Gross after tax-exempt (Finance Act 2020) = 11,112,000
+    // CRA = max(200,000, 1% of 11.112M = 111,120) + 20% of 11.112M (2,222,400) = 2,422,400
     expect(breakdown.annualGross).toBe(12_000_000);
-    expect(breakdown.consolidatedReliefAllowance).toBe(2_600_000);
+    expect(breakdown.consolidatedReliefAllowance).toBe(2_422_400);
 
-    // Tax-exempt = (64,000 + 10,000) * 12 = 888,000
-    // Annual Taxable Income = 12,000,000 - 888,000 - 2,600,000 = 8,512,000
-    expect(breakdown.annualTaxableIncome).toBe(8_512_000);
+    // Annual Taxable Income = 12,000,000 - 888,000 - 2,422,400 = 8,689,600
+    expect(breakdown.annualTaxableIncome).toBe(8_689_600);
 
-    // Progressive PAYE on 8,512,000:
+    // Progressive PAYE on 8,689,600:
     // 300k*7% (21,000) + 300k*11% (33,000) + 500k*15% (75,000) + 500k*19% (95,000)
-    // + 1,600k*21% (336,000) + 5,312k*24% (1,274,880) = 1,834,880 / 12 = 152,906.67
-    expect(breakdown.payeTax).toBe(152_906.67);
-    expect(breakdown.totalStatutoryDeductions).toBe(roundNaira(152_906.67 + 64_000 + 10_000));
+    // + 1,600k*21% (336,000) + 5,489.6k*24% (1,317,504) = 1,877,504 / 12 = 156,458.67
+    expect(breakdown.payeTax).toBe(156_458.67);
+    expect(breakdown.totalStatutoryDeductions).toBe(roundNaira(156_458.67 + 64_000 + 10_000));
   });
 
   it('enforces PITA 1% minimum annual tax floor for low earners and respects custom rate toggles', () => {
