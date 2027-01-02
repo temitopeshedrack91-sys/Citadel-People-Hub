@@ -423,6 +423,40 @@ class PayrollService
      *
      * @throws InvalidArgumentException If one or more installments are already marked paid.
      */
+    public function settleLoan(EmployeeLoan $loan, int $settledBy, ?string $reference = null, ?string $remarks = null): EmployeeLoan
+    {
+        return DB::transaction(function () use ($loan, $settledBy, $reference, $remarks): EmployeeLoan {
+            $locked = EmployeeLoan::query()->lockForUpdate()->findOrFail($loan->id);
+            if ($locked->status === 'closed') {
+                return $locked->load('installments');
+            }
+            if ($locked->status === 'rejected') {
+                throw new InvalidArgumentException('Rejected loans cannot be settled.');
+            }
+
+            $pendingInstallments = $locked->installments()->where('status', '!=', 'paid')->lockForUpdate()->get();
+            foreach ($pendingInstallments as $inst) {
+                $inst->update([
+                    'paid_amount' => $inst->amount,
+                    'paid_date' => now()->toDateString(),
+                    'status' => 'paid',
+                ]);
+            }
+
+            $noteParts = array_filter([
+                $locked->remarks,
+                trim('Settled early by user #'.$settledBy.($reference ? " (Ref: {$reference})" : '').($remarks ? ": {$remarks}" : '')),
+            ]);
+
+            $locked->update([
+                'status' => 'closed',
+                'remarks' => implode(' | ', $noteParts),
+            ]);
+
+            return $locked->fresh()->load('installments');
+        });
+    }
+
     public function rescheduleLoan(EmployeeLoan $loan, array $payload): EmployeeLoan
     {
         return DB::transaction(function () use ($loan, $payload) {
@@ -559,22 +593,65 @@ class PayrollService
             $runCurrency = strtoupper((string) ($payload['currency'] ?? $runEntity?->currency ?? PayrollTaxRuleService::resolveEmployeeCurrency($employees->first())));
             $resolvedRunRuleModel = $this->taxRuleService->findByCodeOrKey($explicitTaxRuleCode ?: $runEntity?->tax_rule_set_code);
 
-            $existingQuery = PayrollRun::query()
+            $isSingleTarget = (! empty($payload['employee_id']))
+                || (! empty($payload['employee_ids']) && is_array($payload['employee_ids']) && count($payload['employee_ids']) === 1);
+            $requestedRunType = ($payload['run_type'] ?? null) === 'off_cycle'
+                ? 'off_cycle'
+                : 'regular';
+
+            $existingRegularQuery = PayrollRun::query()
                 ->where('pay_frequency', $payFrequency)
                 ->where('period_start', $periodStart->toDateString())
                 ->where('period_end', $periodEnd->toDateString())
                 ->where('run_type', 'regular');
 
             if ($resolvedEntityId !== null) {
-                $existingQuery->whereIn('entity_id', Entity::matchingEntityIds($resolvedEntityId));
+                $existingRegularQuery->whereIn('entity_id', Entity::matchingEntityIds($resolvedEntityId));
             } else {
-                $existingQuery->whereNull('entity_id');
+                $existingRegularQuery->whereNull('entity_id');
             }
 
-            $run = $existingQuery->lockForUpdate()->first();
+            $existingRegular = $existingRegularQuery->lockForUpdate()->first();
+            $useOffCycleType = $requestedRunType === 'off_cycle' || ($isSingleTarget && $existingRegular !== null);
 
-            if ($run && $run->status !== 'draft') {
-                throw new RuntimeException('This payroll period has already been submitted or finalized. Create an adjustment run or a new period.');
+            if ($useOffCycleType) {
+                $targetRunType = $isSingleTarget
+                    ? substr('off_cycle_'.$employeeIds[0], 0, 32)
+                    : 'off_cycle';
+                $existingOffCycle = PayrollRun::query()
+                    ->where('pay_frequency', $payFrequency)
+                    ->where('period_start', $periodStart->toDateString())
+                    ->where('period_end', $periodEnd->toDateString())
+                    ->where('run_type', $targetRunType)
+                    ->when(
+                        $resolvedEntityId !== null,
+                        fn ($q) => $q->whereIn('entity_id', Entity::matchingEntityIds($resolvedEntityId)),
+                        fn ($q) => $q->whereNull('entity_id')
+                    )
+                    ->lockForUpdate()
+                    ->first();
+                if ($existingOffCycle && $existingOffCycle->status !== 'draft') {
+                    // Allocate a unique sequenced off_cycle run_type so multiple mid-month runs never overwrite or collide
+                    $suffix = 2;
+                    while (PayrollRun::query()
+                        ->where('pay_frequency', $payFrequency)
+                        ->where('period_start', $periodStart->toDateString())
+                        ->where('period_end', $periodEnd->toDateString())
+                        ->where('run_type', substr("{$targetRunType}_{$suffix}", 0, 32))
+                        ->exists()) {
+                        $suffix++;
+                    }
+                    $targetRunType = substr("{$targetRunType}_{$suffix}", 0, 32);
+                    $run = null;
+                } else {
+                    $run = $existingOffCycle;
+                }
+            } else {
+                $targetRunType = 'regular';
+                $run = $existingRegular;
+                if ($run && $run->status !== 'draft') {
+                    throw new RuntimeException('This payroll period has already been submitted or finalized. Create an adjustment run or a new period.');
+                }
             }
 
             if (! $run) {
@@ -584,7 +661,7 @@ class PayrollService
                     'currency' => $runCurrency,
                     'tax_rule_code' => $calculationMode === 'citadel_template' ? "CITADEL-TEMPLATE-ETR-{$runCurrency}" : $resolvedRunRuleModel?->code,
                     'tax_rule_hash' => $calculationMode === 'citadel_template' ? null : $resolvedRunRuleModel?->rule_hash,
-                    'run_type' => 'regular',
+                    'run_type' => $targetRunType,
                     'calculation_mode' => $calculationMode,
                     'days_in_month' => $effectiveDaysInMonth,
                     'period_start' => $periodStart->toDateString(),
@@ -1684,15 +1761,13 @@ class PayrollService
     private function eligibleEmployeesQuery(CarbonImmutable $periodStart, CarbonImmutable $periodEnd): Builder
     {
         $startStr = $periodStart->toDateString();
-        $endStr = $periodEnd->toDateString();
 
-        return Employee::query()->where(function (Builder $q) use ($startStr, $endStr): void {
+        return Employee::query()->where(function (Builder $q) use ($startStr): void {
             $q->whereIn('status', ['Active', 'Confirmed', 'Probation', 'On Leave'])
-                ->orWhere(function (Builder $exiting) use ($startStr, $endStr): void {
+                ->orWhere(function (Builder $exiting) use ($startStr): void {
                     $exiting->whereIn('status', ['Resigned', 'Terminated', 'Offboarded', 'Retired'])
                         ->whereNotNull('termination_date')
-                        ->whereDate('termination_date', '>=', $startStr)
-                        ->whereDate('termination_date', '<=', $endStr);
+                        ->whereDate('termination_date', '>=', $startStr);
                 });
         });
     }
@@ -2016,12 +2091,33 @@ class PayrollService
             : null;
 
         if ($citadelTemplateMode && $dbRuleModel === null) {
+            // Hydrate configurable statutory pension/NSITF defaults from DB tax rule set when present
+            $configuredRule = $this->taxRuleService->resolveForEmployee($employee, null);
+            $configuredStatRules = is_array($configuredRule?->rules_payload['statutory_rules'] ?? null)
+                ? $configuredRule->rules_payload['statutory_rules']
+                : [];
+            $dbEmpPenPct = null;
+            $dbErPenPct = null;
+            $dbNsitfRate = '0.01';
+            foreach ($configuredStatRules as $sr) {
+                $srCode = strtoupper((string) ($sr['code'] ?? ''));
+                if ($srCode === 'PENSION_EMP' && isset($sr['rate'])) {
+                    $dbEmpPenPct = round(((float) $sr['rate']) * 100, 4);
+                } elseif ($srCode === 'PENSION_ER' && isset($sr['rate'])) {
+                    $dbErPenPct = round(((float) $sr['rate']) * 100, 4);
+                } elseif ($srCode === 'NSITF' && isset($sr['rate'])) {
+                    $dbNsitfRate = number_format((float) $sr['rate'], 6, '.', '');
+                }
+            }
+
             $empPfPct = $fund?->employee_contribution_percent !== null
                 ? (float) $fund->employee_contribution_percent
-                : (((float) ($assignment->provident_fund_percent ?? 0)) > 0 ? (float) $assignment->provident_fund_percent : 8.0);
+                : ($dbEmpPenPct !== null
+                    ? $dbEmpPenPct
+                    : (((float) ($assignment->provident_fund_percent ?? 0)) > 0 ? (float) $assignment->provident_fund_percent : 8.0));
             $erPfPct = $fund?->employer_contribution_percent !== null
                 ? (float) $fund->employer_contribution_percent
-                : 10.0;
+                : ($dbErPenPct !== null ? $dbErPenPct : 10.0);
 
             if ($effectiveEtrOverrideString === null) {
                 $defaultEtr = max(0.0, min(100.0, (float) ($assignment->tax_percent ?? 0)));
@@ -2044,7 +2140,7 @@ class PayrollService
                 'statutory_rules' => [
                     [
                         'code' => 'PENSION_EMP',
-                        'name' => 'Employee Pension Contribution (8% BHT)',
+                        'name' => "Employee Pension Contribution ({$empPfPct}% BHT)",
                         'rate' => number_format($empPfPct / 100, 6, '.', ''),
                         'base' => StatutoryContributionRule::BASE_BHT,
                         'side' => StatutoryContributionRule::SIDE_EMPLOYEE,
@@ -2053,7 +2149,7 @@ class PayrollService
                     ],
                     [
                         'code' => 'PENSION_ER',
-                        'name' => 'Employer Pension Contribution (10% BHT)',
+                        'name' => "Employer Pension Contribution ({$erPfPct}% BHT)",
                         'rate' => number_format($erPfPct / 100, 6, '.', ''),
                         'base' => StatutoryContributionRule::BASE_BHT,
                         'side' => StatutoryContributionRule::SIDE_EMPLOYER,
@@ -2063,7 +2159,7 @@ class PayrollService
                     [
                         'code' => 'NSITF',
                         'name' => 'NSITF Employer Contribution (1% Month Gross)',
-                        'rate' => '0.01',
+                        'rate' => $dbNsitfRate,
                         'base' => StatutoryContributionRule::BASE_PERIOD_GROSS,
                         'side' => StatutoryContributionRule::SIDE_EMPLOYER,
                         'tax_deductible' => false,
@@ -2252,14 +2348,21 @@ class PayrollService
     private function createLoanInstallments(EmployeeLoan $loan, array $payload): void
     {
         $firstDueDate = CarbonImmutable::parse($payload['first_installment_date'] ?: $payload['issued_date']);
+        $count = max(1, (int) $payload['installment_count']);
+        $principal = (float) ($payload['principal_amount'] ?? $loan->principal_amount ?? 0);
+        $interestPercent = (float) ($payload['interest_rate_percent'] ?? $loan->interest_rate_percent ?? 0);
+        $totalPayable = round($principal + (($principal * $interestPercent) / 100), 2);
         $installmentAmount = $this->calculateInstallmentAmount($payload);
 
-        for ($i = 1; $i <= (int) $payload['installment_count']; $i++) {
+        for ($i = 1; $i <= $count; $i++) {
+            $amountForInstallment = $i === $count
+                ? max(0, round($totalPayable - ($installmentAmount * ($count - 1)), 2))
+                : $installmentAmount;
             LoanInstallment::query()->create([
                 'employee_loan_id' => $loan->id,
                 'installment_no' => $i,
                 'due_date' => $firstDueDate->addMonthsNoOverflow($i - 1)->toDateString(),
-                'amount' => $installmentAmount,
+                'amount' => $amountForInstallment,
                 'paid_amount' => 0,
                 'status' => 'pending',
             ]);
@@ -2271,6 +2374,10 @@ class PayrollService
      */
     private function settleLoanInstallments(PayrollRun $run, PayrollItem $item): void
     {
+        if ($run->run_type === 'adjustment' || (float) ($item->loan_deduction ?? 0) <= 0) {
+            return;
+        }
+
         $installments = LoanInstallment::query()
             ->with('loan')
             ->whereHas('loan', fn ($q) => $q->where('employee_id', $item->employee_id)->where('status', 'active'))

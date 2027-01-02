@@ -295,10 +295,12 @@ export const requestLaravel = async <T>(
     headers.set('Content-Type', 'application/json');
   }
 
+  const method = (options.method || 'GET').toUpperCase();
+  const effectiveMaxRetries = method === 'GET' || method === 'HEAD' ? maxRetries : 0;
   let attempt = 0;
   let lastError: Error | null = null;
 
-  while (attempt <= maxRetries) {
+  while (attempt <= effectiveMaxRetries) {
     try {
       const response = await fetch(`${baseUrl}/api/v1${path}`, {
         ...options,
@@ -340,13 +342,13 @@ export const requestLaravel = async <T>(
       }
 
       attempt++;
-      if (attempt <= maxRetries) {
+      if (attempt <= effectiveMaxRetries) {
         await new Promise((resolve) => setTimeout(resolve, attempt * 300));
       }
     }
   }
 
-  throw lastError || new Error(`Request to ${path} failed after ${maxRetries} retries.`);
+  throw lastError || new Error(`Request to ${path} failed after ${effectiveMaxRetries} retries.`);
 };
 
 /**
@@ -377,11 +379,12 @@ export const requestLaravelBlob = async (path: string): Promise<Blob> => {
     throw new Error('VITE_API_BASE_URL is not configured.');
   }
 
+  const activeToken = getLaravelAccessToken();
   const response = await fetch(`${baseUrl}/api/v1${path}`, {
-    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
   });
 
-  if (response.status === 401 && accessToken) {
+  if (response.status === 401 && activeToken) {
     setLaravelAccessToken(null);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('citadel:unauthorized'));

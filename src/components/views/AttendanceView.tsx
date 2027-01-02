@@ -360,8 +360,9 @@ export const AttendanceView: React.FC = () => {
           const additions = combinedPage.filter((item) => !existingIds.has(String(item.id)));
           return [...prev, ...additions];
         });
-        if (!append) {
-          const todayStr = new Date().toISOString().split('T')[0];
+        if (!append && dateFilter === 'all' && !debouncedSearch) {
+          const now = new Date();
+          const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
           const openSelf = combinedPage.find(
             (row) =>
               row.date === todayStr &&
@@ -370,7 +371,29 @@ export const AttendanceView: React.FC = () => {
               row.clockInTime !== '—' &&
               row.clockOutTime === '—'
           );
-          setActiveSelfSessionId(openSelf ? openSelf.id : null);
+          if (openSelf) {
+            setActiveSelfSessionId(openSelf.id);
+          } else if (useLaravelApi && attendanceRepository.getRecentLogsPage && page.hasMore) {
+            const selfProbe = await attendanceRepository.getRecentLogsPage({
+              limit: 10,
+              date: todayStr,
+              search: currentUser.staffId || currentUser.name,
+            });
+            const probeMapped = selfProbe.data.map((log) =>
+              attendanceRecordToSummary(log, scopedStaffRef.current)
+            );
+            const foundOpen = probeMapped.find(
+              (row) =>
+                row.date === todayStr &&
+                (String(row.employeeId) === String(currentUser.employeeId || currentUser.id) ||
+                  (currentUser.staffId && row.employeeStaffId === currentUser.staffId)) &&
+                row.clockInTime !== '—' &&
+                row.clockOutTime === '—'
+            );
+            setActiveSelfSessionId(foundOpen ? foundOpen.id : null);
+          } else {
+            setActiveSelfSessionId(null);
+          }
         }
         setAttHasMore(Boolean(page.hasMore));
         setAttNextCursor(page.nextCursor ?? null);
@@ -564,25 +587,51 @@ export const AttendanceView: React.FC = () => {
         }
         const parsed = parseBiometricExport(await file.text());
         if (parsed.punches.length === 0) throw new Error('No valid biometric punch rows were found in this file.');
-        const batch = await attendanceRepository.importBiometricPunches(file.name, parsed.punches);
+        const CHUNK_SIZE = 1500;
+        let totalRecords = 0;
+        let matchedRecords = 0;
+        let unmatchedRecords = 0;
+        let duplicateRecords = 0;
+        let storedCount = storedPunchCount;
+        let importedAt = new Date().toISOString();
+        const unmatchedById = new Map<string, UnmatchedDeviceRecord>();
+        for (let offset = 0; offset < parsed.punches.length; offset += CHUNK_SIZE) {
+          const chunk = parsed.punches.slice(offset, offset + CHUNK_SIZE);
+          const batch = await attendanceRepository.importBiometricPunches(file.name, chunk);
+          totalRecords += batch.totalRecords;
+          matchedRecords += batch.matchedRecords;
+          unmatchedRecords += batch.unmatchedRecords;
+          duplicateRecords += batch.duplicateRecords;
+          storedCount = batch.storedPunchCount;
+          importedAt = batch.importedAt;
+          for (const item of batch.unmatchedDeviceIds) {
+            const existing = unmatchedById.get(item.deviceId);
+            if (existing) {
+              existing.punchCount += item.punchCount;
+            } else {
+              unmatchedById.set(item.deviceId, { ...item });
+            }
+          }
+        }
+        const mergedUnmatched = Array.from(unmatchedById.values());
         setImportResult({
-          totalRecords: batch.totalRecords,
-          matchedRecords: batch.matchedRecords,
-          unmatchedRecords: batch.unmatchedRecords,
-          duplicateRecords: batch.duplicateRecords,
-          unmatchedDeviceIds: batch.unmatchedDeviceIds,
+          totalRecords,
+          matchedRecords,
+          unmatchedRecords,
+          duplicateRecords,
+          unmatchedDeviceIds: mergedUnmatched,
           skippedRows: parsed.skippedRows,
         });
-        setUnmatched(batch.unmatchedDeviceIds);
-        setStoredPunchCount(batch.storedPunchCount);
-        setLastImportedAt(batch.importedAt);
-        setLastFileName(batch.fileName);
+        setUnmatched(mergedUnmatched);
+        setStoredPunchCount(storedCount);
+        setLastImportedAt(importedAt);
+        setLastFileName(file.name);
         if (dateFilter !== 'all') {
           setDateFilter('all');
         } else {
           await loadAttendancePage(null, false);
         }
-        showToast(`Processed "${file.name}": ${batch.matchedRecords} punches matched (${batch.duplicateRecords} duplicates skipped).`);
+        showToast(`Processed "${file.name}": ${matchedRecords} punches matched (${duplicateRecords} duplicates skipped).`);
         return;
       }
 
@@ -605,12 +654,20 @@ export const AttendanceView: React.FC = () => {
     }
   };
 
-  const handleLoadSampleData = () => {
+  const handleLoadSampleData = async () => {
     if (!import.meta.env.DEV) return;
     setIsImporting(true);
     setImportError(null);
     try {
       if (employees.length === 0) throw new Error('Employee records must load before sample punches can be reconciled.');
+      if (useLaravelApi) {
+        const sampleFile = new File([SAMPLE_BIOMETRIC_EXPORT_CSV], 'citadel_zkteco_october_export.csv', {
+          type: 'text/csv',
+        });
+        setIsImporting(false);
+        await handleImportFile(sampleFile);
+        return;
+      }
       const result = attendanceImportService.importContent(
         SAMPLE_BIOMETRIC_EXPORT_CSV,
         'citadel_zkteco_october_export.csv',
@@ -632,6 +689,10 @@ export const AttendanceView: React.FC = () => {
   };
 
   const handleClearData = () => {
+    if (useLaravelApi) {
+      showToast('Server-persisted biometric logs are immutable from the browser.');
+      return;
+    }
     attendanceImportService.clear();
     setUnmatched([]);
     setStoredPunchCount(0);
@@ -889,7 +950,7 @@ export const AttendanceView: React.FC = () => {
                       <span>Download Sample CSV</span>
                     </button>}
 
-                    {storedPunchCount > 0 && (
+                    {!useLaravelApi && storedPunchCount > 0 && (
                       <button
                         type="button"
                         onClick={handleClearData}
@@ -1460,13 +1521,23 @@ export const AttendanceView: React.FC = () => {
                     overtimes.map((ot) => {
                       const isSelf = String(ot.employeeId) === String(currentUser.employeeId || currentUser.id);
                       const canReview = ot.status === 'pending' && canApproveTimesheets && !isSelf;
+                      const currencySym =
+                        ot.currency === 'USD'
+                          ? '$'
+                          : ot.currency === 'GBP'
+                          ? '£'
+                          : ot.currency === 'EUR'
+                          ? '€'
+                          : ot.currency && ot.currency !== 'NGN'
+                          ? `${ot.currency} `
+                          : '₦';
                       return (
                         <tr key={ot.id} className="hover:bg-slate-50">
                           <td className="py-2.5 px-3 font-semibold text-slate-900">{ot.employeeName || ot.employeeStaffId}</td>
                           <td className="py-2.5 px-3 font-mono">{ot.date}</td>
                           <td className="py-2.5 px-3 font-mono">{ot.hours}h</td>
-                          <td className="py-2.5 px-3 font-mono">₦{Number(ot.rate).toLocaleString()}</td>
-                          <td className="py-2.5 px-3 font-bold text-slate-900">₦{Number(ot.amount).toLocaleString()}</td>
+                          <td className="py-2.5 px-3 font-mono">{currencySym}{Number(ot.rate).toLocaleString()}</td>
+                          <td className="py-2.5 px-3 font-bold text-slate-900">{currencySym}{Number(ot.amount).toLocaleString()}</td>
                           <td className="py-2.5 px-3">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${

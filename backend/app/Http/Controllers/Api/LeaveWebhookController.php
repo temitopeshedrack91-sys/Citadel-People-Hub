@@ -9,7 +9,7 @@ use App\Services\LeaveWebhookDispatcher;
 use App\Support\RoleAuthorization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Rule;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class LeaveWebhookController extends Controller

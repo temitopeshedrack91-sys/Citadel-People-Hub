@@ -33,7 +33,7 @@ class ReportController extends Controller
         $user = $this->authorizeReportsAccess($request);
         $empQuery = $this->scopedEmployeesQuery($user);
 
-        $totalActive = (clone $empQuery)->where('status', 'Active')->count();
+        $totalActive = (clone $empQuery)->whereIn('status', ['Active', 'Confirmed', 'Probation', 'On Leave'])->count();
         $totalEmployees = (clone $empQuery)->count();
 
         // Entity breakdown

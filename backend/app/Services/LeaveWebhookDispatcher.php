@@ -46,21 +46,23 @@ class LeaveWebhookDispatcher
             'X-Leave-Request-Id' => $leaveRequestId,
         ];
 
+        $body = array_merge($payload, [
+            'event' => $event,
+            'leave_request_id' => $leaveRequestId,
+            'idempotency_key' => $idempotencyKey,
+            'timestamp' => now()->toISOString(),
+        ]);
+
         if ($endpoint->secret !== null && $endpoint->secret !== '') {
             $headers['X-Webhook-Secret'] = $endpoint->secret;
-            $headers['X-Hub-Signature-256'] = 'sha256=' . hash_hmac('sha256', json_encode($payload), $endpoint->secret);
+            $headers['X-Hub-Signature-256'] = 'sha256=' . hash_hmac('sha256', (string) json_encode($body), $endpoint->secret);
         }
 
         $response = null;
         $errorMessage = null;
 
         try {
-            $response = Http::timeout(10)->post($endpoint->url, array_merge($payload, [
-                'event' => $event,
-                'leave_request_id' => $leaveRequestId,
-                'idempotency_key' => $idempotencyKey,
-                'timestamp' => now()->toISOString(),
-            ]), $headers);
+            $response = Http::timeout(10)->withHeaders($headers)->post($endpoint->url, $body);
         } catch (\Throwable $e) {
             $errorMessage = $e->getMessage();
         }

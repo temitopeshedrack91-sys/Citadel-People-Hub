@@ -176,15 +176,17 @@ export class LaravelEmployeeRepository implements IEmployeeRepository {
     }
   }
 
-  create(employee: Omit<Employee, 'id'>): Promise<Employee> {
-    return requestLaravelData('/employees', { method: 'POST', body: JSON.stringify(employee) });
+  async create(employee: Omit<Employee, 'id'>): Promise<Employee> {
+    const created = await requestLaravelData<Employee>('/employees', { method: 'POST', body: JSON.stringify(employee) });
+    return { ...created, id: String(created.id) };
   }
 
-  update(id: string, updates: Partial<Employee>): Promise<Employee> {
-    return requestLaravelData(`/employees/${encodeURIComponent(id)}`, {
+  async update(id: string, updates: Partial<Employee>): Promise<Employee> {
+    const updated = await requestLaravelData<Employee>(`/employees/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(updates),
     });
+    return { ...updated, id: String(updated.id) };
   }
 
   async delete(id: string): Promise<boolean> {
@@ -380,9 +382,15 @@ export class LaravelLeaveRepository implements ILeaveRepository {
       handoverColleague?: string | null;
     }
   ): Promise<LeaveRequest> {
-    return requestLaravelData(`/leave-requests/${encodeURIComponent(requestId)}/resubmit`, {
+    return requestLaravelData(`/leave-requests/${encodeURIComponent(requestId)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    });
+  }
+
+  downloadAttachment(requestId: string): Promise<Blob> {
+    return requestLaravelBlob(`/leave-requests/${encodeURIComponent(requestId)}/attachment`, {
+      method: 'GET',
     });
   }
 

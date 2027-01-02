@@ -485,7 +485,18 @@ class UserAccessController extends Controller
             if ($employee !== null) {
                 $empUpdates = [];
                 if (isset($data['name']) && $employee->full_name !== trim($data['name'])) {
-                    $empUpdates['full_name'] = trim($data['name']);
+                    $cleanName = trim($data['name']);
+                    $empUpdates['full_name'] = $cleanName;
+                    $parts = preg_split('/\s+/', $cleanName, 2);
+                    if (is_array($parts) && count($parts) >= 1) {
+                        $empUpdates['first_name'] = $parts[0];
+                        if (isset($parts[1]) && trim($parts[1]) !== '') {
+                            $empUpdates['last_name'] = trim($parts[1]);
+                        }
+                    }
+                }
+                if (isset($data['email']) && strtolower((string) $employee->email) !== strtolower(trim((string) $data['email']))) {
+                    $empUpdates['email'] = strtolower(trim((string) $data['email']));
                 }
                 if (array_key_exists('jobTitle', $data) && ! empty($data['jobTitle'])) {
                     $empUpdates['job_title'] = trim((string) $data['jobTitle']);
@@ -499,6 +510,7 @@ class UserAccessController extends Controller
                 if ($empUpdates !== []) {
                     $employee->update($empUpdates);
                     $employee->refresh();
+                    RealtimeEventService::publish('employees', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $request->user()->id);
                 }
             }
 

@@ -108,8 +108,8 @@ class Holiday extends Model
                     continue;
                 }
             }
-            // Region filter: null/empty/'all' applies nationally; otherwise must match caller's region
-            if (! empty($holiday->region) && strtolower(trim((string) $holiday->region)) !== 'all') {
+            // Region filter: null/empty/'all'/'all entities' applies nationally; otherwise must match caller's region
+            if (! empty($holiday->region) && ! in_array(strtolower(trim((string) $holiday->region)), ['all', 'all entities'], true)) {
                 if ($regionLower !== null && strtolower(trim((string) $holiday->region)) !== $regionLower) {
                     continue;
                 }

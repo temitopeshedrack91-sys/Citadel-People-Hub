@@ -488,6 +488,9 @@ class AuthController extends Controller
      */
     public function updateProfile(Request $request): JsonResponse
     {
+        $user = $request->user();
+        abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Read-only accounts cannot modify profile details.');
+
         $data = $request->validate([
             'phone' => ['sometimes', 'nullable', 'string', 'max:40'],
             'location' => ['sometimes', 'nullable', 'string', 'max:2000'],
@@ -495,7 +498,15 @@ class AuthController extends Controller
         ]);
         abort_if($data === [], 422, 'Provide a phone number, location, or profile photo to update.');
 
-        $user = $request->user();
+        if (array_key_exists('avatarUrl', $data) && is_string($data['avatarUrl']) && trim($data['avatarUrl']) !== '') {
+            $trimmedAvatar = trim($data['avatarUrl']);
+            $isSafeUrl = preg_match('/^https?:\/\//i', $trimmedAvatar) === 1
+                || preg_match('/^\/storage\/[^\s"\'<>]+$/i', $trimmedAvatar) === 1
+                || preg_match('/^data:image\/(png|jpe?g|webp);base64,[a-z0-9+\/=\s]+$/i', $trimmedAvatar) === 1;
+            abort_unless($isSafeUrl, 422, 'Profile photo must be an https://, http://, /storage/, or PNG/JPEG/WebP image URL.');
+            $data['avatarUrl'] = $trimmedAvatar;
+        }
+
         $resolvedEmployee = RoleAuthorization::resolveEmployee($user)
             ?? EmployeeProvisioningService::ensureForEmployeeUserIfMissing($user);
         abort_unless($resolvedEmployee !== null, 404, 'No employee record is linked to this account.');
@@ -513,6 +524,7 @@ class AuthController extends Controller
             }
             $employee->update($updates);
             AuditLogger::record($request, 'Employee Self-Service', 'Updated own contact profile', $employee->id, $employee->full_name, null, 'Updated');
+            RealtimeEventService::publish('employees', 'UPDATE', $employee->id, ['employeeId' => $employee->id], (int) $request->user()->id);
 
             return $employee->refresh();
         });

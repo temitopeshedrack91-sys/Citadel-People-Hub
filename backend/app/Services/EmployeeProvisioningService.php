@@ -88,7 +88,10 @@ class EmployeeProvisioningService
                     ]);
                 }
 
-                $staffId = self::generateUniqueStaffId((string) ($entity->short_code ?: 'CGCC'), (int) $user->id);
+                $requestedStaffId = trim((string) ($user->staff_id ?? ''));
+                $staffId = ($requestedStaffId !== '' && ! Employee::query()->where('staff_id', $requestedStaffId)->exists())
+                    ? $requestedStaffId
+                    : self::generateUniqueStaffId((string) ($entity->short_code ?: 'CGCC'), (int) $user->id);
                 [$firstName, $lastName] = self::splitFullName((string) $user->name);
 
                 $employee = Employee::create([
@@ -248,7 +251,7 @@ class EmployeeProvisioningService
                     'work_country' => $entity?->country_code ?: 'NG',
                     'payroll_currency' => $entity?->currency ?: 'NGN',
                     'job_title' => $candidate->vacancy?->title ?? 'New Hire',
-                    'employment_type' => 'Full-time',
+                    'employment_type' => 'Full-Time',
                     'employment_date' => now()->toDateString(),
                     'manager_id' => $manager?->id ? (string) $manager->id : null,
                     'manager_name' => $manager?->full_name,

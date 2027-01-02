@@ -44,6 +44,7 @@ class EmployeeLoan extends Model
 
     protected $appends = [
         'loan_number',
+        'loan_type',
         'total_installments',
         'monthly_installment',
         'paid_installments',
@@ -53,6 +54,16 @@ class EmployeeLoan extends Model
     public function getLoanNumberAttribute(): string
     {
         return $this->loan_reference ?: "LN-{$this->id}";
+    }
+
+    public function getLoanTypeAttribute(): string
+    {
+        $remarks = trim((string) ($this->remarks ?? ''));
+        if ($remarks !== '' && preg_match('/^\[([^\]]+)\]/', $remarks, $m)) {
+            return trim($m[1]);
+        }
+
+        return $remarks !== '' ? mb_substr($remarks, 0, 60) : 'Staff Loan';
     }
 
     public function getTotalInstallmentsAttribute(): int
@@ -74,10 +85,14 @@ class EmployeeLoan extends Model
 
     public function getRemainingBalanceAttribute(): float
     {
+        $principal = (float) ($this->principal_amount ?? 0);
+        $interestRate = (float) ($this->interest_rate_percent ?? 0);
+        $totalPayable = round($principal + (($principal * $interestRate) / 100), 2);
         $paid = $this->relationLoaded('installments')
-            ? $this->installments->where('status', 'paid')->sum('amount')
-            : $this->installments()->where('status', 'paid')->sum('amount');
-        return max(0, (float) ($this->principal_amount ?? 0) - (float) $paid);
+            ? (float) $this->installments->where('status', 'paid')->sum('amount')
+            : (float) $this->installments()->where('status', 'paid')->sum('amount');
+
+        return round(max(0, $totalPayable - $paid), 2);
     }
 
     public function employee(): BelongsTo

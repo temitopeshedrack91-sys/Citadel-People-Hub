@@ -85,45 +85,114 @@ export const CalendarView: React.FC = () => {
     }
   }, [currentMonthDate, filterByMonth]);
 
+  const expandLeaveAcrossMonths = useCallback(
+    (entry: {
+      id: string | number;
+      employeeName: string;
+      leaveType: string;
+      status: string;
+      startDate: string;
+      endDate: string;
+      totalDays: number;
+      entity: string;
+      description: string;
+    }): CalendarEventItem[] => {
+      const startParts = (entry.startDate || '').split('-').map(Number);
+      const endParts = (entry.endDate || entry.startDate || '').split('-').map(Number);
+      if (startParts.length !== 3 || startParts.some(Number.isNaN)) {
+        return [
+          {
+            id: `leave-${entry.id}`,
+            date: formatDisplayDate(entry.startDate),
+            monthKey: (entry.startDate || '').slice(0, 7),
+            time: `${entry.totalDays} day${entry.totalDays === 1 ? '' : 's'}`,
+            title: `${entry.employeeName} — ${entry.leaveType} (${entry.status})`,
+            category: 'Leave',
+            entity: entry.entity,
+            description: entry.description,
+          },
+        ];
+      }
+      const startUtc = new Date(Date.UTC(startParts[0], startParts[1] - 1, startParts[2]));
+      const endUtc =
+        endParts.length === 3 && !endParts.some(Number.isNaN)
+          ? new Date(Date.UTC(endParts[0], endParts[1] - 1, endParts[2]))
+          : startUtc;
+      const items: CalendarEventItem[] = [];
+      const seenMonths = new Set<string>();
+      const cursor = new Date(startUtc.getTime());
+      let safety = 0;
+      while (cursor.getTime() <= endUtc.getTime() && safety < 370) {
+        safety++;
+        const mk = `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, '0')}`;
+        if (!seenMonths.has(mk)) {
+          seenMonths.add(mk);
+          const dayIso = cursor.toISOString().slice(0, 10);
+          items.push({
+            id: seenMonths.size === 1 ? `leave-${entry.id}` : `leave-${entry.id}-${mk}`,
+            date: formatDisplayDate(dayIso),
+            monthKey: mk,
+            time: `${entry.totalDays} day${entry.totalDays === 1 ? '' : 's'}`,
+            title: `${entry.employeeName} — ${entry.leaveType} (${entry.status})`,
+            category: 'Leave',
+            entity: entry.entity,
+            description: entry.description,
+          });
+        }
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      }
+      return items;
+    },
+    []
+  );
+
   const loadCalendarLeaves = useCallback(async () => {
+    if (isViewer) {
+      setLiveLeaveEvents([]);
+      return;
+    }
     try {
       if (isTeamOrHr) {
         const events = await leaveRepository.getTeamCalendar();
         setLiveLeaveEvents(
-          events.map((ev) => ({
-            id: `leave-${ev.id}`,
-            date: formatDisplayDate(ev.startDate),
-            monthKey: (ev.startDate || '').slice(0, 7),
-            time: `${ev.totalDays} day${ev.totalDays === 1 ? '' : 's'}`,
-            title: `${ev.employeeName} — ${ev.leaveType} (${ev.status})`,
-            category: 'Leave',
-            entity: ev.entityName || ev.departmentName || 'Team',
-            description: `${ev.startDate} to ${ev.endDate} · Stage: ${ev.approvalStage || 'Review'}`,
-          }))
+          events.flatMap((ev) =>
+            expandLeaveAcrossMonths({
+              id: ev.id,
+              employeeName: ev.employeeName,
+              leaveType: ev.leaveType,
+              status: ev.status,
+              startDate: ev.startDate,
+              endDate: ev.endDate,
+              totalDays: ev.totalDays,
+              entity: ev.entityName || ev.departmentName || 'Team',
+              description: `${ev.startDate} to ${ev.endDate} · Stage: ${ev.approvalStage || 'Review'}`,
+            })
+          )
         );
       } else {
         const ownLeaves = await leaveRepository.getAll();
         setLiveLeaveEvents(
-          ownLeaves.map((lv) => ({
-            id: `leave-${lv.id}`,
-            date: formatDisplayDate(lv.startDate),
-            monthKey: (lv.startDate || '').slice(0, 7),
-            time: `${lv.totalDays} day${lv.totalDays === 1 ? '' : 's'}`,
-            title: `${lv.employeeName} — ${lv.leaveType} (${lv.status})`,
-            category: 'Leave',
-            entity: lv.entityName || lv.departmentName || 'Personal',
-            description: `${lv.startDate} to ${lv.endDate} · ${
-              lv.status === 'Rejected' && lv.stoppedAtStage
-                ? `Stopped at ${lv.stoppedAtStage}`
-                : lv.approvalStage || lv.status
-            }`,
-          }))
+          ownLeaves
+            .filter((lv) => lv.status !== 'Rejected' && lv.status !== 'Cancelled')
+            .flatMap((lv) =>
+              expandLeaveAcrossMonths({
+                id: lv.id,
+                employeeName: lv.employeeName,
+                leaveType: lv.leaveType,
+                status: lv.status,
+                startDate: lv.startDate,
+                endDate: lv.endDate,
+                totalDays: lv.totalDays,
+                entity: lv.entityName || lv.departmentName || 'Personal',
+                description: `${lv.startDate} to ${lv.endDate} · ${lv.approvalStage || lv.status}`,
+              })
+            )
         );
       }
     } catch {
       setLiveLeaveEvents([]);
     }
-  }, [isTeamOrHr]);
+  }, [isTeamOrHr, isViewer, expandLeaveAcrossMonths]);
 
   useEffect(() => {
     void loadCalendarLeaves();
@@ -151,38 +220,7 @@ export const CalendarView: React.FC = () => {
     return `${y}-${m}`;
   }, [currentMonthDate]);
 
-  const allEvents: CalendarEventItem[] = [
-    {
-      id: 'evt-1',
-      date: '21 Oct 2026',
-      monthKey: '2026-10',
-      time: '09:00 AM',
-      title: 'Citadel Executive Council Strategic Session',
-      category: 'Meeting',
-      entity: 'All Entities',
-      description: 'Quarterly governance, strategic goals calibration, and leadership address.',
-    },
-    {
-      id: 'evt-5',
-      date: '05 Nov 2026',
-      monthKey: '2026-11',
-      time: '10:00 AM',
-      title: 'Q4 All-Staff Town Hall & Culture Address',
-      category: 'TownHall',
-      entity: 'All Entities',
-      description: 'Keynote address by Pastor Tunde Bakare and PCCM directorate.',
-    },
-    {
-      id: 'evt-6',
-      date: '18 Dec 2026',
-      monthKey: '2026-12',
-      time: '05:00 PM',
-      title: 'Citadel Annual Christmas Gala & Staff Honors',
-      category: 'TownHall',
-      entity: 'All Entities',
-      description: 'End-of-year excellence awards, musical presentations, and institutional thanksgiving dinner.',
-    },
-  ];
+  const allEvents: CalendarEventItem[] = [];
 
   const handlePrevMonth = () => {
     setCurrentMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));

@@ -136,6 +136,7 @@ export interface ILeaveRepository {
     relievingStaffName?: string | null;
     handoverColleague?: string | null;
   }): Promise<LeaveRequest>;
+  downloadAttachment?(requestId: string): Promise<Blob>;
   updateStatus(
     requestId: string,
     status: WorkflowStatus,

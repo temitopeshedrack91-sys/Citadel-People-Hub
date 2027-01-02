@@ -340,12 +340,12 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setValidationError('Profile photo must be a PNG, JPG, WEBP, or GIF image.');
+    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(file.type.toLowerCase())) {
+      setValidationError('Profile photo must be a PNG, JPG, or WEBP image.');
       return;
     }
-    if (file.size > 3 * 1024 * 1024) {
-      setValidationError('Profile photo must be smaller than 3 MB.');
+    if (file.size > 2 * 1024 * 1024) {
+      setValidationError('Profile photo must be smaller than 2 MB.');
       return;
     }
 
@@ -405,8 +405,54 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
   };
 
   const handleSaveDraft = () => {
-    setDraftSaved(true);
-    setTimeout(() => setDraftSaved(false), 3000);
+    try {
+      window.localStorage.setItem(
+        'citadel_employee_create_draft_v1',
+        JSON.stringify({
+          firstName,
+          lastName,
+          email,
+          phone,
+          dateOfBirth,
+          gender,
+          address,
+          staffId,
+          entityId,
+          departmentId,
+          jobTitle,
+          gradeLevel,
+          employmentType,
+          employmentDate,
+          managerId,
+          emergName,
+          emergRelationship,
+          emergPhone,
+          nokName,
+          nokRelationship,
+          nokPhone,
+          nokAddress,
+          degree,
+          institution,
+          yearCompleted,
+          fieldOfStudy,
+          certName,
+          certYear,
+          bankName,
+          accountNumber,
+          bvn,
+          basicSalary,
+          pfaName,
+          rsaPin,
+          hmoProvider,
+          hmoPlan,
+          hmoIdNumber,
+        })
+      );
+      setDraftSaved(true);
+      setTimeout(() => setDraftSaved(false), 3000);
+    } catch {
+      setValidationError('Could not save draft in browser storage.');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -430,6 +476,7 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
       const selectedSupervisor = availableSupervisors.find((s) => String(s.id) === String(managerId));
       const computedYears = calculateYearsOfService(employmentDate);
       const safePhoto = isSafeImageUrl(profilePhoto) ? profilePhoto.trim() : undefined;
+      const preservedAdditionalQualifications = editingEmployee?.qualifications?.slice(1) || [];
       const qualificationsPayload = degree.trim()
         ? [
             {
@@ -439,8 +486,10 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
               yearCompleted: Number.isFinite(yearCompleted) ? yearCompleted : new Date().getFullYear(),
               fieldOfStudy: fieldOfStudy.trim(),
             },
+            ...preservedAdditionalQualifications,
           ]
-        : [];
+        : preservedAdditionalQualifications;
+      const preservedAdditionalCertifications = editingEmployee?.certifications?.slice(1) || [];
       const certificationsPayload = certName.trim()
         ? [
             {
@@ -449,8 +498,9 @@ export const CreateEmployeeModal: React.FC<CreateEmployeeModalProps> = ({
               issuingBody: editingEmployee?.certifications?.[0]?.issuingBody || 'Chartered Institute',
               yearObtained: Number.isFinite(certYear) ? certYear : new Date().getFullYear(),
             },
+            ...preservedAdditionalCertifications,
           ]
-        : [];
+        : preservedAdditionalCertifications;
 
       const masterPayload = {
         staffId: staffId.trim(),

@@ -206,6 +206,26 @@ class RoleAuthorization
         return in_array($permission, self::effectivePermissions($user), true);
     }
 
+    public static function hasExplicitGrant(User $user, string $permission): bool
+    {
+        $overrides = self::normalizeCustomPermissions(
+            is_array($user->custom_permissions) ? $user->custom_permissions : null,
+            $user->role
+        );
+
+        return in_array($permission, $overrides['grant'], true);
+    }
+
+    public static function hasExplicitRevoke(User $user, string $permission): bool
+    {
+        $overrides = self::normalizeCustomPermissions(
+            is_array($user->custom_permissions) ? $user->custom_permissions : null,
+            $user->role
+        );
+
+        return in_array($permission, $overrides['revoke'], true);
+    }
+
     public static function canonical(?string $role): ?string
     {
         return match (strtoupper(trim($role ?? ''))) {
@@ -315,13 +335,21 @@ class RoleAuthorization
 
     public static function canManageEmployeeRecords(User $user): bool
     {
-        return self::isGlobalHrOrAdmin($user)
-            || in_array(strtoupper(trim($user->role ?? '')), ['DEPARTMENT_HEAD', 'BUSINESS_HEAD'], true);
+        if (self::isGlobalHrOrAdmin($user)) {
+            return self::hasPermission($user, 'manage_employees');
+        }
+
+        if (self::hasExplicitGrant($user, 'manage_employees')) {
+            return true;
+        }
+
+        return in_array(strtoupper(trim($user->role ?? '')), ['DEPARTMENT_HEAD', 'BUSINESS_HEAD'], true)
+            && ! self::hasExplicitRevoke($user, 'manage_employees');
     }
 
     public static function canViewSensitiveEmployeeData(User $user): bool
     {
-        return self::isGlobalHrOrAdmin($user);
+        return self::hasPermission($user, 'view_sensitive_data');
     }
 
     /** @return Builder<Employee> */
@@ -487,7 +515,7 @@ class RoleAuthorization
      *
      * @return array<int, int>
      */
-    private static function ancestorEmployeeIds(Employee $employee): array
+    public static function ancestorEmployeeIds(Employee $employee): array
     {
         $ancestors = [];
         $currentManagerId = $employee->manager_id;
@@ -515,7 +543,7 @@ class RoleAuthorization
 
         if (! self::isGlobalHrOrAdmin($user)) {
             $selfEmployee = self::resolveEmployee($user);
-            if ($selfEmployee !== null && in_array((int) $employee->id, self::ancestorEmployeeIds($selfEmployee), true)) {
+            if ($selfEmployee !== null && ((int) $employee->id === (int) $selfEmployee->id || in_array((int) $employee->id, self::ancestorEmployeeIds($selfEmployee), true))) {
                 return false;
             }
         }

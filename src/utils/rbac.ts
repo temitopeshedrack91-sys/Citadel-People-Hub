@@ -343,7 +343,7 @@ export const ROLE_MODULE_PERMISSIONS: Record<CanonicalRole, NavModule[]> = {
     'governance',
   ],
 
-  // Business Heads & Department Heads/Managers see scoped staff, recruitment, team approvals, reports, performance, offboarding, & calendar
+  // Business Heads & Department Heads/Managers see scoped staff, recruitment, onboarding, payroll self-service, team approvals, reports, performance, offboarding, & calendar
   MANAGER: [
     'dashboard',
     'employees',
@@ -351,10 +351,12 @@ export const ROLE_MODULE_PERMISSIONS: Record<CanonicalRole, NavModule[]> = {
     'leave',
     'attendance',
     'projects',
+    'payroll',
     'claims',
     'calendar',
     'team-notes',
     'recruitment',
+    'onboarding',
     'offboarding',
     'performance',
     'documents',
@@ -1033,10 +1035,15 @@ export function maskSensitiveEmployeeData<
     bankName?: string;
     bvn?: string;
     nationalId?: string;
+    bankPayroll?: Record<string, any>;
+    pensionHmo?: Record<string, any>;
+    dateOfBirth?: string;
+    address?: string;
+    nextOfKin?: Record<string, any>;
     [key: string]: any;
   }
 >(user: User | null | undefined, employee: T): T {
-  const perms = getRolePermissions(user?.role);
+  const perms = getRolePermissionsForUser(user);
 
   if (perms.canViewSensitiveData) {
     return employee;
@@ -1050,6 +1057,26 @@ export function maskSensitiveEmployeeData<
     bankName: employee.bankName ? '••••••••' : undefined,
     bvn: employee.bvn ? '•••••••••••' : undefined,
     nationalId: employee.nationalId ? '•••••••••••' : undefined,
+    bankPayroll: employee.bankPayroll
+      ? {
+          ...employee.bankPayroll,
+          bankName: employee.bankPayroll.bankName ? '••••••••' : '',
+          accountNumber: employee.bankPayroll.accountNumber ? '••••••••' : '',
+          bvn: employee.bankPayroll.bvn ? '•••••••••••' : '',
+          basicSalary: undefined,
+        }
+      : undefined,
+    pensionHmo: employee.pensionHmo
+      ? {
+          ...employee.pensionHmo,
+          pfaName: employee.pensionHmo.pfaName ? '••••••••' : '',
+          rsaPin: employee.pensionHmo.rsaPin ? '••••••••' : '',
+          hmoIdNumber: employee.pensionHmo.hmoIdNumber ? '••••••••' : '',
+        }
+      : undefined,
+    dateOfBirth: employee.dateOfBirth ? '••••-••-••' : undefined,
+    address: employee.address ? '[Restricted]' : undefined,
+    nextOfKin: employee.nextOfKin ? undefined : undefined,
   };
 }
 

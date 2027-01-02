@@ -183,9 +183,9 @@ class AttendanceController extends Controller
         ]);
 
         $visibleEmployees = RoleAuthorization::visibleEmployees($request->user())
-            ->with(['entity:id,name', 'department:id,name'])
+            ->with(['entity:id,name', 'department:id,name', 'shift'])
             ->get([
-                'id', 'staff_id', 'full_name', 'biometric_device_id', 'entity_id', 'department_id',
+                'id', 'staff_id', 'full_name', 'biometric_device_id', 'entity_id', 'department_id', 'status', 'shift_id',
             ]);
         $batchId = (string) Str::uuid();
         $importedAt = now();
@@ -310,7 +310,7 @@ class AttendanceController extends Controller
                 $existingRecord = AttendanceRecord::query()
                     ->where('employee_id', $emp->id)
                     ->whereDate('date', $punchDate)
-                    ->where('verification_source', 'Biometric_ZKTeco')
+                    ->where('status', '!=', 'On Leave')
                     ->lockForUpdate()
                     ->first();
 

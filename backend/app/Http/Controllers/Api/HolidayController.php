@@ -43,7 +43,7 @@ class HolidayController extends Controller
             $query->where(function ($sub) use ($region) {
                 $sub->whereNull('region')
                     ->orWhereRaw('LOWER(region) = ?', [$region])
-                    ->orWhereRaw("LOWER(region) = 'all'");
+                    ->orWhereRaw("LOWER(region) IN ('all', 'all entities')");
             });
         }
 
@@ -168,6 +168,8 @@ class HolidayController extends Controller
             'note' => ['sometimes', 'nullable', 'string', 'max:2000'],
             'recurring' => ['sometimes', 'boolean'],
             'region' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'entity_id' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'country_code' => ['sometimes', 'nullable', 'string', 'size:2'],
         ]);
 
         $updated = DB::transaction(function () use ($request, $user, $holiday, $data): Holiday {
@@ -176,6 +178,13 @@ class HolidayController extends Controller
             $toDate = $data['to_date'] ?? $locked->to_date?->format('Y-m-d');
             abort_if($toDate < $fromDate, 422, 'The to_date must be on or after from_date.');
 
+            $resolvedEntityId = array_key_exists('entity_id', $data)
+                ? (! empty($data['entity_id']) ? Entity::resolveStoredEntityId((string) $data['entity_id']) : null)
+                : $locked->entity_id;
+            $resolvedCountry = array_key_exists('country_code', $data)
+                ? (! empty($data['country_code']) ? strtoupper((string) $data['country_code']) : null)
+                : $locked->country_code;
+
             $locked->update([
                 'title' => array_key_exists('title', $data) ? $data['title'] : $locked->title,
                 'from_date' => $fromDate,
@@ -183,6 +192,8 @@ class HolidayController extends Controller
                 'note' => array_key_exists('note', $data) ? $data['note'] : $locked->note,
                 'recurring' => $data['recurring'] ?? $locked->recurring,
                 'region' => array_key_exists('region', $data) ? $data['region'] : $locked->region,
+                'entity_id' => $resolvedEntityId,
+                'country_code' => $resolvedCountry,
             ]);
 
             AuditLogger::record($request, 'Calendar & Holidays', 'Updated holiday', $locked->id, $locked->title ?: ($locked->note ?: $fromDate));
@@ -287,6 +298,12 @@ class HolidayController extends Controller
         if (array_key_exists('toDate', $input) && ! array_key_exists('to_date', $input)) {
             $input['to_date'] = $input['toDate'];
         }
+        if (array_key_exists('entityId', $input) && ! array_key_exists('entity_id', $input)) {
+            $input['entity_id'] = $input['entityId'];
+        }
+        if (array_key_exists('countryCode', $input) && ! array_key_exists('country_code', $input)) {
+            $input['country_code'] = $input['countryCode'];
+        }
 
         return $input;
     }
@@ -309,6 +326,8 @@ class HolidayController extends Controller
             'note' => $h->note ?? '',
             'recurring' => (bool) $h->recurring,
             'region' => $h->region ?? 'All Entities',
+            'entityId' => $h->entity_id ? (string) $h->entity_id : null,
+            'countryCode' => $h->country_code ? strtoupper((string) $h->country_code) : null,
             'isApproved' => (bool) $h->is_approved,
             'approvedBy' => $h->approver?->name,
             'approvedAt' => $h->approved_at?->toISOString(),

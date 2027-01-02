@@ -560,6 +560,7 @@ class LeaveController extends Controller
 
         $updated = DB::transaction(function () use ($request, $leaveCategory, $data): LeaveCategory {
             $locked = LeaveCategory::query()->lockForUpdate()->findOrFail($leaveCategory->id);
+            $previousQuota = $locked->annual_quota;
             $encashable = array_key_exists('encashable', $data) ? (bool) $data['encashable'] : (bool) ($locked->encashable ?? $locked->is_paid);
             $isPaid = array_key_exists('is_paid', $data)
                 ? (bool) $data['is_paid']
@@ -567,7 +568,13 @@ class LeaveController extends Controller
             $quota = array_key_exists('annual_quota', $data)
                 ? ($data['annual_quota'] !== null ? (int) $data['annual_quota'] : null)
                 : $locked->annual_quota;
-            $policyDays = $quota ?? ($locked->policies()->where('is_active', true)->orderByDesc('effective_year')->value('days_allowed') ?? 0);
+            $previousPolicyDays = $locked->policies()
+                ->where('is_active', true)
+                ->whereNull('entity_id')
+                ->whereNull('country_code')
+                ->orderByDesc('effective_year')
+                ->value('days_allowed');
+            $policyDays = $quota ?? ($previousPolicyDays ?? 0);
             $carry = array_key_exists('carry_forward_limit', $data) && $data['carry_forward_limit'] !== null
                 ? (int) $data['carry_forward_limit']
                 : (int) ($locked->carry_forward_limit ?? 0);
@@ -584,7 +591,12 @@ class LeaveController extends Controller
 
             $year = (int) date('Y');
             LeavePolicy::updateOrCreate(
-                ['leave_category_id' => $locked->id, 'effective_year' => $year],
+                [
+                    'leave_category_id' => $locked->id,
+                    'entity_id' => null,
+                    'country_code' => null,
+                    'effective_year' => $year,
+                ],
                 [
                     'name' => "Standard {$locked->name} {$year}",
                     'days_allowed' => (int) $policyDays,
@@ -593,7 +605,7 @@ class LeaveController extends Controller
                 ]
             );
 
-            // Propagate updated quota to existing current & future year employee balances for this category
+            // Propagate updated quota only to standard balances (preserving custom individual HR entitlements)
             if (array_key_exists('annual_quota', $data) && $quota !== null) {
                 $existingBalances = EmployeeLeaveBalance::query()
                     ->where('leave_category_id', $locked->id)
@@ -601,7 +613,13 @@ class LeaveController extends Controller
                     ->lockForUpdate()
                     ->get();
 
+                $baselineQuotas = array_filter([$previousQuota, $previousPolicyDays], fn ($v) => $v !== null);
                 foreach ($existingBalances as $bal) {
+                    $matchesStandard = $baselineQuotas === []
+                        || in_array((float) $bal->total_days, array_map('floatval', $baselineQuotas), true);
+                    if (! $matchesStandard) {
+                        continue;
+                    }
                     $bal->total_days = $quota;
                     $bal->remaining_days = max(0, (float) $quota - (float) $bal->used_days - (float) $bal->pending_days);
                     $bal->save();
@@ -653,6 +671,9 @@ class LeaveController extends Controller
         }
 
         $query = EmployeeLeaveBalance::query()->with(['category', 'employee:id,staff_id,full_name']);
+        if ($request->filled('year') && is_numeric($request->input('year'))) {
+            $query->where('year', (int) $request->input('year'));
+        }
 
         if ($employeeId !== null) {
             $employee = $this->employees->findById($employeeId);
@@ -664,7 +685,12 @@ class LeaveController extends Controller
             }
             $this->ensureCanViewEmployeeLeave($request, $employee);
 
-            return response()->json(['data' => $query->where('employee_id', $employee->id)->get()]);
+            $rows = $query->where('employee_id', $employee->id)->orderByDesc('year')->get();
+            if (! $request->filled('year')) {
+                $rows = $rows->unique('leave_category_id')->values();
+            }
+
+            return response()->json(['data' => $rows]);
         }
 
         $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user);
@@ -675,7 +701,12 @@ class LeaveController extends Controller
             $query->whereIn('employee_id', $allowedIds);
         }
 
-        return response()->json(['data' => $query->get()]);
+        $rows = $query->orderByDesc('year')->get();
+        if (! $request->filled('year')) {
+            $rows = $rows->unique(fn (EmployeeLeaveBalance $b) => $b->employee_id.':'.$b->leave_category_id)->values();
+        }
+
+        return response()->json(['data' => $rows]);
     }
 
     private function ensureCanViewEmployeeLeave(Request $request, Employee $employee): void

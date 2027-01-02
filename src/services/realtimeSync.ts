@@ -286,16 +286,21 @@ class RealtimeSyncManager {
             }
           }
         } catch {
-          if (this.sseAbortController === controller) {
+          // Stream aborted or disconnected; cleanup & reconnect handled uniformly in finally.
+        } finally {
+          const wasCurrent = this.sseAbortController === controller;
+          if (wasCurrent) {
             this.sseAbortController = null;
           }
           this.sseConnected = false;
-          void this.pollLaravelEventsNow(true);
-          if (!this.sseReconnectTimer && this.channels.size > 0 && getLaravelAccessToken()) {
-            this.sseReconnectTimer = setTimeout(() => {
-              this.sseReconnectTimer = null;
-              this.connectSseStream();
-            }, 3000);
+          if (wasCurrent && !controller.signal.aborted && this.channels.size > 0 && getLaravelAccessToken()) {
+            void this.pollLaravelEventsNow(true);
+            if (!this.sseReconnectTimer) {
+              this.sseReconnectTimer = setTimeout(() => {
+                this.sseReconnectTimer = null;
+                this.connectSseStream();
+              }, 3000);
+            }
           }
         }
       })();

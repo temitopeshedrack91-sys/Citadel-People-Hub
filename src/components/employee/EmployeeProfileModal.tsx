@@ -1622,22 +1622,23 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                 onChange={handleReplaceSelect}
               />
 
-              {/* Upload Form */}
-              <div
-                className="rounded-xl border p-3.5 animate-fade-in bg-slate-50 border-slate-200"
-              >
-                <div className="flex items-center justify-between mb-2.5 cursor-pointer" onClick={() => setUploadModalOpen((o) => !o)}>
-                  <span className="font-bold text-slate-900 text-xs uppercase tracking-wider">
-                    {uploadModalOpen ? 'Close' : 'Add New Employee Document'}
-                  </span>
-                  <span className={`text-[10px] ${uploadModalOpen ? 'text-[#174EA6]' : 'text-slate-500'}`}>
-                    {uploadModalOpen ? 'Hide form' : 'Upload a new personnel document'}
-                  </span>
-                </div>
-                {uploadModalOpen && (
-                  <form onSubmit={handleUploadSubmit} className="space-y-3 mt-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <UploadFormField
+              {/* Upload Form (strictly gated by document management permission) */}
+              {canManageEmployeeDocs && (
+                <div
+                  className="rounded-xl border p-3.5 animate-fade-in bg-slate-50 border-slate-200"
+                >
+                  <div className="flex items-center justify-between mb-2.5 cursor-pointer" onClick={() => setUploadModalOpen((o) => !o)}>
+                    <span className="font-bold text-slate-900 text-xs uppercase tracking-wider">
+                      {uploadModalOpen ? 'Close' : 'Add New Employee Document'}
+                    </span>
+                    <span className={`text-[10px] ${uploadModalOpen ? 'text-[#174EA6]' : 'text-slate-500'}`}>
+                      {uploadModalOpen ? 'Hide form' : 'Upload a new personnel document'}
+                    </span>
+                  </div>
+                  {uploadModalOpen && (
+                    <form onSubmit={handleUploadSubmit} className="space-y-3 mt-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <UploadFormField
                         label="Document Title"
                         id="doc-title"
                         value={uploadForm.title}
@@ -1721,6 +1722,7 @@ export const EmployeeProfileModal: React.FC<EmployeeProfileModalProps> = ({
                   </form>
                 )}
               </div>
+              )}
 
               {statusMessage && (
                 <div className="p-3 rounded-xl bg-[#EFF6FF] border border-blue-200 text-[#0B1F3A] text-xs flex items-center justify-between animate-fade-in">

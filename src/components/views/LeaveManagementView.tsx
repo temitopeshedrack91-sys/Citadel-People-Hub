@@ -474,39 +474,50 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
 
     setIsSubmitting(true);
     try {
-      const created = await leaveRepository.submitRequest({
-        employeeId: currentUser.employeeId || currentUser.id,
-        employeeName: currentUser.name,
-        employeeStaffId: currentUser.staffId,
-        departmentName: currentUser.departmentName,
-        entityName: currentUser.entityName,
-        leaveType,
-        startDate,
-        endDate,
-        totalDays: daysRequested,
-        daysRequested,
-        approvalStage: validation.initialApprovalStage,
-        managerId: !isDirectHrLeave && !directSupervisorId && selectedManagerId ? selectedManagerId : undefined,
-        managerName: !isDirectHrLeave && !directSupervisorId && effectiveManagerName ? effectiveManagerName : undefined,
-        reason: reason.trim(),
-        attachmentFile: attachmentFile || undefined,
-        handoverColleague: handoverColleague.trim() || undefined,
-      });
+      const created =
+        editingCorrectionId && leaveRepository.resubmitRequest
+          ? await leaveRepository.resubmitRequest(editingCorrectionId, {
+              leaveType,
+              startDate,
+              endDate,
+              totalDays: daysRequested,
+              reason: reason.trim(),
+              handoverColleague: handoverColleague.trim() || undefined,
+            })
+          : await leaveRepository.submitRequest({
+              employeeId: currentUser.employeeId || currentUser.id,
+              employeeName: currentUser.name,
+              employeeStaffId: currentUser.staffId,
+              departmentName: currentUser.departmentName,
+              entityName: currentUser.entityName,
+              leaveType,
+              startDate,
+              endDate,
+              totalDays: daysRequested,
+              daysRequested,
+              approvalStage: validation.initialApprovalStage,
+              managerId: !isDirectHrLeave && !directSupervisorId && selectedManagerId ? selectedManagerId : undefined,
+              managerName: !isDirectHrLeave && !directSupervisorId && effectiveManagerName ? effectiveManagerName : undefined,
+              reason: reason.trim(),
+              attachmentFile: attachmentFile || undefined,
+              handoverColleague: handoverColleague.trim() || undefined,
+            });
 
       await auditRepository.logAction({
         userId: currentUser.id,
         userName: currentUser.name,
         userRole: currentRole,
         module: 'Leave Management',
-        action: 'Submitted Leave Request',
+        action: editingCorrectionId ? 'Resubmitted Leave Request' : 'Submitted Leave Request',
         recordAffectedId: created.id,
         recordAffectedTitle: `${leaveType} for ${currentUser.name} (${daysRequested} days)`,
-        previousValue: 'Draft',
+        previousValue: editingCorrectionId ? 'Requires Correction' : 'Draft',
         newValue: created.status,
         severity: 'Info',
       });
 
       setShowApplyModal(false);
+      setEditingCorrectionId(null);
       onCloseApplyModal?.();
       setReason('');
       setHandoverColleague('');
@@ -549,8 +560,15 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
         ));
 
     if (stage === 'HR') {
-      if (isHrOrAdmin) {
+      if (isHrOrAdmin && !isRequester) {
         return { canAct: true, stageLabel: 'HR Final Approve' };
+      }
+      if (isHrOrAdmin && isRequester) {
+        return {
+          canAct: false,
+          stageLabel: '',
+          waitingReason: 'Self-approval blocked. Another HR administrator must review your request.',
+        };
       }
       return {
         canAct: false,
@@ -1262,6 +1280,48 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
           </p>
         </div>
 
+        {/* Supporting Attachment Download */}
+        {(req.hasAttachment || req.attachmentName) && (
+          <div className="pt-5 border-t border-slate-100 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <FileText className="w-4 h-4 text-[#174EA6] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 truncate">
+                  {req.attachmentName || 'Supporting Attachment'}
+                </p>
+                <span className="text-[11px] text-slate-500">
+                  Attached verification document
+                </span>
+              </div>
+            </div>
+            {leaveRepository.downloadAttachment && (
+              <button
+                type="button"
+                data-testid="leave-download-attachment-btn"
+                onClick={async () => {
+                  try {
+                    const blob = await leaveRepository.downloadAttachment!(String(req.id));
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = req.attachmentName || `leave_attachment_${req.id}`;
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(url);
+                  } catch (err: any) {
+                    setActionError(err?.message || 'Unable to download supporting attachment.');
+                  }
+                }}
+                className="text-xs text-[#174EA6] hover:text-[#0B1F3A] hover:underline font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Attachment</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Summary download */}
         <div className="pt-5 border-t border-slate-100 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1381,6 +1441,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
             {currentRole !== 'VIEWER' && (
               <button
                 onClick={() => {
+                  setEditingCorrectionId(null);
                   setSubmitError(null);
                   setShowApplyModal(true);
                 }}
@@ -1506,6 +1567,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
           aria-label="Submit Leave Application"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
+              setEditingCorrectionId(null);
               setShowApplyModal(false);
               onCloseApplyModal?.();
             }
@@ -1753,6 +1815,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    setEditingCorrectionId(null);
                     setShowApplyModal(false);
                     onCloseApplyModal?.();
                   }}
@@ -1839,8 +1902,11 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                   <label className="flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={ltEncashable}
-                      onChange={(e) => setLtEncashable(e.target.checked)}
+                      checked={ltIsPaid}
+                      onChange={(e) => {
+                        setLtIsPaid(e.target.checked);
+                        setLtEncashable(e.target.checked);
+                      }}
                     />
                     <span>Paid Leave</span>
                   </label>
@@ -1879,6 +1945,7 @@ export const LeaveManagementView: React.FC<LeaveManagementViewProps> = ({
                               setLtEditingId(cat.id);
                               setLtName(cat.name);
                               setLtAnnualQuota(Number(cat.annualQuota ?? cat.annual_quota ?? cat.policies?.[0]?.days_allowed ?? 0));
+                              setLtIsPaid(Boolean(cat.is_paid ?? cat.isPaid ?? cat.encashable));
                               setLtEncashable(Boolean(cat.encashable ?? cat.is_paid));
                               setLtCarryForward(Number(cat.carryForwardLimit ?? cat.carry_forward_limit ?? 0));
                             }}

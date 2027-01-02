@@ -412,7 +412,7 @@ const DEFAULT_PERSONA: PersonaOption = {
   description: 'Employee self-service account.',
 };
 
-const SUPPORTED_ROLES: UserRole[] = [
+const SUPPORTED_ROLES: string[] = [
   'ADMIN',
   'HR_STAFF',
   'MANAGER',
@@ -422,6 +422,15 @@ const SUPPORTED_ROLES: UserRole[] = [
   'BUSINESS_HEAD',
   'DEPARTMENT_HEAD',
   'SYSTEM_ADMIN',
+  'SYSADMIN',
+  'SUPER_ADMIN',
+  'HR',
+  'HR_MANAGER',
+  'STAFF',
+  'USER',
+  'AUDITOR',
+  'READONLY',
+  'GUEST',
 ];
 
 function createLaravelPersona(user: {
@@ -838,7 +847,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }),
       });
 
-      if (!SUPPORTED_ROLES.includes(response.user.role)) {
+      const normalizedLoginRole = String(response.user.role || '').trim().toUpperCase();
+      if (!SUPPORTED_ROLES.includes(normalizedLoginRole)) {
         throw new Error('Your account has an unsupported role. Contact the system administrator.');
       }
 
@@ -847,8 +857,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         expiresAt: response.expires_at ?? null,
       });
       setRememberedEmail(remember ? cleanEmail : null);
-      setCurrentPersona(createLaravelPersona(response.user));
-      setSelectedEntityFilter(response.user.entityId || 'all');
+      const persona = createLaravelPersona(response.user);
+      setCurrentPersona(persona);
+      const isGlobalHrAdmin = ['ADMIN', 'SYSTEM_ADMIN', 'SYSADMIN', 'SUPER_ADMIN', 'HR_STAFF', 'HR', 'HR_MANAGER', 'PCCM_SUPER_ADMIN'].includes(normalizedLoginRole);
+      setSelectedEntityFilter(isGlobalHrAdmin ? 'all' : (response.user.entityId || 'all'));
       try {
         localStorage.removeItem('citadel_logged_out');
       } catch {}

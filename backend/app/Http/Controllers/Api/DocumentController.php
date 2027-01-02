@@ -73,12 +73,22 @@ class DocumentController extends Controller
         $isSelf = $selfEmployee !== null && (int) $selfEmployee->id === (int) $employee->id;
         $isGlobalHr = RoleAuthorization::isGlobalHrOrAdmin($user);
 
+        $supersededIds = HubDocument::query()
+            ->where('employee_id', $employee->id)
+            ->whereNotNull('previous_version_id')
+            ->pluck('previous_version_id')
+            ->all();
+
         $documents = HubDocument::query()
             ->where('employee_id', $employee->id)
-            ->when(! $isGlobalHr, function ($query) use ($isSelf) {
+            ->when($supersededIds !== [], fn ($query) => $query->whereNotIn('id', $supersededIds))
+            ->when(! $isGlobalHr, function ($query) use ($isSelf, $user) {
                 $query->whereNotIn('access_level', ['Restricted_PCCM_Only', 'PCCM_Only']);
                 if (! $isSelf) {
-                    $query->where('is_sensitive', false);
+                    $query->where(function ($sub) use ($user) {
+                        $sub->where('is_sensitive', false)
+                            ->orWhere('uploaded_by', $user->id);
+                    });
                 }
             })
             ->when($request->filled('category'), fn ($query) => $query->where('category', $request->category))
@@ -543,8 +553,11 @@ class DocumentController extends Controller
 
         if ($document->is_sensitive) {
             $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            if ($selfEmployee !== null && (int) $selfEmployee->id === (int) $employee->id) {
+                return true;
+            }
 
-            return $selfEmployee !== null && (int) $selfEmployee->id === (int) $employee->id;
+            return (string) $document->uploaded_by === (string) $user->id;
         }
 
         return true;

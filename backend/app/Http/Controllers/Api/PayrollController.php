@@ -303,7 +303,7 @@ class PayrollController extends Controller
      */
     public function runs(Request $request): JsonResponse
     {
-        $this->authorizeRole($request, self::HR_ROLES);
+        $this->authorizePayrollApprover($request);
 
         $query = PayrollRun::query()
             ->with(['processor:id,name,email'])
@@ -356,6 +356,7 @@ class PayrollController extends Controller
             'pay_date' => ['nullable', 'date_format:Y-m-d'],
             'payroll_week' => ['nullable', 'integer', 'min:1', 'max:53'],
             'calculation_mode' => ['nullable', Rule::in(['citadel_template', 'legacy'])],
+            'run_type' => ['nullable', Rule::in(['regular', 'off_cycle'])],
             'days_in_month' => ['nullable', 'integer', 'min:1', 'max:31'],
             'employee_id' => ['nullable', 'integer', 'exists:employees,id'],
             'employee_ids' => ['nullable', 'array', 'min:1'],
@@ -398,10 +399,10 @@ class PayrollController extends Controller
      */
     public function showRun(Request $request, PayrollRun $run): JsonResponse
     {
-        $this->authorizeRole($request, self::HR_ROLES);
+        $this->authorizePayrollApprover($request);
 
         $run->load([
-            'items.employee:id,staff_id,first_name,last_name,full_name,entity_id,department_id,job_title',
+            'items.employee:id,staff_id,first_name,last_name,full_name,entity_id,department_id,job_title,bank_payroll',
             'items.employee.entity:id,name,short_code',
             'items.employee.department:id,name',
             'items.deductions',
@@ -409,6 +410,7 @@ class PayrollController extends Controller
         ]);
 
         $this->attachQualifyingLeaveMetadata($run->items, $run);
+        $this->attachEmployeeBankSummary($run->items);
 
         return response()->json(['data' => $run]);
     }
@@ -919,18 +921,19 @@ class PayrollController extends Controller
     {
         $user = $request->user();
         $isHR = RoleAuthorization::isGlobalHrOrAdmin($user);
+        $isFinanceApprover = ! $isHR && $this->isFinancePayrollApprover($user);
 
         $query = PayrollItem::query()
             ->with([
                 'payrollRun',
-                'employee:id,staff_id,first_name,last_name,full_name,job_title,entity_id,department_id',
+                'employee:id,staff_id,first_name,last_name,full_name,job_title,entity_id,department_id,bank_payroll',
                 'employee.entity:id,name',
                 'employee.department:id,name',
                 'deductions',
             ])
             ->orderByDesc('created_at');
 
-        if ($isHR) {
+        if ($isHR || $isFinanceApprover) {
             if ($request->filled('employee_id')) {
                 $query->where('employee_id', $request->input('employee_id'));
             }
@@ -942,17 +945,20 @@ class PayrollController extends Controller
             if (! $employee) {
                 return response()->json(['data' => []]);
             }
-            $query->where('employee_id', $employee->id);
+            $query->where('employee_id', $employee->id)
+                ->whereHas('payrollRun', fn ($q) => $q->whereIn('status', ['processed', 'paid']));
         }
 
         $items = $request->boolean('paginate') ? $query->paginate(50) : $query->limit(200)->get();
+        $itemCollection = $items instanceof \Illuminate\Pagination\AbstractPaginator ? $items->getCollection() : $items;
 
-        if ($isHR && $request->filled('payroll_run_id') && ! $request->boolean('paginate')) {
+        if (($isHR || $isFinanceApprover) && $request->filled('payroll_run_id') && ! $request->boolean('paginate')) {
             $targetRun = PayrollRun::query()->find($request->input('payroll_run_id'));
             if ($targetRun) {
-                $this->attachQualifyingLeaveMetadata($items, $targetRun);
+                $this->attachQualifyingLeaveMetadata($itemCollection, $targetRun);
             }
         }
+        $this->attachEmployeeBankSummary($itemCollection);
 
         return response()->json(['data' => $items]);
     }
@@ -996,22 +1002,51 @@ class PayrollController extends Controller
     public function showPayslip(Request $request, PayrollItem $item): JsonResponse
     {
         $user = $request->user();
-        $isHR = RoleAuthorization::isGlobalHrOrAdmin($user);
-
-        if (! $isHR) {
-            $employee = $this->resolveUserEmployee($user);
-            abort_unless($employee && (int) $employee->id === (int) $item->employee_id, 403, 'Unauthorized access to payslip.');
-        }
+        $isHR = RoleAuthorization::isGlobalHrOrAdmin($user) || $this->isFinancePayrollApprover($user);
 
         $item->load([
             'payrollRun',
-            'employee:id,staff_id,full_name,job_title,entity_id,department_id',
+            'employee:id,staff_id,first_name,last_name,full_name,job_title,entity_id,department_id,bank_payroll',
             'employee.entity:id,name',
             'employee.department:id,name',
             'deductions',
         ]);
 
+        if (! $isHR) {
+            $employee = $this->resolveUserEmployee($user);
+            abort_unless($employee && (int) $employee->id === (int) $item->employee_id, 403, 'Unauthorized access to payslip.');
+            abort_unless(
+                in_array((string) ($item->payrollRun?->status ?? ''), ['processed', 'paid'], true),
+                403,
+                'Draft or unfinalized payslips are not visible until payroll is finalized.'
+            );
+        }
+
+        $this->attachEmployeeBankSummary(collect([$item]));
+
         return response()->json(['data' => $item]);
+    }
+
+    /**
+     * Expose non-sensitive disbursement bank_name & account_number on loaded payroll item employees
+     * while stripping raw bank_payroll JSON (which may contain BVN/TIN/tax IDs).
+     *
+     * @param  iterable<int, PayrollItem>  $items
+     */
+    private function attachEmployeeBankSummary(iterable $items): void
+    {
+        foreach ($items as $item) {
+            $emp = $item->relationLoaded('employee') ? $item->employee : null;
+            if (! $emp) {
+                continue;
+            }
+            $bankData = is_array($emp->bank_payroll) ? $emp->bank_payroll : [];
+            $bankName = trim((string) ($bankData['bankName'] ?? $bankData['bank_name'] ?? ''));
+            $accountNumber = trim((string) ($bankData['accountNumber'] ?? $bankData['account_number'] ?? ''));
+            $emp->setAttribute('bank_name', $bankName !== '' ? $bankName : null);
+            $emp->setAttribute('account_number', $accountNumber !== '' ? $accountNumber : null);
+            $emp->makeHidden(['bank_payroll']);
+        }
     }
 
     private function resolveUserEmployee(\App\Models\User $user): ?Employee
@@ -1067,6 +1102,11 @@ class PayrollController extends Controller
         if (! $isHR) {
             $employee = $this->resolveUserEmployee($user);
             $query->where('employee_id', $employee?->id ?? 0);
+        } elseif ($request->filled('employee_id')) {
+            $query->where('employee_id', (int) $request->input('employee_id'));
+        }
+        if ($request->filled('status') && strtolower((string) $request->input('status')) !== 'all') {
+            $query->where('status', (string) $request->input('status'));
         }
 
         $loans = $request->boolean('paginate') ? $query->latest('issued_date')->paginate(20) : $query->latest('issued_date')->get();
@@ -1135,6 +1175,7 @@ class PayrollController extends Controller
         $validated = $request->validate([
             'employee_id' => ['required', 'integer', 'exists:employees,id'],
             'loan_reference' => ['required', 'string', 'max:60', 'unique:employee_loans,loan_reference'],
+            'loan_type' => ['nullable', 'string', 'max:80'],
             'principal_amount' => ['required', 'numeric', 'min:1'],
             'interest_rate_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'installment_count' => ['required', 'integer', 'min:1', 'max:120'],
@@ -1142,6 +1183,15 @@ class PayrollController extends Controller
             'first_installment_date' => ['nullable', 'date_format:Y-m-d'],
             'remarks' => ['nullable', 'string', 'max:1000'],
         ]);
+
+        $loanTypeLabel = trim((string) ($validated['loan_type'] ?? ''));
+        $rawRemarks = trim((string) ($validated['remarks'] ?? ''));
+        if ($loanTypeLabel !== '') {
+            $validated['remarks'] = $rawRemarks !== '' && ! str_starts_with($rawRemarks, "[{$loanTypeLabel}]")
+                ? "[{$loanTypeLabel}] {$rawRemarks}"
+                : ($rawRemarks !== '' ? $rawRemarks : "[{$loanTypeLabel}]");
+        }
+        unset($validated['loan_type']);
 
         $isSelfLoan = $selfEmployee !== null && (int) $selfEmployee->id === (int) $validated['employee_id'];
         $loan = ($isHR && ! $isSelfLoan)
@@ -1788,10 +1838,11 @@ class PayrollController extends Controller
                 );
                 $mapped = is_array($row->mapped_data) ? $row->mapped_data : [];
                 $basic = round((float) ($mapped['basic_salary'] ?? 0), 2);
-                $allowances = round(array_sum(array_map(
-                    fn (string $field): float => (float) ($mapped[$field] ?? 0),
-                    ['house_rent', 'medical_allowance', 'conveyance_allowance', 'other_allowance', 'leave_allowance']
-                )), 2);
+                $housing = round((float) ($mapped['house_rent'] ?? 0), 2);
+                $transport = round((float) ($mapped['conveyance_allowance'] ?? 0), 2);
+                $otherMonthlyAllow = round((float) ($mapped['medical_allowance'] ?? 0) + (float) ($mapped['other_allowance'] ?? 0), 2);
+                $leaveAllow = round((float) ($mapped['leave_allowance'] ?? 0), 2);
+                $allowances = round($housing + $transport + $otherMonthlyAllow + $leaveAllow, 2);
                 $overtimeAmount = round((float) ($mapped['overtime'] ?? 0), 2);
                 $bonus = round((float) ($mapped['bonus'] ?? 0), 2);
                 $loan = round((float) ($mapped['loan_deduction'] ?? 0), 2);
@@ -1802,12 +1853,27 @@ class PayrollController extends Controller
                 $nsitf = round((float) ($mapped['nsitf_contribution'] ?? 0), 2);
                 $other = round((float) ($mapped['other_deduction'] ?? 0) + (float) ($mapped['attendance_penalty'] ?? 0), 2);
                 $totalDeduction = round($loan + $tax + $pf + $nhf + $other, 2);
+                $monthGross = round($basic + $housing + $transport + $otherMonthlyAllow, 2);
+                $totalGrossWithLeave = round($monthGross + $leaveAllow, 2);
                 $gross = round($basic + $allowances + $bonus + $overtimeAmount, 2);
+                $daysInMonth = max(1, min(31, (int) ($run->days_in_month ?: \Carbon\CarbonImmutable::parse($run->period_start)->diffInDays(\Carbon\CarbonImmutable::parse($run->period_end)) + 1)));
+                $etrPct = $totalGrossWithLeave > 0 ? round(($tax / $totalGrossWithLeave) * 100, 4) : 0;
                 PayrollItem::query()->create([
                     'payroll_run_id' => $run->id,
                     'employee_id' => $row->employee_id,
                     'pay_frequency' => $run->pay_frequency,
                     'currency' => $run->currency ?: $runCurrency,
+                    'basic_monthly' => $basic,
+                    'housing_monthly' => $housing,
+                    'transport_monthly' => $transport,
+                    'other_monthly_allowance' => $otherMonthlyAllow,
+                    'monthly_gross' => $monthGross,
+                    'days_in_month' => $daysInMonth,
+                    'days_worked' => $daysInMonth,
+                    'earning_per_day' => round($monthGross / $daysInMonth, 2),
+                    'month_gross' => $monthGross,
+                    'leave_allowance' => $leaveAllow,
+                    'total_gross_with_leave' => $totalGrossWithLeave,
                     'basic_salary' => $basic,
                     'allowance_total' => $allowances,
                     'bonus_total' => $bonus,
@@ -1816,6 +1882,7 @@ class PayrollController extends Controller
                     'other_deduction' => $other,
                     'provident_fund_deduction' => $pf,
                     'employer_pf_contribution' => $employerPf,
+                    'paye_etr' => $etrPct,
                     'tax_deduction' => $tax,
                     'nhf_deduction' => $nhf,
                     'nsitf_contribution' => $nsitf,
@@ -2141,11 +2208,14 @@ class PayrollController extends Controller
                     continue;
                 }
                 if ($value !== null && in_array($field, array_diff(self::PAYROLL_IMPORT_FIELDS, ['staff_id', 'employee_id', 'email', 'full_name']), true)) {
-                    if (! is_numeric($value)) {
+                    $cleaned = is_string($value)
+                        ? preg_replace('/[^\d.\-]/', '', str_replace(['₦', '$', '£', '€', 'NGN', 'USD', 'GBP', 'EUR', ',', ' '], '', trim($value)))
+                        : $value;
+                    if ($cleaned === '' || ! is_numeric($cleaned)) {
                         $errors[] = "Field '{$field}' must be numeric.";
                         continue;
                     }
-                    $value = (float) $value;
+                    $value = (float) $cleaned;
                 }
                 if ($value !== null && trim((string) $value) !== '') {
                     $mapped[$field] = $value;
@@ -2311,6 +2381,16 @@ class PayrollController extends Controller
         return response()->json(['data' => $summary]);
     }
 
+    private function isFinancePayrollApprover(\App\Models\User $user): bool
+    {
+        $role = strtoupper(trim((string) $user->role));
+        $emp = RoleAuthorization::resolveEmployee($user);
+        $deptName = strtolower(trim((string) ($emp?->department?->name ?? '')));
+
+        return in_array($role, ['FINANCE', 'FINANCE_HEAD', 'FINANCE_APPROVER', 'DEPARTMENT_HEAD', 'BUSINESS_HEAD'], true)
+            && (str_contains($role, 'FINANCE') || str_contains($deptName, 'finance'));
+    }
+
     /**
      * Authorize payroll reviewers/approvers: HR/Admin OR Finance Department/Business Head.
      */
@@ -2321,13 +2401,7 @@ class PayrollController extends Controller
             return;
         }
 
-        $role = strtoupper(trim((string) $user->role));
-        $emp = RoleAuthorization::resolveEmployee($user);
-        $deptName = strtolower(trim((string) ($emp?->department?->name ?? '')));
-        $isFinanceApprover = in_array($role, ['FINANCE', 'FINANCE_HEAD', 'FINANCE_APPROVER', 'DEPARTMENT_HEAD', 'BUSINESS_HEAD'], true)
-            && (str_contains($role, 'FINANCE') || str_contains($deptName, 'finance'));
-
-        abort_unless($isFinanceApprover, 403, 'Only authorized Finance or HR/Admin approvers may perform this payroll action.');
+        abort_unless($this->isFinancePayrollApprover($user), 403, 'Only authorized Finance or HR/Admin approvers may perform this payroll action.');
     }
 
     /**

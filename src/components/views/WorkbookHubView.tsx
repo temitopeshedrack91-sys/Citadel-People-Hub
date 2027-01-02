@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { employeeRepository, governanceRepository, leaveRepository } from '../../services';
+import { isLaravelApiConfigured } from '../../services/laravelClient';
 import { ChevronStepper } from '../common/ChevronStepper';
 import type { Employee, LeaveRequest } from '../../types';
 import {
@@ -386,11 +387,18 @@ export const WorkbookHubView: React.FC = () => {
       setChangeRequests((prev) => prev.map((item) => (item.id === req.id ? persisted : item)));
 
       if (decision === 'APPROVED') {
-        const targetEmp = employees.find((e) => e.id === req.employeeId);
+        const targetEmp = employees.find((e) => String(e.id) === String(req.employeeId));
         if (targetEmp) {
-          const patched = applyApprovedChangeRequest(targetEmp, persisted);
-          const saved = await employeeRepository.update(targetEmp.id, patched);
-          setEmployees((prev) => prev.map((emp) => (emp.id === saved.id ? saved : emp)));
+          if (isLaravelApiConfigured()) {
+            const refreshed = await employeeRepository.getById(targetEmp.id).catch(() => null);
+            if (refreshed) {
+              setEmployees((prev) => prev.map((emp) => (String(emp.id) === String(refreshed.id) ? refreshed : emp)));
+            }
+          } else {
+            const patched = applyApprovedChangeRequest(targetEmp, persisted);
+            const saved = await employeeRepository.update(targetEmp.id, patched);
+            setEmployees((prev) => prev.map((emp) => (String(emp.id) === String(saved.id) ? saved : emp)));
+          }
         }
       }
       setBanner({
@@ -438,11 +446,18 @@ export const WorkbookHubView: React.FC = () => {
         const applied = applyApprovedLifecycleEvent(target, draft, actorWorkbookRole, currentUser.name);
         const createdEvt = await governanceRepository.createLifecycleEvent(applied.event);
         const approvedEvt =
-          createdEvt.status === 'APPLIED'
+          createdEvt.status === 'APPLIED' || createdEvt.status === 'APPROVED'
             ? createdEvt
             : await governanceRepository.approveLifecycleEvent(createdEvt.id, applied.event);
-        const saved = await employeeRepository.update(target.id, applied.employee);
-        setEmployees((prev) => prev.map((emp) => (emp.id === saved.id ? saved : emp)));
+        if (isLaravelApiConfigured()) {
+          const refreshed = await employeeRepository.getById(target.id).catch(() => null);
+          if (refreshed) {
+            setEmployees((prev) => prev.map((emp) => (String(emp.id) === String(refreshed.id) ? refreshed : emp)));
+          }
+        } else {
+          const saved = await employeeRepository.update(target.id, applied.employee);
+          setEmployees((prev) => prev.map((emp) => (String(emp.id) === String(saved.id) ? saved : emp)));
+        }
         setLifecycleEvents((prev) => [approvedEvt, ...prev]);
         setBanner({
           type: 'success',

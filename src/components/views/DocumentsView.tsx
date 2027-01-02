@@ -67,10 +67,20 @@ export const DocumentsView: React.FC = () => {
 
   const filteredDocs = documents.filter((doc) => {
     if (!matchesDocumentCategoryFilter(doc.category, categoryFilter)) return false;
-    if (search && !doc.title.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search) {
+      const q = search.toLowerCase();
+      const matchesSearch =
+        doc.title.toLowerCase().includes(q) ||
+        (doc.category || '').toLowerCase().includes(q) ||
+        (doc.description || '').toLowerCase().includes(q);
+      if (!matchesSearch) return false;
+    }
 
     // Access level filter
-    if (doc.accessLevel === 'PCCM_Only' && !isHrOrAdminUser(currentUser)) {
+    if (
+      (doc.accessLevel === 'PCCM_Only' || doc.accessLevel === 'Restricted_PCCM_Only') &&
+      !isHrOrAdminUser(currentUser)
+    ) {
       return false;
     }
     return true;
@@ -92,7 +102,16 @@ export const DocumentsView: React.FC = () => {
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!docTitle.trim()) return;
+    if (isLaravelApiConfigured() && !selectedFile) {
+      setLoadError('Please select a file to upload.');
+      return;
+    }
+    if (selectedFile && selectedFile.size > 20 * 1024 * 1024) {
+      setLoadError('Document file exceeds the 20 MB maximum size limit.');
+      return;
+    }
 
+    setLoadError(null);
     setIsUploading(true);
     try {
       const newDoc = await documentRepository.uploadDocument({
@@ -130,6 +149,8 @@ export const DocumentsView: React.FC = () => {
       setDocDepartmentScope('');
       setSelectedFileName('');
       setSelectedFile(null);
+    } catch (err: any) {
+      setLoadError(err?.message || 'Unable to upload document. Please check file type and size (max 20 MB).');
     } finally {
       setIsUploading(false);
     }
@@ -137,23 +158,32 @@ export const DocumentsView: React.FC = () => {
 
   // Real client-side file download generator
   const handleDownload = async (doc: HubDocument) => {
-    await auditRepository.logAction({
-      userId: currentUser.id,
-      userName: currentUser.name,
-      userRole: currentRole,
-      module: 'Documents & Policies',
-      action: 'Downloaded Document',
-      recordAffectedId: doc.id,
-      recordAffectedTitle: doc.title,
-      previousValue: 'None',
-      newValue: 'Downloaded',
-      severity: 'Info',
-    });
+    setLoadError(null);
+    try {
+      if (isLaravelApiConfigured()) {
+        await downloadLaravelFile(`/documents/${encodeURIComponent(doc.id)}/download`, doc.fileName);
+      }
 
-    if (isLaravelApiConfigured()) {
-      await downloadLaravelFile(`/documents/${encodeURIComponent(doc.id)}/download`, doc.fileName);
-      setDownloadSuccessMsg(`Downloaded "${doc.title}" to your computer.`);
-      setTimeout(() => setDownloadSuccessMsg(null), 4000);
+      await auditRepository.logAction({
+        userId: currentUser.id,
+        userName: currentUser.name,
+        userRole: currentRole,
+        module: 'Documents & Policies',
+        action: 'Downloaded Document',
+        recordAffectedId: doc.id,
+        recordAffectedTitle: doc.title,
+        previousValue: 'None',
+        newValue: 'Downloaded',
+        severity: 'Info',
+      });
+
+      if (isLaravelApiConfigured()) {
+        setDownloadSuccessMsg(`Downloaded "${doc.title}" to your computer.`);
+        setTimeout(() => setDownloadSuccessMsg(null), 4000);
+        return;
+      }
+    } catch (err: any) {
+      setLoadError(err?.message || `Unable to download "${doc.title}".`);
       return;
     }
 

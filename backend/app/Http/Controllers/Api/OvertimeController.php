@@ -171,11 +171,18 @@ class OvertimeController extends Controller
             $isSelf = $selfEmployee !== null && (int) $selfEmployee->id === (int) $locked->employee_id;
 
             if (! $isHr) {
-                if (RoleAuthorization::isSupervisor($user)) {
+                if ($isSelf) {
+                    abort_unless($locked->status === 'pending', 403, 'You can only edit your own pending overtime records.');
+                } elseif (RoleAuthorization::isSupervisor($user)) {
                     $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user) ?? [];
                     abort_unless(in_array((int) $locked->employee_id, $allowedIds, true), 403, 'Overtime record is outside your scope.');
+                    abort_if(
+                        $locked->status === 'approved' && (isset($data['hours']) || isset($data['rate']) || isset($data['date']) || isset($data['currency'])),
+                        403,
+                        'Approved overtime figures cannot be modified after approval.'
+                    );
                 } else {
-                    abort_unless($isSelf && $locked->status === 'pending', 403, 'You can only edit your own pending overtime records.');
+                    abort(403, 'You can only edit your own pending overtime records.');
                 }
             }
 

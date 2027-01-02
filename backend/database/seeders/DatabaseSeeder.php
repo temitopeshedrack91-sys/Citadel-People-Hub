@@ -817,17 +817,38 @@ class DatabaseSeeder extends Seeder
             ]);
 
             foreach ($itemRows as $row) {
+                $basicMonthly = round((float) $row['tpl']->basic_salary, 2);
+                $housingMonthly = round((float) ($row['tpl']->house_rent ?? 0), 2);
+                $transportMonthly = round((float) ($row['tpl']->conveyance_allowance ?? 0), 2);
+                $otherMonthlyAllow = round((float) ($row['tpl']->medical_allowance ?? 0) + (float) ($row['tpl']->other_allowance ?? 0), 2);
+                $monthlyGross = round((float) $row['gross'], 2);
+                $daysInMonth = (int) now()->daysInMonth;
+                $etr = $monthlyGross > 0 ? round(((float) $row['tax'] / $monthlyGross) * 100, 4) : 0;
+
                 PayrollItem::create([
                     'payroll_run_id' => $run->id,
                     'employee_id' => $row['emp']->id,
                     'pay_frequency' => 'monthly',
-                    'basic_salary' => $row['tpl']->basic_salary,
-                    'allowance_total' => $row['gross'] - (float) $row['tpl']->basic_salary,
+                    'basic_monthly' => $basicMonthly,
+                    'housing_monthly' => $housingMonthly,
+                    'transport_monthly' => $transportMonthly,
+                    'other_monthly_allowance' => $otherMonthlyAllow,
+                    'monthly_gross' => $monthlyGross,
+                    'days_in_month' => $daysInMonth,
+                    'days_worked' => $daysInMonth,
+                    'earning_per_day' => round($monthlyGross / max(1, $daysInMonth), 2),
+                    'month_gross' => $monthlyGross,
+                    'leave_allowance' => 0,
+                    'total_gross_with_leave' => $monthlyGross,
+                    'basic_salary' => $basicMonthly,
+                    'allowance_total' => round($monthlyGross - $basicMonthly, 2),
                     'bonus_total' => 0,
                     'loan_deduction' => 0,
                     'other_deduction' => 0,
                     'provident_fund_deduction' => $row['pf'],
                     'employer_pf_contribution' => $row['empr_pf'],
+                    'nsitf_contribution' => round($monthlyGross * 0.01, 2),
+                    'paye_etr' => $etr,
                     'tax_deduction' => $row['tax'],
                     'total_deduction' => $row['pf'] + $row['tax'],
                     'net_payable' => $row['net'],
@@ -852,7 +873,7 @@ class DatabaseSeeder extends Seeder
             }
 
             if ($bayu) {
-                EmployeeLoan::create([
+                $seededLoan = EmployeeLoan::create([
                     'employee_id' => $bayu->id,
                     'loan_reference' => 'LN-'.date('Y').'-001',
                     'principal_amount' => 240000,
@@ -867,8 +888,19 @@ class DatabaseSeeder extends Seeder
                     'supervisor_approved_at' => now()->subDays(20),
                     'final_approved_by' => $hrUser->id,
                     'final_approved_at' => now()->subDays(18),
-                    'remarks' => 'Staff laptop & housing support facility.',
+                    'remarks' => '[Equipment & Housing Support] Staff laptop & housing support facility.',
                 ]);
+
+                for ($inst = 1; $inst <= 6; $inst++) {
+                    \App\Models\LoanInstallment::create([
+                        'employee_loan_id' => $seededLoan->id,
+                        'installment_no' => $inst,
+                        'due_date' => now()->startOfMonth()->addMonthsNoOverflow($inst - 1)->toDateString(),
+                        'amount' => 40000,
+                        'paid_amount' => 0,
+                        'status' => 'pending',
+                    ]);
+                }
 
                 EmployeeDeduction::create([
                     'employee_id' => $bayu->id,

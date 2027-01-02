@@ -41,18 +41,27 @@ class TimesheetController extends Controller
         $rawRole = strtoupper(trim((string) $user->role));
         if (! RoleAuthorization::isGlobalHrOrAdmin($user)) {
             $selfEmployee = RoleAuthorization::resolveEmployee($user);
+            $ancestorIds = $selfEmployee !== null ? RoleAuthorization::ancestorEmployeeIds($selfEmployee) : [];
             if ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null) {
-                $query->where(function ($q) use ($user, $selfEmployee) {
-                    $q->whereIn('employee_id', Employee::query()->select('id')->where('department_id', $user->department_id));
+                $query->where(function ($q) use ($user, $selfEmployee, $ancestorIds) {
+                    $sub = Employee::query()->select('id')->where('department_id', $user->department_id);
+                    if ($ancestorIds !== []) {
+                        $sub->whereNotIn('id', $ancestorIds);
+                    }
+                    $q->whereIn('employee_id', $sub);
                     if ($selfEmployee !== null) {
                         $q->orWhere('employee_id', $selfEmployee->id);
                     }
                 });
             } elseif ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null) {
                 $entityMatches = Entity::matchingEntityIds($user->entity_id);
-                $query->where(function ($q) use ($entityMatches, $selfEmployee) {
+                $query->where(function ($q) use ($entityMatches, $selfEmployee, $ancestorIds) {
                     if ($entityMatches !== []) {
-                        $q->whereIn('employee_id', Employee::query()->select('id')->whereIn('entity_id', $entityMatches));
+                        $sub = Employee::query()->select('id')->whereIn('entity_id', $entityMatches);
+                        if ($ancestorIds !== []) {
+                            $sub->whereNotIn('id', $ancestorIds);
+                        }
+                        $q->whereIn('employee_id', $sub);
                     } else {
                         $q->whereRaw('1 = 0');
                     }
@@ -159,7 +168,24 @@ class TimesheetController extends Controller
         $employee = Employee::query()->findOrFail($data['employeeId']);
         $this->ensureCanModifyEmployeeTimesheet($request, $employee);
 
+        $hoursByDate = [];
+        foreach ($data['items'] as $item) {
+            $d = (string) $item['date'];
+            $hoursByDate[$d] = ($hoursByDate[$d] ?? 0.0) + (float) $item['durationHours'];
+            if ($hoursByDate[$d] > 24.0 + 1e-6) {
+                abort(422, "Total logged hours for {$d} cannot exceed 24 hours.");
+            }
+        }
+
         $timesheet = DB::transaction(function () use ($request, $user, $employee, $data) {
+            $overlapping = Timesheet::query()
+                ->where('employee_id', $employee->id)
+                ->whereDate('period_start', '!=', $data['periodStart'])
+                ->whereDate('period_start', '<=', $data['periodEnd'])
+                ->whereDate('period_end', '>=', $data['periodStart'])
+                ->exists();
+            abort_if($overlapping, 422, 'Timesheet period overlaps with an existing timesheet for this employee.');
+
             $timesheet = Timesheet::query()->firstOrNew([
                 'employee_id' => $employee->id,
                 'period_start' => $data['periodStart'],
@@ -362,13 +388,16 @@ class TimesheetController extends Controller
         abort_if(RoleAuthorization::canonical($user->role) === 'VIEWER', 403, 'Unauthorized access to this timesheet.');
 
         $employee = Employee::query()->findOrFail($timesheet->employee_id);
+        $selfEmployee = RoleAuthorization::resolveEmployee($user);
+        $ancestorIds = $selfEmployee !== null ? RoleAuthorization::ancestorEmployeeIds($selfEmployee) : [];
+        $isAncestor = in_array((int) $employee->id, $ancestorIds, true);
         $allowedIds = RoleAuthorization::visibleLeaveEmployeeIds($user);
         $rawRole = strtoupper(trim((string) $user->role));
 
         $allowed = RoleAuthorization::isGlobalHrOrAdmin($user)
             || ($allowedIds !== null && in_array((int) $employee->id, $allowedIds, true))
-            || ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null && $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id)
-            || ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null && Entity::sameEntity($employee->entity_id, $user->entity_id));
+            || (! $isAncestor && $rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null && $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id)
+            || (! $isAncestor && $rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null && Entity::sameEntity($employee->entity_id, $user->entity_id));
 
         abort_unless($allowed, 403, 'Unauthorized access to this timesheet.');
     }
@@ -397,13 +426,15 @@ class TimesheetController extends Controller
         $isSelf = $selfEmployee !== null && (int) $employee->id === (int) $selfEmployee->id;
         abort_if($isSelf, 403, 'You cannot approve or reject your own timesheet.');
 
+        $ancestorIds = $selfEmployee !== null ? RoleAuthorization::ancestorEmployeeIds($selfEmployee) : [];
+        $isAncestor = in_array((int) $employee->id, $ancestorIds, true);
         $isDirectSupervisor = $selfEmployee !== null && $employee->manager_id !== null && (string) $employee->manager_id === (string) $selfEmployee->id;
         $rawRole = strtoupper(trim((string) $user->role));
 
         $allowed = RoleAuthorization::isGlobalHrOrAdmin($user)
             || $isDirectSupervisor
-            || ($rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null && $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id)
-            || ($rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null && Entity::sameEntity($employee->entity_id, $user->entity_id));
+            || (! $isAncestor && $rawRole === 'DEPARTMENT_HEAD' && $user->department_id !== null && $employee->department_id !== null && (int) $employee->department_id === (int) $user->department_id)
+            || (! $isAncestor && $rawRole === 'BUSINESS_HEAD' && $user->entity_id !== null && Entity::sameEntity($employee->entity_id, $user->entity_id));
 
         abort_unless($allowed, 403, 'You do not have supervisory authority to approve or reject this timesheet.');
     }

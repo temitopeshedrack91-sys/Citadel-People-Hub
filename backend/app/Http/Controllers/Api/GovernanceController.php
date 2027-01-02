@@ -116,14 +116,27 @@ class GovernanceController extends Controller
         $employee = Employee::query()->findOrFail($data['employeeId']);
         $isSelf = ($user->staff_id !== null && $user->staff_id === $employee->staff_id)
             || (! empty($user->email) && ! empty($employee->email) && strtolower((string) $user->email) === strtolower((string) $employee->email));
+        $isEntityBusinessHead = strtoupper(trim((string) $user->role)) === 'BUSINESS_HEAD'
+            && ($user->entity_id ?? RoleAuthorization::resolveEmployee($user)?->entity_id) !== null
+            && Entity::sameEntity($employee->entity_id, $user->entity_id ?? RoleAuthorization::resolveEmployee($user)?->entity_id);
 
-        abort_unless($isHr || $isSelf, 403, 'You can only submit profile change requests for your own record.');
+        abort_unless($isHr || $isSelf || $isEntityBusinessHead, 403, 'You can only submit profile change requests for your own record or staff in your entity.');
 
         foreach ($data['changes'] as $change) {
             if (! $isHr && ! in_array($change['fieldKey'], self::EMPLOYEE_EDITABLE_FIELDS, true)) {
                 abort(403, "Field '{$change['fieldKey']}' is HR-only and cannot be modified by employees (Sheet 5).");
             }
             $isPhotoField = in_array($change['fieldKey'], ['profilePhoto', 'profilePhotoUrl'], true);
+            $newVal = trim((string) ($change['newValue'] ?? ''));
+            if ($isPhotoField && $newVal !== '') {
+                $isSafeUrl = preg_match('/^https?:\/\//i', $newVal) === 1
+                    || preg_match('/^\/storage\/[^\s"\'<>]+$/i', $newVal) === 1
+                    || preg_match('/^data:image\/(png|jpe?g|webp);base64,[a-z0-9+\/=\s]+$/i', $newVal) === 1;
+                abort_unless($isSafeUrl, 422, 'Profile photo must be an https://, http://, /storage/, or PNG/JPEG/WebP image URL.');
+            }
+            if ($change['fieldKey'] === 'email' && $newVal !== '' && ! filter_var($newVal, FILTER_VALIDATE_EMAIL)) {
+                abort(422, 'Please provide a valid email address.');
+            }
             if (! $isPhotoField && mb_strlen((string) ($change['newValue'] ?? '')) > 1000) {
                 abort(422, "Field '{$change['fieldKey']}' exceeds the maximum allowed length of 1000 characters.");
             }
@@ -361,6 +374,17 @@ class GovernanceController extends Controller
                 $employee->confirmation_date = ! empty($details['confirmationDate']) && is_string($details['confirmationDate'])
                     ? trim($details['confirmationDate'])
                     : now()->toDateString();
+
+                // Keep linked onboarding journey probation_status synchronized with HR confirmation
+                \App\Models\OnboardingJourney::query()
+                    ->where('employee_record_id', $employee->id)
+                    ->whereIn('probation_status', ['in_probation', 'pending_confirmation', 'extended'])
+                    ->update([
+                        'probation_status' => 'confirmed',
+                        'probation_decided_at' => now(),
+                        'probation_decision_by' => $request->user()->id,
+                        'probation_decision_notes' => 'Confirmed via Governance Hub lifecycle event.',
+                    ]);
             } elseif ($event->event_type === 'PROMOTION') {
                 $promotedRole = $details['newRole'] ?? $details['jobTitle'] ?? $details['newTitle'] ?? null;
                 if (is_string($promotedRole) && trim($promotedRole) !== '') {
@@ -603,6 +627,63 @@ class GovernanceController extends Controller
                 case 'maritalStatus':
                     $existingNotes = trim((string) ($employee->notes ?? ''));
                     $updates['notes'] = trim($existingNotes.($existingNotes !== '' ? "\n" : '')."Marital Status: {$val}");
+                    break;
+                case 'fullName':
+                    $updates['full_name'] = $val;
+                    $parts = preg_split('/\s+/', $val, 2);
+                    if (is_array($parts) && count($parts) >= 1) {
+                        $updates['first_name'] = $parts[0];
+                        if (isset($parts[1]) && $parts[1] !== '') {
+                            $updates['last_name'] = $parts[1];
+                        }
+                    }
+                    break;
+                case 'staffId':
+                    $updates['staff_id'] = $val;
+                    break;
+                case 'jobTitle':
+                    $updates['job_title'] = $val;
+                    break;
+                case 'gradeLevel':
+                    $updates['grade_level'] = $val;
+                    break;
+                case 'employmentType':
+                    $updates['employment_type'] = $val;
+                    break;
+                case 'employmentDate':
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $val) === 1) {
+                        $updates['employment_date'] = $val;
+                    }
+                    break;
+                case 'confirmationDate':
+                    if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $val) === 1) {
+                        $updates['confirmation_date'] = $val;
+                    }
+                    break;
+                case 'contractStatus':
+                    $updates['contract_status'] = $val;
+                    break;
+                case 'departmentName':
+                    $matchedDept = Department::query()->whereRaw('LOWER(name) = ?', [strtolower($val)])->first();
+                    if ($matchedDept !== null) {
+                        $updates['department_id'] = $matchedDept->id;
+                        $updates['entity_id'] = $matchedDept->entity_id;
+                    }
+                    break;
+                case 'entityName':
+                    $matchedEnt = Entity::query()
+                        ->whereRaw('LOWER(name) = ? OR LOWER(short_code) = ?', [strtolower($val), strtolower($val)])
+                        ->first();
+                    if ($matchedEnt !== null) {
+                        $updates['entity_id'] = $matchedEnt->id;
+                    }
+                    break;
+                case 'managerName':
+                    $matchedMgr = Employee::query()->whereRaw('LOWER(full_name) = ?', [strtolower($val)])->first();
+                    if ($matchedMgr !== null && (int) $matchedMgr->id !== (int) $employee->id) {
+                        $updates['manager_id'] = (string) $matchedMgr->id;
+                        $updates['manager_name'] = $matchedMgr->full_name;
+                    }
                     break;
             }
         }

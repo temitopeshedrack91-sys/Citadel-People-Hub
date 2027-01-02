@@ -230,20 +230,23 @@ class DashboardController extends Controller
                 $key = $day->toDateString();
                 $rows = $attendanceByDate->get($key, collect());
                 $lateCount = $rows->filter(fn (AttendanceRecord $r) => strcasecmp((string) $r->status, 'Late') === 0)->count();
+                $nonPresentCount = $rows->filter(fn (AttendanceRecord $r) => in_array(strtolower((string) $r->status), ['on leave', 'absent'], true))->count();
                 $totalLogged = $rows->count();
 
                 return [
                     'day' => $day->format('D'),
                     'date' => $key,
-                    'presentCount' => max(0, $totalLogged - $lateCount),
+                    'presentCount' => max(0, $totalLogged - $lateCount - $nonPresentCount),
                     'lateCount' => $lateCount,
-                    'totalLogged' => $totalLogged,
+                    'onLeaveCount' => $nonPresentCount,
+                    'totalLogged' => max(0, $totalLogged - $nonPresentCount),
                     'isToday' => $key === $today,
                 ];
             })->values();
 
             $todayRows = $attendanceByDate->get($today, collect());
             $todayLate = $todayRows->filter(fn (AttendanceRecord $r) => strcasecmp((string) $r->status, 'Late') === 0)->count();
+            $todayNonPresent = $todayRows->filter(fn (AttendanceRecord $r) => in_array(strtolower((string) $r->status), ['on leave', 'absent'], true))->count();
 
             $nowDate = Carbon::today();
             $upcomingMilestones = (clone $employeeScope)
@@ -283,7 +286,7 @@ class DashboardController extends Controller
 
             $payload['hrOverview'] = [
                 'totalEmployees' => (clone $employeeScope)->count(),
-                'activeEmployees' => (clone $employeeScope)->where('status', 'Active')->count(),
+                'activeEmployees' => (clone $employeeScope)->whereIn('status', ['Active', 'Confirmed', 'Probation', 'On Leave'])->count(),
                 'recentHiresCount' => (clone $employeeScope)->where('employment_date', '>=', $recentHireCutoff)->count(),
                 'pendingManagerCount' => $allLeaves->whereIn('status', ['Submitted', 'Pending'])->where('approval_stage', 'MANAGER')->count(),
                 'pendingHrCount' => $allLeaves->where('status', 'Pending Review')->where('approval_stage', 'HR')->count(),
@@ -294,8 +297,8 @@ class DashboardController extends Controller
                 'onLeaveToday' => $onLeaveToday,
                 'activeTasks' => $activeTasks,
                 'attendanceToday' => [
-                    'totalLogged' => $todayRows->count(),
-                    'presentCount' => max(0, $todayRows->count() - $todayLate),
+                    'totalLogged' => max(0, $todayRows->count() - $todayNonPresent),
+                    'presentCount' => max(0, $todayRows->count() - $todayLate - $todayNonPresent),
                     'lateCount' => $todayLate,
                 ],
                 'attendanceTrend' => $attendanceTrend,

@@ -334,6 +334,8 @@ class LeaveWorkflowService
                 return $this->applyCancellation($request, $record, $employee, $user, $comments, false);
             }
 
+            abort_if($isRequester, 403, 'You cannot approve, reject, or request corrections on your own leave request.');
+
             if ($currentStage === 'MANAGER') {
                 if (! $isDirectSupervisor) {
                     if ($isHrOrAdmin) {
@@ -522,7 +524,6 @@ class LeaveWorkflowService
             );
 
             $leaveType = $data['leaveType'] ?? $record->leave_type;
-            $this->assertEmployeeEligibleForLeave($employee, $leaveType);
             $startDate = $data['startDate'] ?? $record->start_date->format('Y-m-d');
             $endDate = $data['endDate'] ?? $record->end_date->format('Y-m-d');
             $start = Carbon::createFromFormat('Y-m-d', $startDate)->startOfDay();
@@ -552,33 +553,34 @@ class LeaveWorkflowService
                 ]);
             } else {
                 $countryCode = $this->workingDays->resolveCountryCode($employee, $employee->entity);
-            $effectivePolicy = $this->leaves->resolveEffectivePolicy(
-                (int) $category->id,
-                $employee->entity_id,
-                $countryCode,
-                $startDate
-            );
-            $countCalendarDays = (bool) ($effectivePolicy?->count_calendar_days ?? false);
-            $requestedDays = $this->workingDays->countChargeableDays(
-                $startDate,
-                $endDate,
-                $employee->entity,
-                $countryCode,
-                $countCalendarDays
-            );
-            if ($requestedDays < 1) {
-                throw ValidationException::withMessages([
-                    'startDate' => ['The updated leave dates contain zero chargeable working days (weekends/holidays only).'],
-                ]);
-            }
+                $effectivePolicy = $this->leaves->resolveEffectivePolicy(
+                    (int) $category->id,
+                    $employee->entity_id,
+                    $countryCode,
+                    $startDate
+                );
+                $this->assertEmployeeEligibleForLeave($employee, $leaveType, $effectivePolicy, ! empty($record->attachment_path));
+                $countCalendarDays = (bool) ($effectivePolicy?->count_calendar_days ?? false);
+                $requestedDays = $this->workingDays->countChargeableDays(
+                    $startDate,
+                    $endDate,
+                    $employee->entity,
+                    $countCalendarDays,
+                    $countryCode
+                );
+                if ($requestedDays < 1) {
+                    throw ValidationException::withMessages([
+                        'startDate' => ['The updated leave dates contain zero chargeable working days (weekends/holidays only).'],
+                    ]);
+                }
 
-            $yearBuckets = $this->workingDays->yearDayBuckets(
-                $startDate,
-                $endDate,
-                $employee->entity,
-                $countryCode,
-                $countCalendarDays
-            );
+                $yearBuckets = $this->workingDays->yearDayBuckets(
+                    $startDate,
+                    $endDate,
+                    $employee->entity,
+                    $countCalendarDays,
+                    $countryCode
+                );
                 $lockedBalances = [];
                 foreach ($yearBuckets as $bucketYear => $bucketDays) {
                     $balance = $this->leaves->findOrProvisionBalance((int) $employee->id, (int) $category->id, (int) $bucketYear);

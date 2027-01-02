@@ -129,6 +129,8 @@ export function isConfirmedEmployee(employee: LeaveEligibilityEmployeeInput): bo
   if (status === 'probation' || contract === 'probation') return false;
   if (employee.confirmationDate && employee.confirmationDate.trim().length > 0) return true;
   if (status === 'confirmed' || contract === 'permanent') return true;
+  // Public /directory payloads return status='Active' and omit contractStatus/confirmationDate for active confirmed staff
+  if (status === 'active' && !contract) return true;
   return false;
 }
 

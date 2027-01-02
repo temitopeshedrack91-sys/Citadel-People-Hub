@@ -111,6 +111,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/leave-requests', [LeaveController::class, 'store'])->middleware('throttle:mutations');
         Route::get('/leave-requests/{leaveRequest}/attachment', [LeaveController::class, 'downloadAttachment']);
         Route::patch('/leave-requests/{leaveRequest}', [LeaveController::class, 'resubmit'])->middleware('throttle:mutations');
+        Route::patch('/leave-requests/{leaveRequest}/resubmit', [LeaveController::class, 'resubmit'])->middleware('throttle:mutations');
         Route::patch('/leave-requests/{leaveRequest}/status', [LeaveController::class, 'updateStatus'])->middleware('throttle:mutations');
         Route::get('/leave/team-calendar', [LeaveController::class, 'teamCalendar']);
         Route::get('/leave/categories', [LeaveController::class, 'categories']);
@@ -163,6 +164,7 @@ Route::prefix('v1')->group(function () {
             Route::get('/loans', [PayrollController::class, 'loans']);
             Route::post('/loans', [PayrollController::class, 'storeLoan'])->middleware('throttle:mutations');
             Route::patch('/loans/{loan}/approve', [PayrollController::class, 'approveLoan'])->middleware('throttle:mutations');
+            Route::post('/loans/{loan}/settle', [PayrollController::class, 'settleLoan'])->middleware('throttle:mutations');
 
             Route::get('/deductions', [PayrollController::class, 'deductions']);
             Route::post('/deductions', [PayrollController::class, 'storeDeduction'])->middleware('throttle:mutations');
